@@ -27,9 +27,6 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
 #clock{position:absolute;left:28px;top:22px;font:700 44px/1 "Consolas","Courier New",monospace;
   color:#ff4a3d;text-shadow:0 0 14px rgba(255,60,40,.55);letter-spacing:2px}
 #clocksub{position:absolute;left:30px;top:74px;font-size:12px;color:#8b8f96;letter-spacing:3px}
-#notice{position:absolute;left:30px;top:100px;font-size:12px;color:#8b8f96;letter-spacing:2px;display:flex;align-items:center;gap:6px}
-#notice i{width:10px;height:10px;border-radius:50%;border:1px solid #5a2a2a;display:inline-block;transition:all .4s}
-#notice i.on{background:#ff2d2d;border-color:#ff2d2d;box-shadow:0 0 10px #ff2d2d}
 #tasks{position:absolute;right:26px;top:22px;width:250px;font-size:13px;line-height:1.5}
 #tasks .hd{font-size:11px;letter-spacing:4px;color:#8b8f96;border-bottom:1px solid rgba(255,255,255,.15);padding-bottom:5px;margin-bottom:7px}
 #tasks .tk{padding:3px 0 3px 20px;position:relative;color:#e8e6e1}
@@ -37,6 +34,11 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
 #tasks .tk.warn:before{border-color:#ff4a3d;background:rgba(255,74,61,.25)}
 #tasks .tk.done{color:#5d6168;text-decoration:line-through}
 #tasks .tk.done:before{background:#5d6168;border-color:#5d6168}
+/* 伪造的待办：和真的一模一样，只有你自己能看出哪里不对劲 */
+#tasks .tk.fake{animation:fakejit 3.1s steps(1) infinite}
+@keyframes fakejit{0%,100%{transform:none}91%{transform:translateX(.6px)}93%{transform:translateX(-.6px)}95%{transform:none}}
+#tasks .tk.dead{color:#b0120a;text-decoration:line-through;animation:none}
+#tasks .tk.dead:before{border-color:#b0120a;background:rgba(176,18,10,.3)}
 #cross{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:rgba(255,255,255,.55)}
 #prompt{position:absolute;left:50%;top:57%;transform:translateX(-50%);font-size:15px;padding:6px 14px;
   background:rgba(8,10,14,.62);border:1px solid rgba(255,255,255,.18);border-radius:3px;white-space:nowrap;opacity:0;transition:opacity .12s}
@@ -53,7 +55,7 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
 .toast .who{color:#7d8590;font-size:12px;margin-right:8px}
 @keyframes tin{from{opacity:0;transform:translateY(-12px)}to{opacity:1;transform:none}}
 #keys{position:absolute;left:20px;bottom:14px;font-size:11px;color:#9aa0a8;letter-spacing:1px;line-height:1.9;
-  background:rgba(6,8,12,.62);padding:6px 12px 7px;border-radius:4px}
+  background:rgba(6,8,12,.62);padding:6px 12px 7px;border-radius:4px;transition:opacity 1.4s}
 #keys b{color:#d5d8dc;font-weight:400;border:1px solid #555a61;padding:0 4px;border-radius:2px;margin-right:3px}
 
 /* ---------- 弹层 ---------- */
@@ -81,6 +83,9 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
 #rules ol{list-style:none;counter-reset:r}
 #rules li{counter-increment:r;font-size:17px;line-height:1.75;padding-left:30px;position:relative}
 #rules li:before{content:counter(r)".";position:absolute;left:0;color:#7a1f16;font-weight:700}
+/* 03:20 以后才渗出来的第 8、9 条 */
+#rules li.red{color:#b0120a;font-weight:700;letter-spacing:1px}
+#rules li.red.seep{filter:blur(.4px);text-shadow:0 0 6px rgba(176,18,10,.45)}
 #rules .rsign{text-align:right;margin-top:16px;font-size:15px;color:#5b5244}
 #rules .rclose{text-align:center;margin-top:14px;font-size:11px;color:#8b8068;font-family:system-ui}
 
@@ -90,6 +95,26 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
   padding:30px 36px;box-shadow:0 30px 80px rgba(0,0,0,.85);white-space:pre-wrap;
   font:17px/2 "KaiTi","STKaiti","Kaiti SC","Microsoft YaHei",serif}
 #note .nclose{display:block;margin-top:14px;font:11px system-ui;color:#8b8068;text-align:center}
+/* ---------- 躲藏时从门缝往外看 ---------- */
+#slit{display:none}
+/* 储物柜：右边一道竖着的门缝 + 柜门上方一排百叶气孔，其余是柜门内侧的冷灰铁皮 */
+#slit.locker{background:
+  linear-gradient(90deg,transparent 0 60.9%,#39424c 60.9% 61.2%,transparent 61.2% 63.7%,#39424c 63.7% 64%,transparent 64%),
+  repeating-linear-gradient(0deg,#0b0e11 0 22px,transparent 22px 34px) 30% 0/28% 23% no-repeat,
+  radial-gradient(ellipse at 62% 48%,#1b2128 0%,#0d1115 52%,#040506 100%)}
+/* 卫生间隔间：正中间一道门缝，上下是门框 */
+#slit.stall{background:
+  linear-gradient(90deg,transparent 0 48.1%,#4a534b 48.1% 48.4%,transparent 48.4% 51.6%,#4a534b 51.6% 51.9%,transparent 51.9%),
+  linear-gradient(0deg,#0c100c 0 13%,transparent 13% 92%,#0c100c 92%),
+  radial-gradient(ellipse at 50% 50%,#1c231b 0%,#0c110c 55%,#030403 100%)}
+/* 体力耗尽：视野跟着喘气一起一伏 */
+body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
+@keyframes tiredpulse{0%,100%{filter:brightness(1)}50%{filter:brightness(.62)}}
+/* ---------- 被抓到 ---------- */
+#dead{display:none;background:radial-gradient(ellipse at center,#1a0303 0%,#000 72%);z-index:31}
+#dead .etitle{font-size:13px;letter-spacing:8px;color:#ff4a3d;margin-bottom:12px;text-align:center}
+#dead h2{font-size:30px;letter-spacing:8px;margin-bottom:8px;text-align:center}
+#dead p{color:#8b8f96;font-size:14px;letter-spacing:2px;margin-bottom:34px;text-align:center}
 /* ---------- 过场动画 ---------- */
 #bars{position:fixed;inset:0;pointer-events:none;display:none}
 #bars:before,#bars:after{content:"";position:absolute;left:0;right:0;height:11vh;background:#000}
@@ -119,6 +144,19 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
 #pause{display:none;background:rgba(3,4,6,.82)}
 #pause h2{font-size:34px;letter-spacing:14px;margin-bottom:14px}
 #pause p{color:#8b8f96;font-size:13px;letter-spacing:2px}
+/* ---------- 设置面板 ---------- */
+.opts{pointer-events:auto;margin:20px 0 0;padding:14px 18px 12px;width:360px;background:rgba(10,12,16,.72);
+  border:1px solid rgba(255,255,255,.12);border-radius:4px;font-size:13px;color:#b9bcc2;letter-spacing:1px}
+.opts .row{display:flex;align-items:center;gap:12px;margin:8px 0}
+.opts label{flex:0 0 86px;color:#8b8f96}
+.opts input[type=range]{flex:1;accent-color:#c5281c;cursor:pointer}
+.opts .set-val{flex:0 0 46px;text-align:right;color:#e8e6e1;font-family:Consolas,"Courier New",monospace}
+.opts .chk{flex:1;display:flex;align-items:center;gap:8px;cursor:pointer}
+.opts .chk input{accent-color:#c5281c;cursor:pointer}
+.opts .set-reset{background:none;border:1px solid #44484e;color:#8b8f96;font-size:12px;padding:3px 10px;
+  border-radius:3px;cursor:pointer;letter-spacing:2px}
+.opts .set-reset:hover{color:#e8e6e1;border-color:#8b8f96}
+.opts .tip{margin-top:8px;font-size:11px;color:#5d6168;letter-spacing:1px}
 #ending{display:none;background:#000;z-index:30;padding:40px;overflow-y:auto;align-items:flex-start}
 #ending .ew{max-width:620px;text-align:left;margin:auto}
 #ending .etitle{font-size:13px;letter-spacing:8px;color:#ff4a3d;margin-bottom:10px}
@@ -148,11 +186,11 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
 <div id="scan" class="layer"></div>
 <div id="cctvred" class="layer"></div>
 <div id="flash" class="layer"></div>
+<div id="slit" class="layer"></div>
 
 <div id="hud" class="layer">
   <div id="clock">00:00</div>
   <div id="clocksub">夜班 00:00 — 06:00</div>
-  <div id="notice"><span>违规</span><i></i><i></i><i></i><i></i><i></i></div>
   <div id="tasks"><div class="hd">待办</div><div id="tasklist"></div></div>
   <div id="cross"></div>
   <div id="prompt"></div>
@@ -160,7 +198,7 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
   <div id="sub"></div>
   <div id="toasts"></div>
   <div id="keys">
-    <b>WASD</b>移动 &nbsp; <b>鼠标</b>视角 &nbsp; <b>E</b>互动 &nbsp; <b>Q</b>手机 &nbsp; <b>H</b>守则 &nbsp; <b>T</b>手电 &nbsp; <b>M</b>静音
+    <b>WASD</b>移动 &nbsp; <b>Shift</b>跑 &nbsp; <b>鼠标</b>视角 &nbsp; <b>E</b>互动 &nbsp; <b>F</b>躲进柜子 &nbsp; <b>Q</b>手机 &nbsp; <b>H</b>守则 &nbsp; <b>T</b>手电 &nbsp; <b>M</b>静音 &nbsp; <b>[ ]</b>灵敏度
   </div>
 </div>
 
@@ -168,7 +206,7 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
   <div class="cl" style="left:18px;top:14px">CAM 01 收银台</div>
   <div class="cl" style="left:calc(50% + 18px);top:14px">CAM 02 货架区</div>
   <div class="cl" style="left:18px;top:calc(50% + 14px)">CAM 03 大门</div>
-  <div class="cl" style="left:calc(50% + 18px);top:calc(50% + 14px)">CAM 04 后仓</div>
+  <div class="cl" style="left:calc(50% + 18px);top:calc(50% + 14px)">CAM 04 仓库</div>
   <div class="rec">● REC</div>
   <div class="exit">按 E 或 Esc 离开监控</div>
 </div>
@@ -189,6 +227,7 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
     <li>小票机自己出纸，把纸撕掉，不要读。</li>
     <li>凌晨 3 点 33 分前后，不要看监控。</li>
     <li>天亮之前，不要离开店里。</li>
+    <li>仓库里寄放着四具服装店模特。清点时如果数出第五具，别再数。</li>
   </ol>
   <div class="rsign">—— 店长</div>
   <div class="rclose">按 H 收起</div>
@@ -211,16 +250,26 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
     背熟它。照着做。别问为什么。
   </div>
   <div class="ctl">
-    <span><b>W A S D</b>移动</span><span><b>鼠标</b>环顾</span><span><b>E</b>互动 / 按住</span>
-    <span><b>Q</b>手机</span><span><b>H</b>夜班守则</span><span><b>T</b>手电筒</span>
+    <span><b>W A S D</b>移动</span><span><b>Shift</b>跑（会喘）</span><span><b>鼠标</b>环顾</span>
+    <span><b>E</b>互动 / 按住</span><span><b>F</b>躲进储物柜</span><span><b>Q</b>手机</span>
+    <span><b>H</b>夜班守则</span><span><b>T</b>手电筒</span><span><b>Esc</b>暂停</span>
   </div>
   <button class="btn" id="gobtn">打卡上班</button>
+  <div class="opts">
+    <div class="row"><label>鼠标灵敏度</label><input class="set-sens" type="range" min="0.2" max="3" step="0.05" value="1"><span class="set-val">100%</span></div>
+    <div class="row"><label class="chk"><input class="set-inv" type="checkbox">反转 Y 轴</label><button class="set-reset" type="button">恢复默认</button></div>
+    <div class="tip">游戏中按 [ 和 ] 也能调；按 Esc 暂停后可以拖滑块</div>
+  </div>
   <div class="note">建议戴耳机 · 夜间请调低亮度</div>
 </div>
 
 <div id="pause" class="screen">
   <h2>暂停</h2>
   <p>点击画面继续</p>
+  <div class="opts">
+    <div class="row"><label>鼠标灵敏度</label><input class="set-sens" type="range" min="0.2" max="3" step="0.05" value="1"><span class="set-val">100%</span></div>
+    <div class="row"><label class="chk"><input class="set-inv" type="checkbox">反转 Y 轴</label><button class="set-reset" type="button">恢复默认</button></div>
+  </div>
 </div>
 
 <div id="ending" class="screen">
@@ -233,11 +282,19 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
   </div>
 </div>
 
+<div id="dead" class="screen">
+  <div class="etitle">它找到你了</div>
+  <h2 id="dead-time">00:00</h2>
+  <p>这一段夜班，从上一个整点重来。</p>
+  <button class="btn" id="retrybtn">回到上一个时段重试</button>
+</div>
+
 <div id="fade" class="layer"></div>
 <div id="err"></div>
 
 <script src="three.min.js"></script>
 <script src="js/audio.js"></script>
+<script src="js/surface.js"></script>
 <script src="js/world.js"></script>
 <script src="js/entities.js"></script>
 <script src="js/game.js"></script>

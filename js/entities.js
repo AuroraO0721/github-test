@@ -6,6 +6,27 @@
 
   function lam(p) { p.flatShading = true; return NS.lam(p); }
 
+  // 假人胸口的吊牌贴图：两位编号 + 店名；'blank' = 没有字，只有一块暗红的指印
+  function tagTex(txt) {
+    var c = document.createElement('canvas'); c.width = 96; c.height = 144;
+    var g = c.getContext('2d');
+    g.fillStyle = '#ece5d0'; g.fillRect(0, 0, 96, 144);
+    g.strokeStyle = '#2a2620'; g.lineWidth = 4; g.strokeRect(5, 5, 86, 134);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    if (txt && txt !== 'blank') {
+      g.fillStyle = '#2a2620'; g.font = '700 58px Consolas,"Courier New",monospace';
+      g.fillText(txt, 48, 58);
+      g.font = '700 15px sans-serif'; g.fillText('鲸鱼便利', 48, 116);
+    } else {
+      g.fillStyle = 'rgba(112,10,6,0.88)';
+      g.beginPath(); g.ellipse(40, 60, 24, 33, 0.3, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.ellipse(62, 92, 13, 18, 0.2, 0, Math.PI * 2); g.fill();
+    }
+    var t = new THREE.CanvasTexture(c);
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter;
+    return t;
+  }
+
   NS.makeHuman = function (o) {
     o = o || {};
     var s = (o.height || 1.72) / 1.72;
@@ -97,7 +118,7 @@
       }
     }
     if (o.eyes) {   // 它的眼睛：两点惨白
-      var dm = new THREE.MeshBasicMaterial({ color: 0xe8ecf2 });
+      var dm = new THREE.MeshBasicMaterial({ color: o.eyeColor || 0xe8ecf2 });
       var d1 = new THREE.Mesh(new THREE.BoxGeometry(0.028 * s, 0.028 * s, 0.02), dm);
       d1.position.set(-0.046 * s, 0.035 * s, 0.117 * s);
       var d2 = d1.clone(); d2.position.x = 0.046 * s;
@@ -146,69 +167,89 @@
     };
   };
 
-  /* 服装店的人偶：光滑的白色塑料、球形关节、圆形底座，没有五官 */
+  /* 服装店的展示模特：光滑的白色塑料、车削成型的躯干、球形关节、圆形底座，没有五官。
+     表面用环境反射做出塑料/烤漆的亮面，站在灯下会有一圈高光——比周围的方块"真"得多，也瘆人得多 */
   NS.makeMannequin = function (o) {
     o = o || {};
     var s = (o.height || 1.76) / 1.72;
-    var skin = new THREE.MeshPhongMaterial({ color: 0xdedcd4, flatShading: true, shininess: 70, specular: 0x3a3a3a });
-    var joint = new THREE.MeshPhongMaterial({ color: 0x8f8e88, flatShading: true, shininess: 40, specular: 0x222222 });
+    var env = NS.surf && NS.surf.envTex;
+    var skin = new THREE.MeshPhongMaterial({ color: 0xe9e6dd, shininess: 26, specular: 0x1a1a1a });
+    var joint = new THREE.MeshPhongMaterial({ color: 0xa9a69c, shininess: 18, specular: 0x0e0e0e });
+    if (env) {
+      skin.envMap = env; skin.combine = THREE.MixOperation; skin.reflectivity = 0.05;
+      joint.envMap = env; joint.combine = THREE.MixOperation; joint.reflectivity = 0.03;
+    }
     var g = new THREE.Group();
-    var base = new THREE.Mesh(new THREE.CylinderGeometry(0.27 * s, 0.31 * s, 0.03, 12), joint);
+    // 圆形底座 + 从脚后跟插上来的立杆
+    var base = new THREE.Mesh(new THREE.CylinderGeometry(0.27 * s, 0.31 * s, 0.03, 20), joint);
     base.position.y = 0.015; g.add(base);
+    var rod = new THREE.Mesh(new THREE.CylinderGeometry(0.012 * s, 0.012 * s, 0.5 * s, 6), joint);
+    rod.position.set(0, 0.26 * s, -0.12 * s); g.add(rod);
 
     var legLen = 0.86 * s, hipY = legLen + 0.03;
-    function limb(w, len, mat) {
-      var geo = new THREE.BoxGeometry(w, len, w); geo.translate(0, -len / 2, 0);
+    function seg(rTop, rBot, len, mat) {     // 上粗下细的一段肢体，原点在顶端
+      var geo = new THREE.CylinderGeometry(rTop, rBot, len, 12, 1); geo.translate(0, -len / 2, 0);
       return new THREE.Mesh(geo, mat);
     }
-    function ball(r) { return new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), joint); }
+    function ball(r) { return new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), joint); }
 
     var legL = new THREE.Group(), legR = new THREE.Group();
     legL.position.set(-0.09 * s, hipY, 0); legR.position.set(0.09 * s, hipY, 0);
     [legL, legR].forEach(function (lg) {
-      lg.add(limb(0.115 * s, legLen, skin));
-      var kn = ball(0.062 * s); kn.position.y = -legLen * 0.5; lg.add(kn);
-      var ft = new THREE.Mesh(new THREE.BoxGeometry(0.12 * s, 0.05 * s, 0.24 * s), skin);
-      ft.position.set(0, -legLen + 0.025 * s, 0.04 * s); lg.add(ft);
+      lg.add(seg(0.082 * s, 0.06 * s, legLen * 0.5, skin));                 // 大腿
+      var kn = ball(0.058 * s); kn.position.y = -legLen * 0.5; lg.add(kn);
+      var calf = seg(0.056 * s, 0.04 * s, legLen * 0.5, skin);               // 小腿
+      calf.position.y = -legLen * 0.5; lg.add(calf);
+      var ft = new THREE.Mesh(new THREE.SphereGeometry(0.06 * s, 12, 8), skin);
+      ft.scale.set(0.95, 0.5, 2.0); ft.position.set(0, -legLen + 0.03 * s, 0.045 * s); lg.add(ft);
       g.add(lg);
     });
 
     var torso = new THREE.Group(); torso.position.y = hipY;
-    var hips = new THREE.Mesh(new THREE.BoxGeometry(0.34 * s, 0.2 * s, 0.19 * s), skin); hips.position.y = 0.1 * s; torso.add(hips);
-    var waist = ball(0.085 * s); waist.position.y = 0.22 * s; waist.scale.set(1.5, 0.8, 1); torso.add(waist);
-    var chest = new THREE.Mesh(new THREE.BoxGeometry(0.42 * s, 0.34 * s, 0.21 * s), skin); chest.position.y = 0.42 * s; torso.add(chest);
-    var shoulders = new THREE.Mesh(new THREE.BoxGeometry(0.5 * s, 0.08 * s, 0.19 * s), skin); shoulders.position.y = 0.56 * s; torso.add(shoulders);
+    // 躯干：一条轮廓线绕轴旋转成型，再压扁成前后薄的一片
+    var prof = [[0.001, 0], [0.15, 0], [0.172, 0.07], [0.165, 0.16], [0.128, 0.25], [0.135, 0.33],
+      [0.172, 0.43], [0.2, 0.52], [0.185, 0.58], [0.085, 0.625], [0.05, 0.66], [0.045, 0.72]]
+      .map(function (p) { return new THREE.Vector2(p[0] * s, p[1] * s); });
+    var body = new THREE.Mesh(new THREE.LatheGeometry(prof, 18), skin);
+    body.scale.set(1, 1, 0.62); torso.add(body);
 
     function makeArm(side) {
-      var arm = new THREE.Group(); arm.position.set(side * 0.29 * s, 0.55 * s, 0);
+      var arm = new THREE.Group(); arm.position.set(side * 0.27 * s, 0.55 * s, 0);
       arm.rotation.z = side * 0.1;
-      arm.add(ball(0.058 * s));
-      arm.add(limb(0.085 * s, 0.31 * s, skin));
+      arm.add(ball(0.06 * s));
+      arm.add(seg(0.046 * s, 0.038 * s, 0.31 * s, skin));
       var fore = new THREE.Group(); fore.position.y = -0.31 * s;
       fore.rotation.x = -(o.elbow !== undefined ? o.elbow : 0.25);
-      fore.add(ball(0.05 * s));
-      fore.add(limb(0.072 * s, 0.3 * s, skin));
-      var wr = ball(0.036 * s); wr.position.y = -0.3 * s; fore.add(wr);
-      var hand = new THREE.Mesh(new THREE.BoxGeometry(0.06 * s, 0.13 * s, 0.035 * s), skin);
-      hand.position.y = -0.375 * s; fore.add(hand);
+      fore.add(ball(0.045 * s));
+      fore.add(seg(0.038 * s, 0.03 * s, 0.3 * s, skin));
+      var wr = ball(0.032 * s); wr.position.y = -0.3 * s; fore.add(wr);
+      var hand = new THREE.Mesh(new THREE.SphereGeometry(0.05 * s, 10, 8), skin);
+      hand.scale.set(0.62, 1.35, 0.36); hand.position.y = -0.375 * s; fore.add(hand);
       arm.add(fore); arm.userData.fore = fore;
       return arm;
     }
     var armL = makeArm(-1), armR = makeArm(1);
     torso.add(armL); torso.add(armR);
 
-    var neck = new THREE.Mesh(new THREE.CylinderGeometry(0.038 * s, 0.045 * s, 0.14 * s, 6), joint);
-    neck.position.y = 0.66 * s; torso.add(neck);
+    var neck = new THREE.Mesh(new THREE.CylinderGeometry(0.04 * s, 0.048 * s, 0.14 * s, 10), joint);
+    neck.position.y = 0.7 * s; torso.add(neck);
     var headG = new THREE.Group(); headG.position.y = 0.8 * s; torso.add(headG);
-    var head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.118 * s, 1), skin);
-    head.scale.set(0.92, 1.26, 1.02); headG.add(head);
+    var head = new THREE.Mesh(new THREE.SphereGeometry(0.112 * s, 20, 14), skin);
+    head.scale.set(0.9, 1.24, 1.0); headG.add(head);
     // 没有五官，但两侧有耳片、头顶有接缝：头转动时一眼就能看出来
     [-1, 1].forEach(function (sd) {
       var ear = new THREE.Mesh(new THREE.BoxGeometry(0.014 * s, 0.05 * s, 0.03 * s), joint);
-      ear.position.set(sd * 0.108 * s, 0, 0); headG.add(ear);
+      ear.position.set(sd * 0.1 * s, 0, 0); headG.add(ear);
     });
-    var seam = new THREE.Mesh(new THREE.BoxGeometry(0.006 * s, 0.02 * s, 0.2 * s), joint);
-    seam.position.set(0, 0.146 * s, 0); headG.add(seam);
+    var seam = new THREE.Mesh(new THREE.BoxGeometry(0.003 * s, 0.006 * s, 0.09 * s), joint);
+    seam.position.set(0, 0.137 * s, 0); headG.add(seam);
+    // 胸口挂着的吊牌：服装店的道具，编号 01~04；多出来的那一具吊牌是空白的，上面有一块暗红的指印
+    if (o.tag !== false) {
+      var tag = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.112), NS.lam({ map: tagTex(o.tag), side: THREE.DoubleSide }));
+      tag.position.set(0.06 * s, 0.4 * s, 0.128 * s); tag.rotation.z = 0.2; torso.add(tag);
+      var str = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.1, 0.004), NS.lam({ color: 0x8a8a8a }));
+      str.position.set(0.05 * s, 0.49 * s, 0.122 * s); torso.add(str);
+    }
     g.add(torso);
 
     return {

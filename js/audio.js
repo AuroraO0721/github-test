@@ -219,12 +219,15 @@
     g.gain.setValueAtTime(0.2, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 1.8);
     o.connect(f); f.connect(g); g.connect(master); o.start(t); o.stop(t + 1.9);
-    amb.gain.setTargetAtTime(0.25, t, 0.4);
+  };
+  // 整个环境声床的音量由游戏按"停电 / 猎杀 / 死寂"统一调度
+  A.setAmbLevel = function (v) {
+    if (!ctx) return;
+    amb.gain.setTargetAtTime(Math.max(0.0001, v), now(), 0.5);
   };
   A.powerUp = function () {
     if (!ctx) return;
     var t = now();
-    amb.gain.setTargetAtTime(1, t, 0.5);
     A.flicker();
     tone(100, t, 0.6, 'sawtooth', 0.06);
   };
@@ -242,67 +245,82 @@
     });
   };
 
-  /* ---------- 心跳 ---------- */
+  /* ---------- 心跳 ----------
+     单链式调度：每跳完一次，再按当时最新的危险度决定下一跳的间隔。
+     （原来每 500ms 重置一次定时器，间隔一旦大于 500ms 就永远等不到第二跳） */
+  var heartTimer = null, heartLevel = 0;
+  A._beats = 0;
   A.setHeart = function (level) { // 0..1
     heartLevel = level;
     if (!ctx) return;
-    if (level <= 0) { if (heartTimer) { clearInterval(heartTimer); heartTimer = null; } return; }
+    if (level <= 0) { if (heartTimer) { clearTimeout(heartTimer); heartTimer = null; } return; }
     if (heartTimer) return;
     var beat = function () {
-      if (!ctx || heartLevel <= 0) return;
+      if (!ctx || heartLevel <= 0) { heartTimer = null; return; }
       var t = now(), v = 0.25 + heartLevel * 0.55;
       tone(58, t, 0.13, 'sine', v);
       tone(52, t + 0.17, 0.16, 'sine', v * 0.7);
+      A._beats++;
+      heartTimer = setTimeout(beat, Math.max(260, Math.round(1050 - heartLevel * 620)));
     };
     beat();
-    heartTimer = setInterval(function () {
-      if (heartLevel <= 0) { clearInterval(heartTimer); heartTimer = null; return; }
-      beat();
-    }, 380);
-    A._heartBeat = beat;
   };
-  setInterval(function () { // 心跳间隔随危险度变化
-    if (!ctx || heartLevel <= 0 || !heartTimer) return;
-    clearInterval(heartTimer);
-    var beat = A._heartBeat;
-    heartTimer = setInterval(function () {
-      if (heartLevel <= 0) { clearInterval(heartTimer); heartTimer = null; return; }
-      beat();
-    }, Math.round(1050 - heartLevel * 620));
-  }, 500);
 
-  /* ---------- 收音机 ---------- */
-  A.radioOn = function () {
+  /* ---------- 收音机 ----------
+     mellow：两点之前，略带怀旧感的夜间电台和弦（柔和、有人味）
+     eerie ：两点之后，信号走音的诡异旋律 */
+  var MELLOW = [[261.63, 329.63, 392.0, 493.88], [220.0, 261.63, 329.63, 392.0], [174.61, 220.0, 261.63, 349.23], [196.0, 246.94, 293.66, 392.0]];
+  function radioTick() {
+    if (!radioNodes) return;
+    var tt = now(), n = radioNodes, out = n.out;
+    n.i++;
+    if (n.mode === 'mellow') {
+      if (n.i % 3) return;
+      var ch = MELLOW[((n.i / 3) | 0) % MELLOW.length];
+      ch.forEach(function (fr, k) {
+        var o = ctx.createOscillator(); o.type = k % 2 ? 'sine' : 'triangle'; o.frequency.value = fr;
+        var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1300;
+        var og = ctx.createGain();
+        og.gain.setValueAtTime(0.0001, tt);
+        og.gain.exponentialRampToValueAtTime(0.085, tt + 0.6);
+        og.gain.setValueAtTime(0.085, tt + 1.4);
+        og.gain.exponentialRampToValueAtTime(0.0001, tt + 2.6);
+        o.connect(lp); lp.connect(og); og.connect(out);
+        o.start(tt); o.stop(tt + 2.7);
+      });
+      return;
+    }
+    var scale = [392, 466.2, 523.3, 587.3, 698.5, 622.3, 523.3, 466.2];
+    var fr = scale[n.i % scale.length] * (n.i % 5 === 4 ? 0.5 : 1) * (1 + (Math.random() - 0.5) * 0.07);
+    var o1 = ctx.createOscillator(); o1.type = 'triangle';
+    o1.frequency.setValueAtTime(fr, tt);
+    o1.frequency.linearRampToValueAtTime(fr * 0.97, tt + 0.7);
+    var g1 = ctx.createGain();
+    g1.gain.setValueAtTime(0.0001, tt);
+    g1.gain.exponentialRampToValueAtTime(0.09, tt + 0.03);
+    g1.gain.exponentialRampToValueAtTime(0.0001, tt + 0.85);
+    var bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1300; bp.Q.value = 1.2;
+    o1.connect(bp); bp.connect(g1); g1.connect(out);
+    o1.start(tt); o1.stop(tt + 0.9);
+  }
+  A.radioOn = function (mode) {
     if (!ctx || radioNodes) return;
     var t = now();
     var out = ctx.createGain(); out.gain.value = 0.0001;
-    out.gain.exponentialRampToValueAtTime(0.5, t + 0.4);
+    out.gain.exponentialRampToValueAtTime(mode === 'mellow' ? 0.36 : 0.5, t + 0.4);
     out.connect(master);
     var s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
     var f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1500; f.Q.value = 0.8;
-    var g = ctx.createGain(); g.gain.value = 0.05;
+    var g = ctx.createGain(); g.gain.value = mode === 'mellow' ? 0.018 : 0.05;
     s.connect(f); f.connect(g); g.connect(out); s.start();
-    radioNodes = { out: out, src: s };
-    var scale = [392, 466.2, 523.3, 587.3, 698.5, 622.3, 523.3, 466.2];
-    var i = 0;
-    var play = function () {
-      if (!radioNodes) return;
-      var tt = now();
-      var fr = scale[i % scale.length] * (i % 5 === 4 ? 0.5 : 1);
-      var o = ctx.createOscillator(); o.type = 'triangle';
-      o.frequency.setValueAtTime(fr, tt);
-      o.frequency.linearRampToValueAtTime(fr * 0.985, tt + 0.7);
-      var og = ctx.createGain();
-      og.gain.setValueAtTime(0.0001, tt);
-      og.gain.exponentialRampToValueAtTime(0.09, tt + 0.03);
-      og.gain.exponentialRampToValueAtTime(0.0001, tt + 0.85);
-      var bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1300; bp.Q.value = 1.2;
-      o.connect(bp); bp.connect(og); og.connect(radioNodes.out);
-      o.start(tt); o.stop(tt + 0.9);
-      i++;
-    };
-    play();
-    radioTimer = setInterval(play, 720);
+    radioNodes = { out: out, src: s, g: g, mode: mode === 'mellow' ? 'mellow' : 'eerie', i: -1 };
+    radioTick();
+    radioTimer = setInterval(radioTick, 720);
+  };
+  A.radioMode = function (mode) {   // 同一个电台，信号突然变了
+    if (!radioNodes || radioNodes.mode === mode) return;
+    radioNodes.mode = mode; radioNodes.i = -1;
+    radioNodes.g.gain.setTargetAtTime(mode === 'mellow' ? 0.018 : 0.05, now(), 0.3);
   };
   A.radioOff = function () {
     if (!radioNodes) return;
@@ -579,5 +597,82 @@
     s.connect(ng); ng.connect(out); s.start(t); s.stop(t + 0.8);
     tone(52, t, 0.7, 'sine', 1.0, out);
     tone(38, t + 0.02, 0.9, 'sine', 0.8, out);
+  };
+
+  /* ---------- 恶意度 / 猎杀 用的补充音效 ---------- */
+  function panTo(v, dest) {   // v: -1 左 ~ 1 右
+    if (!ctx.createStereoPanner) return dest || master;
+    var p = ctx.createStereoPanner();
+    p.pan.value = Math.max(-1, Math.min(1, v || 0));
+    p.connect(dest || master);
+    return p;
+  }
+  // 塑料关节的"咔哒"
+  A.joint = function (vol) {
+    if (!ctx) return;
+    var t = now(), out = panned();
+    noiseHit(t, 0.02, 'bandpass', 2400, 3, 0.3 * (vol || 1), out);
+    tone(880, t, 0.03, 'square', 0.05 * (vol || 1), out);
+    noiseHit(t + 0.07, 0.03, 'bandpass', 1500, 3, 0.2 * (vol || 1), out);
+  };
+  // 拖行声
+  A.drag = function (dur) {
+    if (!ctx) return;
+    var t = now(); dur = dur || 2.4;
+    var s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
+    var f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 380; f.Q.value = 1.2;
+    var g = ctx.createGain(), out = panned();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.16, t + dur * 0.4);
+    g.gain.linearRampToValueAtTime(0.0001, t + dur);
+    var lfo = ctx.createOscillator(); lfo.frequency.value = 9;
+    var lg = ctx.createGain(); lg.gain.value = 0.06; lfo.connect(lg); lg.connect(g.gain);
+    s.connect(f); f.connect(g); g.connect(out);
+    s.start(t); lfo.start(t); s.stop(t + dur + 0.1); lfo.stop(t + dur + 0.1);
+  };
+  // 由远及近的重脚步
+  A.heavySteps = function (n, near, pan) {
+    if (!ctx) return;
+    var t = now(), out = panTo(pan || 0);
+    n = n || 5;
+    for (var i = 0; i < n; i++) {
+      var t0 = t + i * 0.62, v = (0.12 + 0.5 * (i + 1) / n) * (near || 1);
+      tone(52, t0, 0.2, 'sine', v, out);
+      noiseHit(t0, 0.07, 'lowpass', 300, 0.7, v * 0.5, out);
+    }
+  };
+  // 砸门
+  A.slam = function (vol, pan) {
+    if (!ctx) return;
+    var t = now(), v = vol || 0.7, out = panTo(pan || 0);
+    tone(58, t, 0.4, 'sine', v, out);
+    noiseHit(t, 0.14, 'lowpass', 420, 0.7, v * 0.6, out);
+    noiseHit(t + 0.03, 0.3, 'bandpass', 180, 2, v * 0.3, out);
+  };
+  // 猎杀实体的脚步（音量 / 声像随距离与方位变化）
+  A.hunterStep = function (vol, pan) {
+    if (!ctx) return;
+    var t = now(), out = panTo(pan || 0);
+    tone(60, t, 0.16, 'sine', vol, out);
+    noiseHit(t, 0.06, 'lowpass', 350, 0.7, vol * 0.5, out);
+  };
+  // 持续的大口喘气（体力耗尽 / 被追）：level 0..1
+  var pant = null;
+  A.setPant = function (level) {
+    if (!ctx) return;
+    if (!pant) {
+      if (level <= 0) return;
+      var s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
+      var f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1300; f.Q.value = 1.1;
+      var g = ctx.createGain(); g.gain.value = 0;
+      var lfo = ctx.createOscillator(); lfo.frequency.value = 1.9;
+      var lg = ctx.createGain(); lg.gain.value = 0;
+      lfo.connect(lg); lg.connect(g.gain);
+      s.connect(f); f.connect(g); g.connect(master);
+      s.start(); lfo.start();
+      pant = { g: g, lg: lg };
+    }
+    pant.g.gain.setTargetAtTime(level * 0.045, now(), 0.25);
+    pant.lg.gain.setTargetAtTime(level * 0.07, now(), 0.25);
   };
 })();
