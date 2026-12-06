@@ -1,0 +1,263 @@
+/* 夜班 · 人物（顾客 / 雨衣人 / 它 / 假人）—— 低面数恐怖风格 */
+(function () {
+  'use strict';
+  var NS = (window.NS = window.NS || {});
+  var THREE = window.THREE;
+
+  function lam(p) { p.flatShading = true; return NS.lam(p); }
+
+  NS.makeHuman = function (o) {
+    o = o || {};
+    var s = (o.height || 1.72) / 1.72;
+    var thin = o.thin || 1;                       // 肢体粗细
+    var mono = o.mannequin ? lam({ color: 0xd8d8d2 }) : null;
+    var g = new THREE.Group();
+    var mSkin = mono || lam({ color: o.skin !== undefined ? o.skin : 0xd9b99b });
+    if (o.glow !== undefined && mSkin.emissive) mSkin.emissive = new THREE.Color(o.glow);
+    var mCoat = mono || lam({ color: o.coat !== undefined ? o.coat : 0x2b3442 });
+    var mPants = mono || lam({ color: o.pants !== undefined ? o.pants : 0x1a1c21 });
+    var mHair = mono || lam({ color: o.hair !== undefined ? o.hair : 0x15130f });
+    var mShoe = mono || lam({ color: 0x0c0c0d });
+
+    var legLen = 0.86 * s, hipY = legLen;
+    var armLen = (o.armLen || 0.64) * s;
+
+    /* 腿 + 鞋 */
+    var legGeo = new THREE.BoxGeometry(0.13 * s * thin, legLen, 0.15 * s * thin);
+    legGeo.translate(0, -legLen / 2, 0);
+    var legL = new THREE.Mesh(legGeo, mPants); legL.position.set(-0.095 * s, hipY, 0);
+    var legR = new THREE.Mesh(legGeo, mPants); legR.position.set(0.095 * s, hipY, 0);
+    var shoeGeo = new THREE.BoxGeometry(0.14 * s, 0.07 * s, 0.25 * s);
+    var shoeL = new THREE.Mesh(shoeGeo, mShoe); shoeL.position.set(0, -legLen + 0.035 * s, 0.045 * s); legL.add(shoeL);
+    var shoeR = shoeL.clone(); legR.add(shoeR);
+
+    /* 躯干：髋 / 胸 / 肩三段，整体可前倾（驼背） */
+    var torso = new THREE.Group(); torso.position.y = hipY; torso.rotation.x = o.hunch || 0;
+    var hips = new THREE.Mesh(new THREE.BoxGeometry(0.36 * s * thin, 0.2 * s, 0.2 * s), mPants); hips.position.y = 0.1 * s;
+    var chest = new THREE.Mesh(new THREE.BoxGeometry(0.44 * s * thin, 0.38 * s, 0.23 * s), mCoat); chest.position.y = 0.39 * s;
+    var shoulders = new THREE.Mesh(new THREE.BoxGeometry(0.53 * s * thin, 0.09 * s, 0.2 * s), mCoat); shoulders.position.y = 0.555 * s;
+    torso.add(hips); torso.add(chest); torso.add(shoulders);
+    if (o.apron) {   // 围裙
+      var ap = new THREE.Mesh(new THREE.BoxGeometry(0.34 * s, 0.5 * s, 0.02 * s), lam({ color: o.apron }));
+      ap.position.set(0, 0.2 * s, 0.125 * s); torso.add(ap);
+    }
+
+    /* 手臂：上臂 + 前臂（肘部微弯）+ 手；o.fingers 给出过长的手指 */
+    var upLen = armLen * 0.5, foreLen = armLen * 0.5;
+    var upGeo = new THREE.BoxGeometry(0.1 * s * thin, upLen, 0.1 * s * thin); upGeo.translate(0, -upLen / 2, 0);
+    var foreGeo = new THREE.BoxGeometry(0.082 * s * thin, foreLen, 0.082 * s * thin); foreGeo.translate(0, -foreLen / 2, 0);
+    function makeArm(side) {
+      var arm = new THREE.Group(); arm.position.set(side * 0.29 * s * thin, 0.55 * s, 0);
+      arm.add(new THREE.Mesh(upGeo, mCoat));
+      var fore = new THREE.Group(); fore.position.y = -upLen;
+      fore.rotation.x = -(o.elbow !== undefined ? o.elbow : 0.2);
+      fore.add(new THREE.Mesh(foreGeo, mCoat));
+      var hand = new THREE.Mesh(new THREE.BoxGeometry(0.07 * s * thin, 0.1 * s, 0.04 * s), mSkin);
+      hand.position.y = -foreLen - 0.04 * s; fore.add(hand);
+      if (o.fingers) {
+        for (var i = -1; i <= 1; i++) {
+          var f = new THREE.Mesh(new THREE.BoxGeometry(0.014 * s, 0.17 * s, 0.014 * s), mSkin);
+          f.position.set(i * 0.022 * s, -foreLen - 0.17 * s, 0); fore.add(f);
+        }
+      }
+      if (o.bag && side === 1) {   // 手里的袋子
+        var bag = new THREE.Mesh(new THREE.BoxGeometry(0.06 * s, 0.26 * s, 0.3 * s), lam({ color: o.bag }));
+        bag.position.set(0.02 * s, -foreLen - 0.2 * s, 0); fore.add(bag);
+      }
+      arm.add(fore);
+      arm.userData.fore = fore;
+      return arm;
+    }
+    var armL = makeArm(-1), armR = makeArm(1);
+    torso.add(armL); torso.add(armR);
+
+    var phone = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.14, 0.012), new THREE.MeshBasicMaterial({ color: 0xdfe9ff }));
+    phone.position.set(0, -foreLen - 0.06 * s, 0.05 * s); phone.visible = false;
+    armR.userData.fore.add(phone);
+
+    /* 脖子 + 头：低面数二十面体，拉长 */
+    var neck = new THREE.Mesh(new THREE.BoxGeometry(0.075 * s, 0.14 * s, 0.075 * s), mSkin);
+    neck.position.y = 0.65 * s; torso.add(neck);
+    var headG = new THREE.Group(); headG.position.y = 0.79 * s; torso.add(headG);
+    var head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.118 * s, 1), mSkin);
+    head.scale.set(0.95, 1.24, 1.05); headG.add(head);
+
+    if (o.face !== false) {
+      var eyeMat = new THREE.MeshBasicMaterial({ color: 0x0b0b0b });
+      var e1 = new THREE.Mesh(new THREE.BoxGeometry(0.032 * s, 0.024 * s, 0.02), eyeMat);
+      e1.position.set(-0.045 * s, 0.03 * s, 0.117 * s);
+      var e2 = e1.clone(); e2.position.x = 0.045 * s;
+      headG.add(e1); headG.add(e2);
+      if (o.mask) {
+        var mk = new THREE.Mesh(new THREE.BoxGeometry(0.19 * s, 0.11 * s, 0.06 * s), lam({ color: 0xbfe0f2 }));
+        mk.position.set(0, -0.05 * s, 0.085 * s); headG.add(mk);
+      } else {
+        var mo = new THREE.Mesh(new THREE.BoxGeometry(0.06 * s, 0.012 * s, 0.02), eyeMat);
+        mo.position.set(0, -0.058 * s, 0.115 * s); headG.add(mo);
+      }
+    }
+    if (o.eyes) {   // 它的眼睛：两点惨白
+      var dm = new THREE.MeshBasicMaterial({ color: 0xe8ecf2 });
+      var d1 = new THREE.Mesh(new THREE.BoxGeometry(0.028 * s, 0.028 * s, 0.02), dm);
+      d1.position.set(-0.046 * s, 0.035 * s, 0.117 * s);
+      var d2 = d1.clone(); d2.position.x = 0.046 * s;
+      headG.add(d1); headG.add(d2);
+    }
+
+    /* 嘴：一条黑缝，靠近时纵向张开；o.teeth 给出上下两排牙 */
+    var mouth = null;
+    if (o.mouth) {
+      mouth = new THREE.Group(); mouth.position.set(0, -0.062 * s, 0.108 * s);
+      mouth.add(new THREE.Mesh(new THREE.BoxGeometry(0.1 * s, 0.018 * s, 0.03 * s), new THREE.MeshBasicMaterial({ color: 0x000000 })));
+      if (o.teeth) {
+        var tm = new THREE.MeshBasicMaterial({ color: 0xd9d9cf });
+        for (var t = -3; t <= 3; t++) {
+          var up = new THREE.Mesh(new THREE.BoxGeometry(0.011 * s, 0.011 * s, 0.012 * s), tm);
+          up.position.set(t * 0.014 * s, 0.007 * s, 0.016 * s); mouth.add(up);
+          var dn = up.clone(); dn.position.y = -0.007 * s; mouth.add(dn);
+        }
+      }
+      headG.add(mouth);
+    }
+
+    if (o.hood) {
+      var hood = new THREE.Mesh(new THREE.ConeGeometry(0.2 * s, 0.34 * s, 6), mCoat);
+      hood.position.set(0, 0.07 * s, -0.02 * s); hood.rotation.x = -0.18; headG.add(hood);
+      var cape = new THREE.Mesh(new THREE.BoxGeometry(0.6 * s * thin, 0.98 * s, 0.32 * s), mCoat);
+      cape.position.y = 0.1 * s; torso.add(cape);
+    } else if (o.face !== false) {
+      var hair = new THREE.Mesh(new THREE.BoxGeometry(0.245 * s, 0.1 * s, 0.26 * s), mHair);
+      hair.position.set(0, 0.118 * s, -0.01 * s); headG.add(hair);
+      if (o.longHair) {
+        var hb = new THREE.Mesh(new THREE.BoxGeometry(0.25 * s, 0.3 * s, 0.1 * s), mHair);
+        hb.position.set(0, -0.02 * s, -0.1 * s); headG.add(hb);
+      }
+    }
+
+    /* 脚下的影子 */
+    var shadow = new THREE.Mesh(new THREE.CircleGeometry(0.36 * s, 12),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.42, depthWrite: false }));
+    shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.012; g.add(shadow);
+
+    g.add(legL); g.add(legR); g.add(torso);
+    return {
+      group: g, head: headG, legL: legL, legR: legR, armL: armL, armR: armR, torso: torso,
+      phone: phone, mouth: mouth, headY: hipY + 0.79 * s, phase: Math.random() * 6
+    };
+  };
+
+  /* 服装店的人偶：光滑的白色塑料、球形关节、圆形底座，没有五官 */
+  NS.makeMannequin = function (o) {
+    o = o || {};
+    var s = (o.height || 1.76) / 1.72;
+    var skin = new THREE.MeshPhongMaterial({ color: 0xdedcd4, flatShading: true, shininess: 70, specular: 0x3a3a3a });
+    var joint = new THREE.MeshPhongMaterial({ color: 0x8f8e88, flatShading: true, shininess: 40, specular: 0x222222 });
+    var g = new THREE.Group();
+    var base = new THREE.Mesh(new THREE.CylinderGeometry(0.27 * s, 0.31 * s, 0.03, 12), joint);
+    base.position.y = 0.015; g.add(base);
+
+    var legLen = 0.86 * s, hipY = legLen + 0.03;
+    function limb(w, len, mat) {
+      var geo = new THREE.BoxGeometry(w, len, w); geo.translate(0, -len / 2, 0);
+      return new THREE.Mesh(geo, mat);
+    }
+    function ball(r) { return new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), joint); }
+
+    var legL = new THREE.Group(), legR = new THREE.Group();
+    legL.position.set(-0.09 * s, hipY, 0); legR.position.set(0.09 * s, hipY, 0);
+    [legL, legR].forEach(function (lg) {
+      lg.add(limb(0.115 * s, legLen, skin));
+      var kn = ball(0.062 * s); kn.position.y = -legLen * 0.5; lg.add(kn);
+      var ft = new THREE.Mesh(new THREE.BoxGeometry(0.12 * s, 0.05 * s, 0.24 * s), skin);
+      ft.position.set(0, -legLen + 0.025 * s, 0.04 * s); lg.add(ft);
+      g.add(lg);
+    });
+
+    var torso = new THREE.Group(); torso.position.y = hipY;
+    var hips = new THREE.Mesh(new THREE.BoxGeometry(0.34 * s, 0.2 * s, 0.19 * s), skin); hips.position.y = 0.1 * s; torso.add(hips);
+    var waist = ball(0.085 * s); waist.position.y = 0.22 * s; waist.scale.set(1.5, 0.8, 1); torso.add(waist);
+    var chest = new THREE.Mesh(new THREE.BoxGeometry(0.42 * s, 0.34 * s, 0.21 * s), skin); chest.position.y = 0.42 * s; torso.add(chest);
+    var shoulders = new THREE.Mesh(new THREE.BoxGeometry(0.5 * s, 0.08 * s, 0.19 * s), skin); shoulders.position.y = 0.56 * s; torso.add(shoulders);
+
+    function makeArm(side) {
+      var arm = new THREE.Group(); arm.position.set(side * 0.29 * s, 0.55 * s, 0);
+      arm.rotation.z = side * 0.1;
+      arm.add(ball(0.058 * s));
+      arm.add(limb(0.085 * s, 0.31 * s, skin));
+      var fore = new THREE.Group(); fore.position.y = -0.31 * s;
+      fore.rotation.x = -(o.elbow !== undefined ? o.elbow : 0.25);
+      fore.add(ball(0.05 * s));
+      fore.add(limb(0.072 * s, 0.3 * s, skin));
+      var wr = ball(0.036 * s); wr.position.y = -0.3 * s; fore.add(wr);
+      var hand = new THREE.Mesh(new THREE.BoxGeometry(0.06 * s, 0.13 * s, 0.035 * s), skin);
+      hand.position.y = -0.375 * s; fore.add(hand);
+      arm.add(fore); arm.userData.fore = fore;
+      return arm;
+    }
+    var armL = makeArm(-1), armR = makeArm(1);
+    torso.add(armL); torso.add(armR);
+
+    var neck = new THREE.Mesh(new THREE.CylinderGeometry(0.038 * s, 0.045 * s, 0.14 * s, 6), joint);
+    neck.position.y = 0.66 * s; torso.add(neck);
+    var headG = new THREE.Group(); headG.position.y = 0.8 * s; torso.add(headG);
+    var head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.118 * s, 1), skin);
+    head.scale.set(0.92, 1.26, 1.02); headG.add(head);
+    // 没有五官，但两侧有耳片、头顶有接缝：头转动时一眼就能看出来
+    [-1, 1].forEach(function (sd) {
+      var ear = new THREE.Mesh(new THREE.BoxGeometry(0.014 * s, 0.05 * s, 0.03 * s), joint);
+      ear.position.set(sd * 0.108 * s, 0, 0); headG.add(ear);
+    });
+    var seam = new THREE.Mesh(new THREE.BoxGeometry(0.006 * s, 0.02 * s, 0.2 * s), joint);
+    seam.position.set(0, 0.146 * s, 0); headG.add(seam);
+    g.add(torso);
+
+    return {
+      group: g, head: headG, legL: legL, legR: legR, armL: armL, armR: armR, torso: torso,
+      phone: { visible: false }, mouth: null, headY: hipY + 0.8 * s, phase: 0
+    };
+  };
+
+  NS.walkHuman = function (h, dt, speed) {
+    h.phase += dt * speed * 3.4;
+    var sw = Math.sin(h.phase) * 0.55;
+    h.legL.rotation.x = sw; h.legR.rotation.x = -sw;
+    h.armL.rotation.x = h.carry ? -0.5 - sw * 0.12 : -sw * 0.7;
+    h.armR.rotation.x = h.reach ? -1.25 : sw * 0.7;
+    h.group.position.y = Math.abs(Math.sin(h.phase)) * 0.02;
+  };
+  NS.idleHuman = function (h, dt) {
+    h.phase += dt * 1.1;
+    h.legL.rotation.x *= 0.85; h.legR.rotation.x *= 0.85;
+    h.armL.rotation.x = h.carry ? -0.5 : Math.sin(h.phase) * 0.03;
+    if (h.reach) h.armR.rotation.x = -1.25;
+    else if (!h.phone.visible) h.armR.rotation.x = -Math.sin(h.phase) * 0.03;
+    h.torso.rotation.z = Math.sin(h.phase * 0.5) * 0.02;
+    h.group.position.y = Math.sin(h.phase * 0.5) * 0.005;
+  };
+
+  /* 沿路点行走 */
+  function Walker(h, speed) { this.h = h; this.path = []; this.i = 0; this.onDone = null; this.speed = speed || 1.15; }
+  Walker.prototype.go = function (points, onDone) {
+    this.path = points.slice(); this.i = 0; this.onDone = onDone || null;
+  };
+  Walker.prototype.update = function (dt) {
+    if (this.i >= this.path.length) return true;
+    var p = this.path[this.i], pos = this.h.group.position;
+    var dx = p[0] - pos.x, dz = p[1] - pos.z, d = Math.sqrt(dx * dx + dz * dz);
+    var step = this.speed * dt;
+    if (d <= step) {
+      pos.x = p[0]; pos.z = p[1]; this.i++;
+      if (this.i >= this.path.length) {
+        var cb = this.onDone; this.onDone = null;
+        if (cb) cb();
+        return true;
+      }
+    } else {
+      pos.x += dx / d * step; pos.z += dz / d * step;
+      this.h.group.rotation.y = Math.atan2(dx, dz);
+      NS.walkHuman(this.h, dt, this.speed);
+    }
+    return false;
+  };
+  NS.Walker = Walker;
+})();
