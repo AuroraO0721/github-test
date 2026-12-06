@@ -9,13 +9,12 @@
 html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#e8e6e1;
   font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",system-ui,sans-serif;
   user-select:none;-webkit-user-select:none}
-canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
-  image-rendering:crisp-edges;image-rendering:pixelated;
-  filter:contrast(1.14) saturate(0.72) brightness(0.94)}
+canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+canvas#c.psx{image-rendering:pixelated}
 .layer{position:fixed;inset:0;pointer-events:none}
 #vignette{background:radial-gradient(ellipse at center,rgba(0,0,0,0) 32%,rgba(0,0,0,.8) 100%)}
-#lines{opacity:.5;background:repeating-linear-gradient(0deg,rgba(0,0,0,.16) 0 1px,rgba(0,0,0,0) 1px 3px)}
-#grain{opacity:.12;mix-blend-mode:overlay;background-size:128px 128px}
+#lines{opacity:.06;background:repeating-linear-gradient(0deg,rgba(0,0,0,.16) 0 1px,rgba(0,0,0,0) 1px 3px)}
+#grain{opacity:.10;mix-blend-mode:overlay;background-size:128px 128px}
 #static{opacity:0;background-size:128px 128px;mix-blend-mode:screen}
 #scan{opacity:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.35) 0 2px,rgba(0,0,0,0) 2px 4px);transition:opacity .2s}
 #cctvred{opacity:0;background:rgba(170,0,0,.55);mix-blend-mode:screen}
@@ -73,20 +72,16 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
 .msg.sys .mbody{background:none;color:#7d8590;font-size:12px;text-align:center;padding:2px}
 .msg.unknown .mwho{color:#ff4a3d}
 .msg.unknown .mbody{background:#2a1414;color:#ffd9d4}
-#ph-foot{padding:9px;font-size:11px;color:#55595f;text-align:center;border-top:1px solid #22262d}
 
 #rules{display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-1deg);width:430px;
   background:#e6dfcb;color:#2a2620;padding:30px 34px 26px;box-shadow:0 30px 80px rgba(0,0,0,.85);
   font-family:"KaiTi","STKaiti","Kaiti SC","Microsoft YaHei",serif}
-#rules h2{font-size:26px;letter-spacing:8px;text-align:center;color:#7a1f16;margin-bottom:6px}
+#rules h2{font-size:26px;letter-spacing:4px;text-align:center;color:#2e3c36;margin-bottom:6px}
 #rules .rsub{text-align:center;font-size:12px;color:#7a6f5c;margin-bottom:16px;letter-spacing:2px}
 #rules ol{list-style:none;counter-reset:r}
 #rules li{counter-increment:r;font-size:17px;line-height:1.75;padding-left:30px;position:relative}
-#rules li:before{content:counter(r)".";position:absolute;left:0;color:#7a1f16;font-weight:700}
+#rules li:before{content:"";position:absolute;left:0;top:.45em;width:.72em;height:.72em;border:1px solid #6d675a}
 /* 03:20 以后才渗出来的第 8、9 条 */
-#rules li.red{color:#b0120a;font-weight:700;letter-spacing:1px}
-#rules li.red.seep{filter:blur(.4px);text-shadow:0 0 6px rgba(176,18,10,.45)}
-#rules .rsign{text-align:right;margin-top:16px;font-size:15px;color:#5b5244}
 #rules .rclose{text-align:center;margin-top:14px;font-size:11px;color:#8b8068;font-family:system-ui}
 
 #receipt{display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:270px;background:#f4f1e8;color:#222;
@@ -97,16 +92,18 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;
 #note .nclose{display:block;margin-top:14px;font:11px system-ui;color:#8b8068;text-align:center}
 /* ---------- 躲藏时从门缝往外看 ---------- */
 #slit{display:none}
-/* 储物柜：右边一道竖着的门缝 + 柜门上方一排百叶气孔，其余是柜门内侧的冷灰铁皮 */
+/* 门板用不相交的色块拼成，缝和百叶孔直接露出游戏画面。 */
 #slit.locker{background:
-  linear-gradient(90deg,transparent 0 60.9%,#39424c 60.9% 61.2%,transparent 61.2% 63.7%,#39424c 63.7% 64%,transparent 64%),
-  repeating-linear-gradient(0deg,#0b0e11 0 22px,transparent 22px 34px) 30% 0/28% 23% no-repeat,
-  radial-gradient(ellipse at 62% 48%,#1b2128 0%,#0d1115 52%,#040506 100%)}
-/* 卫生间隔间：正中间一道门缝，上下是门框 */
+  linear-gradient(90deg,#090c10,#1c222a 96%,#49515b) left bottom/48% 72% no-repeat,
+  linear-gradient(90deg,#090c10,#171d24) left top/18% 28% no-repeat,
+  linear-gradient(90deg,#171d24,#49515b) 100% 0/100% 9% no-repeat,
+  repeating-linear-gradient(0deg,#10151b 0 10px,transparent 10px 15px) 18vw 9vh/30% 19% no-repeat,
+  linear-gradient(90deg,#49515b,#1c222a 4%,#06080a) right bottom/47% 91% no-repeat}
 #slit.stall{background:
-  linear-gradient(90deg,transparent 0 48.1%,#4a534b 48.1% 48.4%,transparent 48.4% 51.6%,#4a534b 51.6% 51.9%,transparent 51.9%),
-  linear-gradient(0deg,#0c100c 0 13%,transparent 13% 92%,#0c100c 92%),
-  radial-gradient(ellipse at 50% 50%,#1c231b 0%,#0c110c 55%,#030403 100%)}
+  linear-gradient(90deg,#0b100e,#283229 97%,#475249) left/48% 100% no-repeat,
+  linear-gradient(90deg,#475249,#232b25 3%,#0b100e) right/48% 100% no-repeat,
+  linear-gradient(#101510,#202821) top/100% 8% no-repeat,
+  linear-gradient(#202821,#101510) bottom/100% 13% no-repeat}
 /* 体力耗尽：视野跟着喘气一起一伏 */
 body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
 @keyframes tiredpulse{0%,100%{filter:brightness(1)}50%{filter:brightness(.62)}}
@@ -150,6 +147,7 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
 .opts .row{display:flex;align-items:center;gap:12px;margin:8px 0}
 .opts label{flex:0 0 86px;color:#8b8f96}
 .opts input[type=range]{flex:1;accent-color:#c5281c;cursor:pointer}
+.opts select{flex:1;padding:4px 8px;border:1px solid #44484e;background:#191c22;color:#e8e6e1;font:inherit}
 .opts .set-val{flex:0 0 46px;text-align:right;color:#e8e6e1;font-family:Consolas,"Courier New",monospace}
 .opts .chk{flex:1;display:flex;align-items:center;gap:8px;cursor:pointer}
 .opts .chk input{accent-color:#c5281c;cursor:pointer}
@@ -165,16 +163,8 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
 #ending .stats{margin:26px 0 30px;border-top:1px solid #2a2d33;border-bottom:1px solid #2a2d33;padding:16px 0;font-size:14px;line-height:2;color:#9a9ea5}
 #ending .stats b{color:#e8e6e1;font-weight:400}
 #ending .stats .bad{color:#ff6a5e}
-#ending .stats .wage{float:right;color:#ffd166}
 #err{position:fixed;left:10px;bottom:10px;color:#ff6a5e;font:12px monospace;z-index:99;white-space:pre-wrap}
-/* 跳脸杀：整屏一张脸 */
-#jump{display:none;position:fixed;inset:0;width:100%;height:100%;z-index:26;pointer-events:none;
-  image-rendering:crisp-edges;image-rendering:pixelated;animation:jumpshake .7s linear}
-@keyframes jumpshake{
-  0%{transform:scale(2.2) translate(0,0)}12%{transform:scale(1.2) translate(-16px,10px)}
-  26%{transform:scale(1.06) translate(14px,-12px)}40%{transform:scale(1.14) translate(-10px,-8px)}
-  55%{transform:scale(1.03) translate(12px,8px)}70%{transform:scale(1.08) translate(-6px,6px)}
-  85%{transform:scale(1.02) translate(4px,-4px)}100%{transform:scale(1) translate(0,0)}}
+#ph-typing{min-height:1.4em;padding:5px 14px;color:#9bafaa;font-size:12px}
 </style>
 </head>
 <body>
@@ -198,7 +188,7 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
   <div id="sub"></div>
   <div id="toasts"></div>
   <div id="keys">
-    <b>WASD</b>移动 &nbsp; <b>Shift</b>跑 &nbsp; <b>鼠标</b>视角 &nbsp; <b>E</b>互动 &nbsp; <b>F</b>躲进柜子 &nbsp; <b>Q</b>手机 &nbsp; <b>H</b>守则 &nbsp; <b>T</b>手电 &nbsp; <b>M</b>静音 &nbsp; <b>[ ]</b>灵敏度
+    <b>WASD</b>移动 &nbsp; <b>Shift</b>跑 &nbsp; <b>鼠标</b>视角 &nbsp; <b>E</b>互动 &nbsp; <b>F</b>躲藏 &nbsp; <b>Q</b>手机 &nbsp; <b>H</b>清单 &nbsp; <b>T</b>手电 &nbsp; <b>M</b>静音 &nbsp; <b>[ ]</b>灵敏度
   </div>
 </div>
 
@@ -212,24 +202,15 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
 </div>
 
 <div id="phone">
-  <div id="ph-head">鲸鱼便利 · 夜班群 <span>Q 收起</span></div>
+  <div id="ph-head">消息 <span>Q 收起</span></div>
+  <div id="ph-typing" role="status"></div>
   <div id="ph-body"></div>
-  <div id="ph-foot">夜班期间请保持手机畅通</div>
 </div>
 
 <div id="rules">
-  <h2>夜班守则</h2>
-  <div class="rsub">鲸鱼便利 24H · 夜班人员必读</div>
-  <ol>
-    <li>凌晨两点以后进店的顾客，扫码时不要抬头看他们的脸。</li>
-    <li>监控出现红屏，立刻去后仓检查后门的锁。</li>
-    <li>收音机自己响的时候，马上关掉。</li>
-    <li>小票机自己出纸，把纸撕掉，不要读。</li>
-    <li>凌晨 3 点 33 分前后，不要看监控。</li>
-    <li>天亮之前，不要离开店里。</li>
-    <li>仓库里寄放着四具服装店模特。清点时如果数出第五具，别再数。</li>
-  </ol>
-  <div class="rsign">—— 店长</div>
+  <h2>夜班工作清单</h2>
+  <div class="rsub">鲸鱼便利 24H</div>
+  <ol></ol>
   <div class="rclose">按 H 收起</div>
 </div>
 
@@ -238,24 +219,19 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
 <div id="bars"></div>
 <div id="cs-sub"></div>
 <div id="cs-skip">按 E 跳过</div>
-<canvas id="jump" width="640" height="360"></canvas>
 
 <div id="start" class="screen">
   <h1>夜班</h1>
-  <div class="tag">24H 便利店 · 00:00 — 06:00</div>
-  <div class="intro">
-    你在鲸鱼便利上第一个夜班。<br>
-    收银、补货、拖地、巡监控——都是些再普通不过的活。<br>
-    收银台后面的墙上贴着《夜班守则》。<br>
-    背熟它。照着做。别问为什么。
-  </div>
+  <div class="tag">24H 便利店 · 00:00 至 06:00</div>
+  <div class="intro" id="start-intro"></div>
   <div class="ctl">
     <span><b>W A S D</b>移动</span><span><b>Shift</b>跑（会喘）</span><span><b>鼠标</b>环顾</span>
     <span><b>E</b>互动 / 按住</span><span><b>F</b>躲进储物柜</span><span><b>Q</b>手机</span>
-    <span><b>H</b>夜班守则</span><span><b>T</b>手电筒</span><span><b>Esc</b>暂停</span>
+    <span><b>H</b>工作清单</span><span><b>T</b>手电筒</span><span><b>Esc</b>暂停</span>
   </div>
   <button class="btn" id="gobtn">打卡上班</button>
   <div class="opts">
+    <label class="row">画面画质<select class="set-qual"><option value="crisp">清晰复古</option><option value="high">原生高清</option><option value="psx">PSX 像素</option></select></label>
     <div class="row"><label>鼠标灵敏度</label><input class="set-sens" type="range" min="0.2" max="3" step="0.05" value="1"><span class="set-val">100%</span></div>
     <div class="row"><label class="chk"><input class="set-inv" type="checkbox">反转 Y 轴</label><button class="set-reset" type="button">恢复默认</button></div>
     <div class="tip">游戏中按 [ 和 ] 也能调；按 Esc 暂停后可以拖滑块</div>
@@ -267,6 +243,7 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
   <h2>暂停</h2>
   <p>点击画面继续</p>
   <div class="opts">
+    <label class="row">画面画质<select class="set-qual"><option value="crisp">清晰复古</option><option value="high">原生高清</option><option value="psx">PSX 像素</option></select></label>
     <div class="row"><label>鼠标灵敏度</label><input class="set-sens" type="range" min="0.2" max="3" step="0.05" value="1"><span class="set-val">100%</span></div>
     <div class="row"><label class="chk"><input class="set-inv" type="checkbox">反转 Y 轴</label><button class="set-reset" type="button">恢复默认</button></div>
   </div>
@@ -294,6 +271,7 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
 
 <script src="three.min.js"></script>
 <script src="js/audio.js"></script>
+<script src="js/story.js"></script>
 <script src="js/surface.js"></script>
 <script src="js/world.js"></script>
 <script src="js/entities.js"></script>

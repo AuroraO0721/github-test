@@ -11,6 +11,7 @@
     c.width = w; c.height = h;
     draw(c.getContext('2d'), w, h);
     var t = new THREE.CanvasTexture(c);
+    t.anisotropy = 8;
     return t;
   }
   function speckle(g, w, h, n, alpha, light) {
@@ -289,15 +290,22 @@
     b.box(3.9, 1.2, -5.78, 8.0, 2.0, 0.44, 0x1b1e23, 'dark');
     b.box(3.9, 2.32, -5.7, 8.0, 0.24, 0.7, 0x1e6fd9);
     b.box(3.9, 0.1, -5.7, 8.0, 0.2, 0.7, 0x2a2d33, 'dark');
+    var fridgeLabels = new NS.Batch();
     for (var fx = 0.1; fx <= 7.95; fx += 1.3) b.box(fx, 1.2, -5.34, 0.06, 2.0, 0.06, 0x33373d, 'dark');
     for (var fy = 0.42; fy < 2.1; fy += 0.42) {
       b.box(3.9, fy, -5.5, 7.8, 0.02, 0.3, 0xd3d9de, 'metal');
       for (var bx = 0.25; bx < 7.8; bx += 0.15) {
         if (Math.random() < 0.1) continue;
-        b.box(bx, fy + 0.16, -5.47, 0.09, 0.3, 0.09, tint(), 'prod');
+        var bottleColor = tint();
+        b.box(bx, fy + 0.155, -5.47, 0.09, 0.26, 0.09, bottleColor, 'lam');
+        b.box(bx, fy + 0.30, -5.47, 0.05, 0.035, 0.05, bottleColor, 'lam');
+        fridgeLabels.quad(bx, fy + 0.15, -5.423, 0.085, 0.20, 'z+', bottleColor, 'prod');
       }
     }
     W.colliders.push([-0.1, -6, 8, -5.3]);
+    W.fridgeLabels = fridgeLabels.build();
+    W.fridgeLabels.traverse(function (m) { if (m.isMesh) m.receiveShadow = true; });
+    scene.add(W.fridgeLabels);
     var glow = new THREE.Mesh(new THREE.PlaneGeometry(7.8, 1.9), new THREE.MeshBasicMaterial({ color: 0xd8efff }));
     glow.position.set(3.9, 1.2, -5.555); scene.add(glow);
     W.fridgeGlow = glow.material;
@@ -337,23 +345,20 @@
       }
     });
     W.colliders.push([-8, -11.75, -7.0, -9.05]);
-    // 货架上压着的一页纸（小周的夜班日记）
-    var noteMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.4),
-      NS.lam({ color: 0xece5d0, side: THREE.DoubleSide, emissive: 0x2e2a22 }));
-    noteMesh.position.set(-7.02, 1.06, -10.4); noteMesh.rotation.set(0, Math.PI / 2, 0.08);
-    noteMesh.visible = false; scene.add(noteMesh);
-    W.note = noteMesh;
     // 三页日记各自的位置：储物柜里（工服口袋）、卫生间洗手台上、仓库最里面那托货上
     var NOTE_SPOTS = [
-      { p: [-2.12, 0.96, -10.74], r: [0, -Math.PI / 2, 0.1] },
+      { p: [-2.29, 1.13, -10.74], r: [0, -Math.PI / 2, 0.1] },
       { p: [1.1, 0.878, -8.78], r: [-Math.PI / 2, 0, 0.3] },
       { p: [-13.2, 0.632, -25.3], r: [-Math.PI / 2, 0, -0.2] }
     ];
-    W.placeNote = function (i) {
-      var s = NOTE_SPOTS[i] || NOTE_SPOTS[0];
-      noteMesh.position.set(s.p[0], s.p[1], s.p[2]); noteMesh.rotation.set(s.r[0], s.r[1], s.r[2]);
-      W.poi.note.set(s.p[0], s.p[1] + 0.06, s.p[2]);
-    };
+    var noteGeo = new THREE.PlaneGeometry(0.26, 0.30);
+    var noteMat = NS.lam({ color: 0xece5d0, side: THREE.DoubleSide, emissive: 0x2e2a22 });
+    W.notes = NOTE_SPOTS.map(function (s) {
+      var mesh = new THREE.Mesh(noteGeo, noteMat);
+      mesh.position.fromArray(s.p); mesh.rotation.fromArray(s.r);
+      mesh.visible = false; scene.add(mesh);
+      return mesh;
+    });
     // 货堆（搬货点），下面垫着木托盘
     b.box(-6.62, 0.06, -10.92, 1.3, 0.12, 1.25, 0x8a6a3c, 'lam');
     var pile = [[-6.9, 0.37, -10.6], [-6.35, 0.37, -10.75], [-6.85, 0.37, -11.15], [-6.9, 0.87, -10.8], [-6.3, 0.37, -11.25]];
@@ -855,6 +860,9 @@
     W.frontDoor.col = W.colliders[W.colliders.length - 1];
 
     var staticMesh = b.build();
+    staticMesh.traverse(function (mesh) {
+      if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true; }
+    });
     scene.add(staticMesh);
     W.staticMesh = staticMesh;
 
@@ -918,25 +926,31 @@
     W.neonMat = neonMat;
 
     /* ---------- 招聘启事 / 营业海报（红字是后来加的） ---------- */
-    function posterTex(head, lines, red, bg, band) {
-      return ctex(384, 512, function (g, w, h) {
+    function posterTex(copy, bg, band) {
+      var tex = ctex(384, 512, function (g, w, h) {
         g.fillStyle = bg; g.fillRect(0, 0, w, h);
         speckle(g, w, h, 400, 0.06, false);
         g.fillStyle = band; g.fillRect(0, 0, w, 96);
         g.fillStyle = '#ffffff'; g.font = '700 56px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle';
-        g.fillText(head, w / 2, 50);
+        g.fillText(copy.title, w / 2, 50, 342);
         g.fillStyle = '#22252b'; g.font = '700 40px ' + FONT;
-        lines.forEach(function (t, i) { g.fillText(t, w / 2, 170 + i * 62); });
-        g.save();
-        g.translate(w / 2, 420); g.rotate(-0.07);
-        g.fillStyle = '#b0120a'; g.font = '700 44px ' + FONT;
-        g.fillText(red, 0, 0);
-        g.restore();
+        copy.lines.forEach(function (t, i) { g.fillText(t, w / 2, 170 + i * 62, 342); });
       });
+      function footer(s) {
+        var g = tex.image.getContext('2d');
+        g.fillStyle = bg; g.fillRect(24, 392, 336, 70);
+        g.fillStyle = '#40444a'; g.font = '24px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(s || copy.footer, 192, 428, 330); tex.needsUpdate = true;
+      }
+      footer();
+      return { tex: tex, footer: footer };
     }
-    var posterA = plane(0.5, 0.66, posterTex('招 聘', ['夜班店员 1 名', '待遇面议', '立即上岗'], '上一个去哪了？', '#f1eee4', '#c5281c'), { lit: true });
+    var hiring = posterTex(NS.story.posters.hiring, '#f1eee4', '#254931');
+    var food = posterTex(NS.story.posters.food, '#eef2f7', '#1e6fd9');
+    W.posterTime = hiring.footer;
+    var posterA = plane(0.5, 0.66, hiring.tex, { lit: true });
     posterA.position.set(-7.985, 1.72, -3.6); posterA.rotation.y = Math.PI / 2; scene.add(posterA);
-    var posterB = plane(0.5, 0.66, posterTex('24H', ['本店全天营业', '欢迎光临'], '夜里不要数顾客', '#eef2f7', '#1e6fd9'), { lit: true });
+    var posterB = plane(0.5, 0.66, food.tex, { lit: true });
     posterB.position.set(7.985, 2.3, 1.7); posterB.rotation.y = -Math.PI / 2; scene.add(posterB);
 
     /* ---------- 湿脚印 / 玻璃上的手印（事件触发后才出现） ---------- */
@@ -957,6 +971,13 @@
       return Math.atan2(n[0] - q[0], n[1] - q[1]);
     }
     prints.visible = false; scene.add(prints); W.footprints = prints;
+    var entryPrints = new THREE.Group();
+    for (var i = 0; i < 2; i++) {
+      var wet = new THREE.Mesh(new THREE.CircleGeometry(0.085, 12), pm);
+      wet.scale.set(0.8, 1.65, 1); wet.rotation.x = -Math.PI / 2;
+      wet.position.set(i ? 0.11 : -0.11, 0.014, 5.52 - i * 0.34); entryPrints.add(wet);
+    }
+    entryPrints.visible = false; scene.add(entryPrints); W.entryPrints = entryPrints;
 
     var hands = new THREE.Group();
     var hm = new THREE.MeshBasicMaterial({ color: 0x1a0b0b, transparent: true, opacity: 0.85, depthWrite: false });
@@ -973,44 +994,30 @@
     });
     hands.visible = false; scene.add(hands); W.handprints = hands;
 
-    /* ---------- 夜班守则（墙上的那张纸） ---------- */
-    function drawRules(g, w, h, changed) {
+    /* ---------- 夜班工作清单 ---------- */
+    var rulesTex = ctex(512, 720, function (g, w, h) {
       g.fillStyle = '#e9e2cd'; g.fillRect(0, 0, w, h);
-      speckle(g, w, h, 600, 0.06, false);
-      g.fillStyle = 'rgba(120,90,40,0.12)'; g.beginPath(); g.arc(430, 620, 90, 0, 7); g.fill();
-      g.fillStyle = '#7a1f16'; g.font = '700 54px ' + FONT; g.textAlign = 'center';
-      g.fillText('夜班守则', w / 2, 84);
+      speckle(g, w, h, 320, 0.04, false);
+      g.fillStyle = '#2e3c36'; g.font = '700 54px ' + FONT; g.textAlign = 'center';
+      g.fillText('夜班工作清单', w / 2, 92);
       g.fillStyle = '#6b6252'; g.font = '22px ' + FONT;
-      g.fillText('鲸鱼便利 24H · 夜班人员必读', w / 2, 124);
+      g.fillText('鲸鱼便利 24H', w / 2, 134);
       g.textAlign = 'left'; g.fillStyle = '#2a2620'; g.font = '26px ' + FONT;
-      var L = ['一、凌晨两点以后进店的顾客，', '    扫码时不要抬头看他们的脸。',
-        '二、监控出现红屏，立刻去后仓', '    检查后门的锁。',
-        '三、收音机自己响的时候，马上关掉。', '四、小票机自己出纸，把纸撕掉，', '    不要读。',
-        '五、凌晨三点三十三分前后，', '    不要看监控。',
-        '六、天亮之前，不要离开店里。',
-        '七、仓库里寄放着四具服装店模特。', '    清点时如果数出第五具，别再数。'];
-      L.forEach(function (t, i) { g.fillText(t, 42, 176 + i * 37); });
-      if (changed) {
-        g.fillStyle = '#b0120a'; g.font = '700 28px ' + FONT;
-        g.fillText('八、不要相信店长。', 42, 176 + L.length * 37 + 12);
-        g.font = '22px ' + FONT;
-        g.fillText('九、它会学着你的样子。', 42, 176 + L.length * 37 + 46);
-      }
-      g.textAlign = 'right'; g.fillStyle = '#5b5244'; g.font = '24px ' + FONT;
-      g.fillText('—— 店长', w - 44, 700);
-    }
-    var rulesTex = ctex(512, 720, function (g, w, h) { drawRules(g, w, h, false); });
-    var rulesTex2 = ctex(512, 720, function (g, w, h) { drawRules(g, w, h, true); });
+      NS.story.checklist.forEach(function (t, i) {
+        var y = 215 + i * 62;
+        g.strokeRect(42, y - 22, 24, 24); g.fillText(t, 86, y);
+      });
+    });
     var rules = plane(0.62, 0.87, rulesTex, { lit: true });
     rules.position.set(-7.985, 1.62, 4.7); rules.rotation.y = Math.PI / 2; scene.add(rules);
     W.rulesMesh = rules;
-    W.setRules = function (changed) { rules.material.map = changed ? rulesTex2 : rulesTex; rules.material.needsUpdate = true; };
 
     /* ---------- 动态屏幕：时钟 / 收银机 / 监控 ---------- */
     var clock = { c: document.createElement('canvas') };
     clock.c.width = 256; clock.c.height = 128;
     clock.g = clock.c.getContext('2d');
     clock.tex = new THREE.CanvasTexture(clock.c);
+    clock.tex.anisotropy = 8;
     var clockM = plane(0.62, 0.31, clock.tex, {});
     clockM.position.set(-7.985, 2.5, 3.75); clockM.rotation.y = Math.PI / 2; scene.add(clockM);
     W.clock = clock;
@@ -1020,7 +1027,7 @@
       g.fillStyle = '#ff3b2f'; g.font = '700 84px "Consolas","Courier New",monospace';
       g.textAlign = 'center'; g.textBaseline = 'middle';
       g.shadowColor = '#ff3b2f'; g.shadowBlur = 18;
-      g.fillText(s, 128, 68);
+      g.fillText(s, 128, 68, 234);
       g.shadowBlur = 0;
       clock.tex.needsUpdate = true;
     };
@@ -1030,9 +1037,11 @@
     reg.c.width = 320; reg.c.height = 200;
     reg.g = reg.c.getContext('2d');
     reg.tex = new THREE.CanvasTexture(reg.c);
+    reg.tex.anisotropy = 8;
     var regM = plane(0.46, 0.29, reg.tex, {});
     regM.position.set(-3.2, 1.42, 3.105); regM.rotation.y = Math.PI; scene.add(regM);
     W.reg = reg;
+    W.regScreen = regM.material;
     W.drawReg = function (o) {
       var g = reg.g;
       g.fillStyle = '#062a2e'; g.fillRect(0, 0, 320, 200);
@@ -1145,6 +1154,10 @@
       return pl;
     });
     L.flash = new THREE.SpotLight(0xfff0d8, 0, 24, 0.46, 0.55, 1);
+    L.flash.shadow.mapSize.set(512, 512);
+    L.flash.shadow.camera.near = 0.2;
+    L.flash.shadow.camera.far = 22;
+    L.flash.shadow.bias = -0.0015;
     L.flash.position.set(0.15, -0.1, 0);
     L.flash.target.position.set(0, 0, -1);
     W.lights = L;
@@ -1177,7 +1190,6 @@
       stock: new THREE.Vector3(-12.0, 0.6, -7.25),
       restock: new THREE.Vector3(0.75, 0.9, -2.0),
       spill: new THREE.Vector3(4.0, 0.1, -4.3),
-      note: new THREE.Vector3(-7.0, 1.05, -10.4),
       receipt: new THREE.Vector3(-2.72, 1.15, 2.95),
       frontdoor: new THREE.Vector3(0, 1.2, 5.85),
       items: [new THREE.Vector3(-4.6, 1.12, 3.0), new THREE.Vector3(-4.25, 1.12, 3.0), new THREE.Vector3(-3.9, 1.12, 3.0)],

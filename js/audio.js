@@ -29,7 +29,7 @@
     amb = ctx.createGain();
     amb.gain.value = 0.0001;
     amb.connect(master);
-    amb.gain.exponentialRampToValueAtTime(1, now() + 3);
+    amb.gain.setTargetAtTime(1, now(), 0.7);
     startAmbience();
   };
   A.resume = function () { if (ctx && ctx.state === 'suspended') ctx.resume(); };
@@ -54,7 +54,8 @@
     // 冰柜压缩机
     var o3 = ctx.createOscillator(); o3.type = 'triangle'; o3.frequency.value = 100;
     var g3 = ctx.createGain(); g3.gain.value = 0.022;
-    o3.connect(g3); g3.connect(amb); o3.start();
+    var compressor = ctx.createGain();
+    o3.connect(g3); g3.connect(compressor); compressor.connect(amb); o3.start();
     var lfo = ctx.createOscillator(); lfo.frequency.value = 0.13;
     var lg = ctx.createGain(); lg.gain.value = 0.012;
     lfo.connect(lg); lg.connect(g3.gain); lfo.start();
@@ -70,12 +71,12 @@
     var nf = ctx.createBiquadFilter(); nf.type = 'lowpass'; nf.frequency.value = 420;
     var ng = ctx.createGain(); ng.gain.value = 0.05;
     n.connect(nf); nf.connect(ng); ng.connect(amb); n.start();
-    A._ambNodes = { g3: g3, g4: g4 };
+    A._ambNodes = { compressor: compressor };
   }
 
   A.setCompressor = function (on) {
     if (!ctx) return;
-    A._ambNodes.g3.gain.setTargetAtTime(on ? 0.022 : 0.0, now(), 0.3);
+    A._ambNodes.compressor.gain.setTargetAtTime(on ? 1 : 0, now(), 0.08);
   };
 
   /* ---------- 基础发声器 ---------- */
@@ -248,7 +249,6 @@
   /* ---------- 心跳 ----------
      单链式调度：每跳完一次，再按当时最新的危险度决定下一跳的间隔。
      （原来每 500ms 重置一次定时器，间隔一旦大于 500ms 就永远等不到第二跳） */
-  var heartTimer = null, heartLevel = 0;
   A._beats = 0;
   A.setHeart = function (level) { // 0..1
     heartLevel = level;
@@ -343,13 +343,13 @@
     return p;
   }
   // 贴在后颈的呼吸声
-  A.breath = function (dur) {
+  A.breath = function (dur, pan) {
     if (!ctx) return;
     var t = now(); dur = dur || 3.2;
     var s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
     var f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1100; f.Q.value = 1.4;
     var g = ctx.createGain(); g.gain.value = 0;
-    var out = panned();
+    var out = pan === undefined ? panned() : panTo(pan);
     // 吸——呼
     var half = dur / 2;
     g.gain.setValueAtTime(0.0001, t);
@@ -558,13 +558,13 @@
     noiseHit(t, dur, 'bandpass', 700, 0.8, 0.03);
   };
   // 隔间里传出的敲击
-  A.tap = function (n) {
+  A.tap = function (n, pan) {
     if (!ctx) return;
-    var t = now();
+    var t = now(), out = pan === undefined ? master : panTo(pan);
     for (var i = 0; i < (n || 3); i++) {
       var t0 = t + i * 0.3;
-      tone(150, t0, 0.07, 'sine', 0.4);
-      noiseHit(t0, 0.04, 'bandpass', 800, 2, 0.3);
+      tone(150, t0, 0.07, 'sine', 0.4, out);
+      noiseHit(t0, 0.04, 'bandpass', 800, 2, 0.3, out);
     }
   };
   // 跳脸杀的尖叫：音量拉满，撕裂感，失真也无所谓
@@ -656,6 +656,10 @@
     tone(60, t, 0.16, 'sine', vol, out);
     noiseHit(t, 0.06, 'lowpass', 350, 0.7, vol * 0.5, out);
   };
+  A.scanAt = function (pan, volume) {
+    if (!ctx) return;
+    tone(1480, now(), 0.075, 'square', volume, panTo(pan));
+  };
   // 持续的大口喘气（体力耗尽 / 被追）：level 0..1
   var pant = null;
   A.setPant = function (level) {
@@ -672,7 +676,7 @@
       s.start(); lfo.start();
       pant = { g: g, lg: lg };
     }
-    pant.g.gain.setTargetAtTime(level * 0.045, now(), 0.25);
-    pant.lg.gain.setTargetAtTime(level * 0.07, now(), 0.25);
+    pant.g.gain.setTargetAtTime(level * 0.055, now(), 0.25);
+    pant.lg.gain.setTargetAtTime(level * 0.045, now(), 0.25);
   };
 })();

@@ -23,6 +23,7 @@
       g.beginPath(); g.ellipse(62, 92, 13, 18, 0.2, 0, Math.PI * 2); g.fill();
     }
     var t = new THREE.CanvasTexture(c);
+    t.anisotropy = 8;
     t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearFilter;
     return t;
   }
@@ -160,7 +161,7 @@
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.42, depthWrite: false }));
     shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.012; g.add(shadow);
 
-    g.add(legL); g.add(legR); g.add(torso);
+    g.add(legL); g.add(legR); g.add(torso); enableShadows(g);
     return {
       group: g, head: headG, legL: legL, legR: legR, armL: armL, armR: armR, torso: torso,
       phone: phone, mouth: mouth, headY: hipY + 0.79 * s, phase: Math.random() * 6
@@ -250,13 +251,19 @@
       var str = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.1, 0.004), NS.lam({ color: 0x8a8a8a }));
       str.position.set(0.05 * s, 0.49 * s, 0.122 * s); torso.add(str);
     }
-    g.add(torso);
+    g.add(torso); enableShadows(g);
 
     return {
       group: g, head: headG, legL: legL, legR: legR, armL: armL, armR: armR, torso: torso,
       phone: { visible: false }, mouth: null, headY: hipY + 0.8 * s, phase: 0
     };
   };
+
+  function enableShadows(group) {
+    group.traverse(function (mesh) {
+      if (mesh.isMesh && !mesh.material.transparent) { mesh.castShadow = true; mesh.receiveShadow = true; }
+    });
+  }
 
   NS.walkHuman = function (h, dt, speed) {
     h.phase += dt * speed * 3.4;

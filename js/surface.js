@@ -744,10 +744,8 @@
   /* ================================================================== */
   /*  材质                                                              */
   /* ================================================================== */
-  /* 注意：这里刻意不用 bumpMap。r128 的凹凸贴图按屏幕导数扰动法线，
-     离墙越近、像素覆盖的面积越小，扰动就越离谱（近看满墙黑点），而画面本来
-     就是 340p 放大，凹凸带来的立体感几乎看不出来。细节全部交给贴图本身。 */
   var MATS = {}, ENV = [], WHM = [];
+  var BUMP = { floor: 0.015, bathFloor: 0.015, tile: 0.015, block: 0.022, conc: 0.018, concFloor: 0.018 };
   function phong(p, env) {
     var m = new THREE.MeshPhongMaterial(p);
     if (env) { m.userData.env = env; ENV.push(m); }
@@ -792,6 +790,7 @@
       case 'gloss': m = phong({ vertexColors: true, specular: 0x8a8a8a, shininess: 90 }, 0.3); break;
       default: m = NS.lam({ vertexColors: true });
     }
+    if (BUMP[tag]) { m.bumpMap = m.map; m.bumpScale = BUMP[tag]; }
     var isWh = WHM.indexOf(m) >= 0;
     if (solo && m.vertexColors) { m = m.clone(); m.vertexColors = false; if (m.userData.env) ENV.push(m); if (isWh) WHM.push(m); }
     MATS[key] = m;
@@ -924,17 +923,20 @@
     var sd = new THREE.Vector3().crossVectors(ax, up).normalize();      // 截面的"右"
     var upv = new THREE.Vector3().crossVectors(sd, ax).normalize();     // 截面的"上"
     var sc = UVS[tag] || UVS.plain, hw = w / 2, hh = h / 2, i, k;
-    /* 四个面：[法线, 面内 u 方向, u 半长, 面内 v 方向, v 半长, 沿法线偏移量] */
+    /* 六个面：[法线, 面内 u 方向, u 半长, 面内 v 方向, v 半长, 沿法线偏移量] */
     var upn = new THREE.Vector3().copy(upv).negate(), axn = new THREE.Vector3().copy(ax).negate();
+    var sdn = sd.clone().negate();
     var F = [
       [upv, ax, len / 2, sd, hw, hh],
       [upn, ax, len / 2, sd, hw, hh],
+      [sd, ax, len / 2, upv, hh, hw],
+      [sdn, ax, len / 2, upv, hh, hw],
       [ax, sd, hw, upv, hh, len / 2],
       [axn, sd, hw, upv, hh, len / 2]
     ];
     var q = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
     var c = new THREE.Vector3((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2);
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < F.length; i++) {
       var n = F[i][0], U = F[i][1], hu = F[i][2], V = F[i][3], hv = F[i][4], off = F[i][5], base = G.count;
       for (k = 0; k < 4; k++) {
         G.p.push(
