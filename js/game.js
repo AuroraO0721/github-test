@@ -363,6 +363,7 @@
   }
   function endCutscene() {
     CS.on = false;
+    if (NS.opening) NS.opening.stop();
     $('bars').style.display = 'none'; $('cs-skip').style.display = 'none';
     $('cs-sub').style.opacity = 0;
     // 过场的最后一个镜头朝哪，玩家视角就从哪开始——别硬切回旧朝向
@@ -1727,6 +1728,7 @@
     $('cctvlabels').dataset.channel = channel;
   }
   function openCCTV() {
+    if (G.cctvDown) { sub('监控是黑的——得先修好。', false, 2600); A.click(); return; }     // 设施坏了（js/market.js）
     G.cctvOpen = true; G.cctvView = 0; G.cctvShadow = false;
     G.cctvForbiddenView = cctvForbidden(); G.cctvScareAt = G.t + 0.7; G.cctvScareUntil = 0;
     selectCCTV(0); $('cctv-time').textContent = clockStr();
@@ -2025,8 +2027,9 @@
     NS.surf.setEnvStrength(off ? 0 : f);
     L.ceil.forEach(function (pl, i) {
       var dead = st >= 2 && G.dim && G.dim[i];      // Stage 2 起：卖场固定灭掉两盏，留一片暗区
-      pl.intensity = (off || dead) ? 0 : pl.userData.base * f;
-      var pc = W.panels[i].color; pc.setScalar(off ? 0.03 : dead ? 0.05 : 0.3 + 0.7 * f);
+      var mk = pl.userData.mktDim || 1;                                        // 新翼照明故障时整体变暗（js/market.js）
+      pl.intensity = (off || dead) ? 0 : pl.userData.base * f * mk;
+      var pc = W.panels[i].color; pc.setScalar(off ? 0.03 : dead ? 0.05 : (0.3 + 0.7 * f) * mk);
       if (red > 0) { pc.g *= 1 - red * 0.85; pc.b *= 1 - red * 0.9; }
       tintColor(pl.color, pl.userData.col, red, cold);
     });
@@ -3231,7 +3234,11 @@
       mann: MANN.filter(function (m) { return !m.fifth; }).map(function (m) {
         return { x: m.h.group.position.x, z: m.h.group.position.z, counted: m.counted, i: m.i };
       }),
-      fifth: G.fifth ? { x: G.fifth.ipos.x, z: G.fifth.ipos.z, step: G.fifth.step, spent: !!G.fifth.spent } : null
+      fifth: G.fifth ? { x: G.fifth.ipos.x, z: G.fifth.ipos.z, step: G.fifth.step, spent: !!G.fifth.spent } : null,
+      rocket: NS.Rocket ? NS.Rocket.snapshot() : null,      // 辣条库存 / 关系 / 首遇 / 已领取 / 已损坏 / 冷却与关键状态
+      mktDoors: MKT_DOORS.map(function (d) { return { open: d.open, locked: !!d.locked }; }),
+      npc: NS.npc ? NS.npc.snapshot() : null,
+      market: NS.market ? NS.market.snapshot() : null
     };
   }
   function takeCheckpoint() {
@@ -3335,6 +3342,13 @@
     W.radioDial.color.setHex(0x1a1a1a);
     if (c.W.radio) { A.radioOn(c.cold ? 'eerie' : 'mellow'); W.radioDial.color.setHex(0xff5533); }
     G.dread = Math.max(dreadFloor(), 45); G.dreadStage = 0;      // 重来时恶意度回落到 45，足够让你再紧张一次
+    if (NS.Rocket) NS.Rocket.restore(c.rocket);           // 旧存档没有 rocket 字段时用默认值；库存、拾取、破坏与冷却一起回到快照
+    if (NS.npc) NS.npc.restore(c.npc);
+    if (NS.market) NS.market.restore(c.market);
+    MKT_DOORS.forEach(function (d, i) {
+      var s = c.mktDoors && c.mktDoors[i];
+      d.open = !!(s && s.open); d.locked = !!(s && s.locked); d.a = d.open ? 1 : 0; d.until = 0;
+    });
     G.cp = c; G.cpNext = (Math.floor(G.min / 60) + 1) * 60;
     TIMERS.length = 0;
     updateDoors(1); updateLights(0); updatePlayer(0); paintClock();
@@ -3404,6 +3418,8 @@
     }
     if (Math.floor(G.min) !== prev) {
       paintClock();
+      var hrNow = Math.floor(G.min / 60);
+      if (hrNow !== G.lastHour) { G.lastHour = hrNow; emit('shift:hour', { hour: hrNow }); }
       if (!G.cust && !powerOut() && !holdTarget) drawRegIdle();
     }
     if (!G.keysFaded && G.t > 20) { G.keysFaded = true; refreshKeys(); }
@@ -3506,6 +3522,8 @@
     else if (!G.started) updateMenu(raw);
     else if (!G.paused && !G.over) update(raw * SPEED);
     W.updateWeather(steadyMenu && !G.started ? 0 : raw, !powerOut() && !G.lightsOff);
+    if (NS.opening && NS.opening.active()) NS.opening.update(raw);
+    if (NS.failShow && NS.failShow.active()) NS.failShow.update(raw);
     render();
   }
 
@@ -3678,7 +3696,8 @@
     window.focus(); lock();
     if (APP) { try { document.documentElement.requestFullscreen(); } catch (e) { } }
     if (!restoreSavedRun()) {
-      cutscene(INTRO, function () {
+      cutscene(NS.opening && NS.opening.steps ? NS.opening.steps(INTRO) : INTRO, function () {
+        emit('shift:start', {});
         P.yaw = Math.atan2(-4, -4.1); P.pitch = -0.045;
         $('hud').style.opacity = 1; G.cp = snapshot();
       });
