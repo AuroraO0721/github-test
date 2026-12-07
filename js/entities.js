@@ -16,7 +16,7 @@
     if (txt && txt !== 'blank') {
       g.fillStyle = '#2a2620'; g.font = '700 58px Consolas,"Courier New",monospace';
       g.fillText(txt, 48, 58);
-      g.font = '700 15px sans-serif'; g.fillText('鲸鱼便利', 48, 116);
+      g.font = '700 15px sans-serif'; g.fillText('67超市', 48, 116);
     } else {
       g.fillStyle = 'rgba(112,10,6,0.88)';
       g.beginPath(); g.ellipse(40, 60, 24, 33, 0.3, 0, Math.PI * 2); g.fill();

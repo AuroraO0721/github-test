@@ -390,7 +390,7 @@
     g.fillStyle = 'rgba(218,200,156,0.8)'; g.fillRect(0, h * 0.43, w, h * 0.13);   // 封箱胶带
     g.fillStyle = 'rgba(255,255,255,0.16)'; g.fillRect(0, h * 0.43, w, 3);
     g.fillStyle = 'rgba(58,38,20,0.85)'; g.font = '700 28px ' + FONT; g.textAlign = 'left'; g.textBaseline = 'middle';
-    g.fillText('鲸鱼便利', 16, 46);
+    g.fillText('67超市', 16, 46);
     g.font = '18px ' + FONT; g.fillText('配送 · 易碎 · 向上', 16, 82);
     g.beginPath(); g.moveTo(214, 86); g.lineTo(214, 40); g.lineTo(202, 54); g.moveTo(214, 40); g.lineTo(226, 54); g.strokeStyle = 'rgba(58,38,20,0.85)'; g.lineWidth = 4; g.stroke();
     g.fillStyle = '#ece7da'; g.fillRect(w * 0.54, h * 0.64, w * 0.4, h * 0.28);    // 面单
@@ -482,7 +482,7 @@
     g.fillStyle = 'rgba(120,90,40,0.12)'; g.beginPath(); g.arc(200, 280, 60, 0, 7); g.fill();
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillStyle = '#7a1f16'; g.font = '700 34px "KaiTi","STKaiti","Microsoft YaHei",serif'; g.fillText('寄 存 单', w / 2, 44);
-    g.fillStyle = '#6b6252'; g.font = '17px "KaiTi","STKaiti","Microsoft YaHei",serif'; g.fillText('鲸鱼便利 · 仓库', w / 2, 78);
+    g.fillStyle = '#6b6252'; g.font = '17px "KaiTi","STKaiti","Microsoft YaHei",serif'; g.fillText('67超市 · 仓库', w / 2, 78);
     g.fillRect(24, 96, w - 48, 1.5);
     g.textAlign = 'left'; g.fillStyle = '#2a2620'; g.font = '21px "KaiTi","STKaiti","Microsoft YaHei",serif';
     g.fillText('物品：服装店展示模特', 26, 128);
@@ -491,7 +491,7 @@
     g.fillText('暂放至：本月底', 26, 206);
     g.fillText('备注：请勿移动', 26, 240);
     g.fillRect(24, 262, w - 48, 1.5);
-    g.textAlign = 'right'; g.fillStyle = '#5b5244'; g.fillText('—— 店长', w - 26, 296);
+    g.textAlign = 'right'; g.fillStyle = '#5b5244'; g.fillText('—— 小丑', w - 26, 296);
     g.fillStyle = 'rgba(200,190,160,0.9)'; g.fillRect(w / 2 - 26, 0, 52, 16);    // 胶带
     return T(c, { aniso: 4 });
   };

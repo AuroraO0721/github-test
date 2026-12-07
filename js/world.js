@@ -1168,7 +1168,7 @@
       g.fillText('24H', w / 2, 90);
       g.shadowColor = '#3d8bff'; g.shadowBlur = 18;
       g.fillStyle = '#8fc0ff'; g.font = '700 54px ' + FONT;
-      g.fillText('鲸鱼便利', w / 2, 200);
+      g.fillText('67超市', w / 2, 200);
     });
     // 招牌挂在玻璃内侧，内外两面的字都朝向读者。
     b.box(-4.6, 2.30, 6.03, 1.8, 0.015, 0.02, 0x20232a, 'paintMetal');
@@ -1256,7 +1256,7 @@
       g.fillStyle = '#2e3c36'; g.font = '700 54px ' + FONT; g.textAlign = 'center';
       g.fillText('夜班工作清单', w / 2, 92);
       g.fillStyle = '#6b6252'; g.font = '22px ' + FONT;
-      g.fillText('鲸鱼便利 24H', w / 2, 134);
+      g.fillText('67超市 24H', w / 2, 134);
       g.textAlign = 'left'; g.fillStyle = '#2a2620'; g.strokeStyle = '#2a2620'; g.lineWidth = 2; g.font = '26px ' + FONT;
       NS.story.checklist.forEach(function (t, i) {
         var y = 215 + i * 62;
@@ -1308,7 +1308,7 @@
       g.fillStyle = o.warn ? '#240608' : '#062a2e'; g.fillRect(0, 0, 320, 200);
       g.fillStyle = o.warn ? '#8e2019' : '#12b8a6'; g.fillRect(0, 0, 320, 34);
       g.fillStyle = o.warn ? '#ffe4de' : '#04211f'; g.font = '700 20px ' + FONT; g.textAlign = 'left'; g.textBaseline = 'middle';
-      g.fillText('鲸鱼便利 POS', 12, 18);
+      g.fillText('67超市 POS', 12, 18);
       g.fillStyle = o.warn ? '#ff6356' : '#bff5ee'; g.font = '22px ' + FONT;
       g.fillText(o.line1 || '', 14, 68);
       if (o.warn) g.fillStyle = '#ffa59e';

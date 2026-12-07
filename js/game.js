@@ -270,7 +270,7 @@
   function phantomTyping() {
     if (G.typingUntil > G.t) return;
     G.typingUntil = G.t + 6;
-    setTyping('店长 正在输入…');
+    setTyping('小丑 正在输入…');
     A.buzz(1);
     schedule(6, function () { setTyping(''); });
   }
@@ -503,7 +503,7 @@
     setTaskText('leave', '从后门离开');
     A.click(); A.knock();
     drawRegIdle();
-    phone('店长', S.boss.frontBait);
+    phone('小丑', S.boss.frontBait);
   }
 
   var registerInt = addInt({
@@ -1710,7 +1710,7 @@
   function cctvForbidden() { return G.min >= 212 && G.min < 222; }
   function cctvBait() {
     A.slam(1, panOf(-10.5, -7.5)); A.cctvAlarm(panOf(W.poi.cctv.x, W.poi.cctv.z));
-    phone('店长', S.boss.cctvBait);
+    phone('小丑', S.boss.cctvBait);
   }
   function endCctvBait() {
     if (!G.flags.sawCctv) {
@@ -1795,18 +1795,18 @@
     if (!G.noteSeen[i]) W.notes[i].visible = true;
   }
   var SCRIPT = [
-    [0, function () { phone('店长', S.boss.arrival); }],
-    [2, function () { phone('店长', S.boss.list); }],
-    [5, function () { phone('店长', S.boss.change); }],
+    [0, function () { phone('小丑', S.boss.arrival); }],
+    [2, function () { phone('小丑', S.boss.list); }],
+    [5, function () { phone('小丑', S.boss.change); }],
     [8, function () { spawnCustomer('normal', 'oden'); }],
-    [12, function () { phone('店长', S.boss.bathroom); }],
-    [14, function () { phone('店长', S.boss.mannequins); }],
-    [20, function () { phone('店长', S.boss.restock); addTask('restock', '补货：仓库搬一箱泡面 → 2 号货架'); }],
+    [12, function () { phone('小丑', S.boss.bathroom); }],
+    [14, function () { phone('小丑', S.boss.mannequins); }],
+    [20, function () { phone('小丑', S.boss.restock); addTask('restock', '补货：仓库搬一箱泡面 → 2 号货架'); }],
     [30, function () { showNote(0); G.compStop = true; G.compT = 4; syncAmbience(); }],
-    [38, function () { spawnSpill(); phone('店长', S.boss.spill); addTask('spill', '拖地：去后仓拿拖把 → 拖干净'); }],
-    [55, function () { phone('店长', S.boss.cameras); addTask('cctv', '巡检：查看监控'); }],
+    [38, function () { spawnSpill(); phone('小丑', S.boss.spill); addTask('spill', '拖地：去后仓拿拖把 → 拖干净'); }],
+    [55, function () { phone('小丑', S.boss.cameras); addTask('cctv', '巡检：查看监控'); }],
     [70, function () { queueCustomer('normal', 'micro'); }],
-    [80, function () { phone('店长', S.boss.sleep); }],
+    [80, function () { phone('小丑', S.boss.sleep); }],
     [95, spawnRain],
     [104, function () { if (P.z > -6.2) { W.swayStrips(1.3); A.creak(); } }],   // 仓库的门帘自己晃了一下
     [112, function () { unknownText(S.unknown.front); }],
@@ -1836,7 +1836,7 @@
     [335, function () { takeCheckpoint(); blackout(); }],
     [345, function () { if (G.notesRead === 3) unknownText(S.unknown.leave); }],
     [360, function () {
-      phone('店长', S.boss.morning);
+      phone('小丑', S.boss.morning);
       if (G.cust) dismissCustomer();
       G.viaRear = G.notesRead === 3 && G.notice <= 1;
       if (G.viaRear) addTask('keyReturn', '把钥匙留在收银台', true);
