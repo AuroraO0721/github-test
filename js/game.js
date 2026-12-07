@@ -1972,6 +1972,7 @@
     A.setPant(G.hide && keys.Space ? 0 : (G.exhausted ? 1 : (G.stam < 0.35 ? 0.45 : 0)));
     document.body.classList.toggle('tired', G.exhausted);
     var sp = G.crouch ? 1.35 : (G.running ? 3.7 : (G.exhausted ? 2.1 : 2.5)), bob = 0;
+    if (NS.npc && NS.npc.slow) sp *= NS.npc.slow();          // 被讲解师纠缠时走不快
     if (f || r) {
       var len = Math.sqrt(f * f + r * r); f /= len; r /= len;
       var sy = Math.sin(P.yaw), cy = Math.cos(P.yaw);
@@ -2121,6 +2122,7 @@
       var cp = G.cust.h.group.position;
       auto = Math.abs(cp.x) < 1.4 && cp.z > 4.5 && cp.z < 8.0;
     }
+    if (!auto && NS.npc && NS.npc.atFrontDoor) auto = NS.npc.atFrontDoor();      // 顾客 NPC 进门 / 离场
     fd.open = G.doorOpen || auto || (!powerOut() && G.t < (G.emptyDoorUntil || 0));
     fd.a += ((fd.open ? 1 : 0) - fd.a) * Math.min(1, dt * 5);
     fd.l.position.x = -0.4 - fd.a * 0.74; fd.r.position.x = 0.4 + fd.a * 0.74;
@@ -2748,10 +2750,40 @@
     H.retreat = false; H.wait = 0; H.state = 'search';
     planTo(H, x, z);
   }
+  /* 猎杀实体的身体：平时是王警卫（js/npc-models.js），最终盘点仍是「无面的人」。
+     模型的关节每帧由动画覆盖，所以转头 / 抬手都走动画参数，不直接拧关节。 */
+  function makeHuntBody(who) {
+    if (who === 'guard' && NS.npcModels && NS.npcModels.guard) {
+      var m = NS.npcModels.guard();
+      return { group: m.group, head: m.parts.head, torso: m.parts.torso, armL: m.parts.armL, armR: m.parts.armR, legL: m.parts.legL, legR: m.parts.legR, model: m };
+    }
+    return NS.makeHunter(2.2);
+  }
+  function hIdle(H, dt) {
+    if (H.h.model) { H.h.model.animate(dt, { pose: 'idle', speed: 0, alert: true, look: H.look || 0 }); return; }
+    NS.idleHuman(H.h, dt);
+  }
+  function hWalk(H, dt, speed) {
+    if (H.h.model) { H.h.model.animate(dt, { pose: speed > 2.7 ? 'chase' : 'walk', speed: speed, alert: true }); return; }
+    NS.walkHuman(H.h, dt, speed);
+  }
+  function hLook(H, yaw) { if (H.h.model) H.look = yaw; else H.h.head.rotation.y = yaw; }
+  /* 猎杀实体的台词：平时是王警卫（voice-data.js），最终盘点仍走火箭模块里「无面的人」的台词 */
+  function huntLine(id, o) {
+    var H = G.hunt;
+    if (!H || !id) return;
+    o = o || {};
+    var p = H.h.group.position;
+    if (H.who === 'guard') {
+      /* 常规调查句 prio 2；发现玩家（force）与告老师回话 prio 3 —— 告老师那段排在浣熊喊名（prio 4）之后 */
+      var urgent = !!o.force || /^guard_tattle_/.test(id);
+      if (NS.voice) NS.voice.say(id, { x: p.x, z: p.z, maxD: 18, gain: 1.1, prio: urgent ? 3 : 2, queue: o.queue, force: o.force, creep: true });
+    } else if (NS.Rocket) NS.Rocket.monsterLine(id, o);
+  }
   function startHunt(final) {
-    if (G.hunt || G.over || CS.on || G.blackout || (G.invHunt && !final)) return false;
+    if (G.hunt || G.over || CS.on || G.blackout || (G.invHunt && !final) || G.noHunt) return false;      // G.noHunt：自动化验证时关掉猎杀实体
     var df = curDiff();
-    var h = NS.makeHunter(2.2);
+    var who = final ? 'monster' : 'guard', h = makeHuntBody(who);
     var sx = -16.5, sz = -14.5;
     if (final) { sx = WP.e2[0]; sz = WP.e2[1]; }
     else if (inWorld(P.x, P.z) && !inWarehouse(P.x, P.z)) { sx = -9.85; sz = -14.5; }     // 玩家在卖场：从仓库门口进来
@@ -2774,6 +2806,7 @@
     if (final) { planNode(G.hunt, WIDX.reg); refreshKeys(); return true; }
     flicker(0.75); G.shake = 0.3;
     sub(S.hint.hunt);
+    emit('hunt:start', { who: who, final: !!final });
     schedule(2.2, function () { if (G.hunt) A.slam(1, rearPan()); });
     refreshKeys();
     return true;
@@ -2781,6 +2814,7 @@
   function endHunt() {
     var H = G.hunt; if (!H || H.exec) return;
     scene.remove(H.h.group); G.hunt = null;
+    emit('hunt:end', { who: H.who });
     showBreath(false);
     G.dread = 25; G.dreadStage = 1;
     G.floorHold = G.min + 45; G.compStop = false; G.compT = 12;
@@ -2828,17 +2862,17 @@
       if (!huntStep(H, t[0], t[1], speed, dt)) return false;
       H.path.shift();
     }
-    NS.idleHuman(H.h, dt);
+    hIdle(H, dt);
     return true;
   }
   function huntStep(H, x, z, speed, dt) {
     var g = H.h.group, pos = g.position, dx = x - pos.x, dz = z - pos.z, d = Math.hypot(dx, dz);
     if (d < 0.02) return true;
     var st = Math.min(d, speed * dt), nx = pos.x + dx / d * st, nz = pos.z + dz / d * st;
-    if (!clearWalk(pos.x, pos.z, nx, nz, 0.28)) { NS.idleHuman(H.h, dt); return false; }
+    if (!clearWalk(pos.x, pos.z, nx, nz, 0.28)) { hIdle(H, dt); return false; }
     pos.x = nx; pos.z = nz;
     g.rotation.y += angDiff(Math.atan2(dx, dz), g.rotation.y) * Math.min(1, dt * 8);
-    NS.walkHuman(H.h, dt, speed);
+    hWalk(H, dt, speed);
     H.step += st;
     if (H.step >= 1.1) {
       H.step -= 1.1;
@@ -2868,7 +2902,7 @@
     showBreath(false);
   }
   function retreatFromCover(H, inspected) {
-    H.state = 'patrol'; H.h.head.rotation.y = 0; H.wait = 0;
+    H.state = 'patrol'; hLook(H, 0); H.wait = 0;
     if (H.final) { H.retreat = true; planNode(H, inspected ? WIDX.sN1 : WIDX.sN0); }
     else pickPatrol(H, true);
   }
@@ -2900,23 +2934,28 @@
       H.blinkT = (H.state === 'chase' ? 0.35 : 0.65) + Math.random() * 0.45;
       H.h.group.visible = false;
     } else H.h.group.visible = true;
-    H.h.head.rotation.z = 0.34 + Math.sin(G.t * 17) * (H.state === 'chase' ? 0.09 : 0.03);
+    if (!H.h.model) H.h.head.rotation.z = 0.34 + Math.sin(G.t * 17) * (H.state === 'chase' ? 0.09 : 0.03);
     openDoorsNear(H);
     var hear = G.flashOn ? df.flashHear : (G.running ? 9 : (G.crouch ? 2.6 : 5));
     var visible = !h && d < hear && clearWalk(pos.x, pos.z, P.x, P.z, 0.04);
     if (visible && d < (H.final ? 1.1 : 1.05)) { execute(); return; }
     var sees = visible && (!H.retreat || G.flashOn || G.running);
+    H.sees = sees;
     if (sees) {
       H.lastSeen = { x: P.x, z: P.z }; H.lost = 0; H.retreat = false; H.lure = null;
-      if (H.state !== 'chase') { H.state = 'chase'; H.repath = 0; H.path = []; H.wait = 0; H.h.head.rotation.y = 0; A.slam(0.8, panOf(pos.x, pos.z)); }
+      if (H.state !== 'chase') {
+        H.state = 'chase'; H.repath = 0; H.path = []; H.wait = 0; hLook(H, 0); A.slam(0.8, panOf(pos.x, pos.z));
+        emit('hunt:chase', { who: H.who, x: pos.x, z: pos.z });
+        if (H.who === 'guard') huntLine('guard_spot', { force: true });
+      }
     } else H.lost += dt;
     if (h) {
       var nearCover = Math.hypot(pos.x - h.fx, pos.z - h.fz);
       if (H.state !== 'drag' && (H.sawHide || (G.flashOn && nearCover < 2.8 && clearWalk(pos.x, pos.z, h.fx, h.fz, 0.04)))) dragFromCover(H);
       if (H.state === 'sniff') {
-        NS.idleHuman(H.h, dt);
+        hIdle(H, dt);
         H.sniffT += dt;
-        H.h.head.rotation.y = Math.sin(G.t * 2) * 0.27;
+        hLook(H, Math.sin(G.t * 2) * 0.27);
         if (H.sniffT > df.sniffGrace) H.breathGap = keys.Space ? 0 : H.breathGap + dt;
         if (G.breathSpent || H.breathGap >= 0.18) dragFromCover(H);
         else if (H.sniffT >= 3.5) { retreatFromCover(H, true); showBreath(false); }
@@ -2953,8 +2992,8 @@
         else huntStep(H, tx, tz, 3.35 * spMul, dt);
       }
     } else if (H.wait > 0) {
-      NS.idleHuman(H.h, dt); H.wait = Math.max(0, H.wait - dt);
-      H.h.head.rotation.y = Math.sin(G.t * 1.7) * 0.7;
+      hIdle(H, dt); H.wait = Math.max(0, H.wait - dt);
+      hLook(H, Math.sin(G.t * 1.7) * 0.7);
     } else {
       H.h.head.rotation.y = 0;
       if (H.lure && G.t >= H.lure.until) H.lure = null;
@@ -3005,9 +3044,10 @@
   function updateExec(H, dt) {
     var e = H.exec;
     e.t += dt;
-    NS.idleHuman(H.h, dt);
+    hIdle(H, dt);
     H.h.group.rotation.y = e.yaw;
-    H.h.armR.rotation.x = -Math.min(1.5, e.t * 4);
+    if (H.h.model) H.h.model.animate(dt, { pose: 'chase', speed: 0, alert: true });
+    else H.h.armR.rotation.x = -Math.min(1.5, e.t * 4);
     P.pitch += (-0.7 - P.pitch) * Math.min(1, dt * 5);
     if (e.t >= 1.25 && !e.punched) { e.punched = true; A.punchCard(); }
     if (e.t >= 1.85) die();
