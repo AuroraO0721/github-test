@@ -1,0 +1,57 @@
+name: Release Windows EXE
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布版本号标签（例如 v2.0）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/exe/go.mod
+
+      - name: Build standalone EXE
+        shell: pwsh
+        run: |
+          & ./tools/build_exe.ps1
+          if (-not (Test-Path './夜班.exe')) {
+            throw '构建未生成 夜班.exe'
+          }
+          Copy-Item './夜班.exe' './NightShift-67Market-win64.exe' -Force
+          Get-Item './NightShift-67Market-win64.exe' | Select-Object Name, Length
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { $env:INPUT_TAG }
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            throw '未获取到版本号标签'
+          }
+          $asset = 'NightShift-67Market-win64.exe#夜班 · 67超市 独立桌面版 (win64).exe'
+          $title = "《夜班 · 67超市》独立桌面版 $tag"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $asset --clobber
+          } else {
+            gh release create $tag $asset --title $title --generate-notes
+          }
