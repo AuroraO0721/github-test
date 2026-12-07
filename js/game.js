@@ -3177,6 +3177,7 @@
     var dir = Math.hypot(dx, dz) > 0.01 ? Math.atan2(-dx, -dz) : P.yaw;
     H.h.group.visible = true;
     H.exec = { t: 0, punched: false, yaw: dir };
+    G.caughtBy = { id: H.who || 'monster' };
     closePanels(true);
     G.flashOn = false;
     A.thump(); A.breath(1.05, panOf(pos.x, pos.z)); A.staticBurst(0.65);
@@ -3197,6 +3198,48 @@
     if (e.t >= 1.85) die();
   }
   function cpClock(min) { var h = Math.floor(min / 60), m = Math.floor(min % 60); return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m; }
+  /* ================= 失败演出「你已被配」（js/failshow.js） ================= */
+  var CULPRIT = {
+    guard:    { name: '王警卫', line: 'guard_catch' },
+    monster:  { name: '无面的人', line: '' },
+    lecturer: { name: '讲解师', line: 'lecturer_catch' },
+    poodle:   { name: '贵宾犬', line: 'poodle_caught' },
+    duck:     { name: '大禹治水鸭', line: 'duck_caught' },
+    thanos:   { name: '灭霸', line: 'thanos_caught' },
+    clown:    { name: '小丑', line: 'clown_domain_fail' }
+  };
+  function failStats() {
+    var m = NS.market, left = tasks.filter(function (t) { return !t.done && !t.warn && !t.fake; }).length;
+    return {
+      surviveSec: G.t,
+      workDone: G.routineDone + (m ? m.workDone() : 0),
+      workTotal: G.routineDone + left + (m ? m.workTotal() : 0),
+      goodsLoss: m ? m.loss() : 0,
+      wage: m ? m.wallet() : (NS.Rocket ? NS.Rocket.state().snacks : 0)
+    };
+  }
+  function startFailShow(cb) {
+    var c = CULPRIT[cb.id] || { name: '不明', line: '' };
+    var text = c.line && NS.voice ? NS.voice.text(c.line) : '';
+    emit('player:caught', { who: cb.id });
+    if (c.line && NS.voice) NS.voice.say(c.line, { subtitle: false, prio: 9, force: true, noCooldown: true });
+    if (NS.voice && Math.random() < 0.6) NS.voice.say(Math.random() < 0.5 ? 'antman_hell' : 'antman_run', { subtitle: false, prio: 7, queue: true, noCooldown: true });   // 隧道彩蛋里的蚁人
+    NS.failShow.start({ retry: retryFromCheckpoint, stats: failStats },
+      { culprit: c.name, byName: c.name, line: text, stats: failStats(), cameo: true });
+  }
+  /* NPC 框架抓住玩家：和猎杀实体的处决走同一个失败状态 */
+  function caughtByNPC(id) {
+    if (G.over || (G.hunt && G.hunt.exec) || G.caughtBy || G.noCatch) return false;                      // G.noCatch：自动化验证时关掉「被抓」
+    G.caughtBy = { id: id };
+    closePanels(true);
+    G.flashOn = false;
+    A.thump(); A.staticBurst(0.65);
+    $('prompt').style.opacity = 0;
+    $('static').style.opacity = 0.42;
+    $('fade').style.opacity = 1;
+    schedule(0.9, die);
+    return true;
+  }
   function die() {
     G.over = true;
     if (NS.Rocket) NS.Rocket.onOver();
@@ -3206,6 +3249,7 @@
     $('grab-hands').classList.remove('on'); $('static').style.opacity = 0;
     if (document.exitPointerLock) document.exitPointerLock();
     $('hud').style.opacity = 0;
+    if (NS.failShow && G.caughtBy && !/[?&]nofail=1/.test(location.search)) { startFailShow(G.caughtBy); return; }
     $('dead-time').textContent = clockStr() + '　·　' + (G.cp ? '从 ' + cpClock(G.cp.min) + ' 的存档点重新开始' : '重新开始这一段夜班');
     $('dead').style.display = 'flex';
   }
@@ -3705,19 +3749,21 @@
   });
   function restartShift() { location.assign(location.href.split(/[?#]/)[0] + location.hash); }
   $('againbtn').addEventListener('click', restartShift);
-  $('retrybtn').addEventListener('click', function () {
+  function retryFromCheckpoint() {
     if (!G.cp) { restartShift(); return; }
     try {
       sessionStorage.setItem(CP_KEY, JSON.stringify(G.cp));
-      var url = new URL(location.href);
+      var url = new URL(location.href), cur = new URLSearchParams(location.search);
       url.search = '?cp=1';
+      ['devvoice', 'diff', 'seed', 'nofail'].forEach(function (k) { if (cur.get(k) !== null) url.searchParams.set(k, cur.get(k)); });
       if (url.href === location.href) location.reload();
       else location.assign(url.href);
     } catch (e) {
       applyCheckpoint(G.cp);
       lock();
     }
-  });
+  }
+  $('retrybtn').addEventListener('click', retryFromCheckpoint);
 
   /* 胶片噪点：一张 128px 的随机噪点图，每 90ms 挪一次位置 */
   (function () {
@@ -3818,7 +3864,13 @@
     update: function (dt) { vClock += dt; update(dt); }, render: render, press: function (c) { onKey(c); }, keys: function () { return keys; }, updateCutscene: function (dt) { vClock += dt; updateCutscene(dt); },
     target: function (k) { return findTarget(k || 'E'); },
     countMannequin: countMannequin, spawnFifth: spawnFifth, findPath: findPath, nearestNode: nearestNode,
-    addTask: addTask, doneTask: doneTask, pending: pending, removeTask: removeTask
+    addTask: addTask, doneTask: doneTask, pending: pending, removeTask: removeTask,
+    rocket: NS.Rocket, tattleGate: tattleGate, tattleStart: tattleStart, noise: noiseEvent,
+    blackout: blackout, restorePower: restorePower, endBlackout: endBlackout,
+    voice: NS.voice, npc: NS.npc, market: NS.market, marketData: MKT, failShow: NS.failShow, opening: NS.opening, emit: emit, caught: caughtByNPC,
+    /* 自动化验证用：关掉猎杀 / 被抓；快进（直接跑 update，不渲染） */
+    noHunt: function (v) { G.noHunt = v !== false; }, noCatch: function (v) { G.noCatch = v !== false; },
+    advance: function (sec, dt) { var d = dt || 0.05, n = Math.round(sec / d); for (var i = 0; i < n && !G.over; i++) { vClock += d; update(d); } return G.t; }
   };
   requestAnimationFrame(loop);
 })();
