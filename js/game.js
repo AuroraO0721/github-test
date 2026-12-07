@@ -216,6 +216,8 @@
       if (tasks[i].id === id && !tasks[i].done) {
         tasks[i].done = true;
         if (!tasks[i].warn) G.routineDone++;
+        if (NS.Rocket) NS.Rocket.onTaskDone(id);          // 干完活可能得一根棍母辣条
+        emit('task:done', { id: id });
         renderTasks(); A.beep(); return;
       }
     }
@@ -432,16 +434,17 @@
       var it = INT[i];
       if ((it.key || 'E') !== key) continue;
       if (!it.enabled()) continue;
-      if (it.near) {
+      if (it.near && !it.pos) {                                // 纯 near 型：没有任何位置交互时才轮得到
         if (!nearby && it.near()) nearby = it;
         continue;
       }
+      if (it.near && !it.near()) continue;                     // 带位置的 near 型（NPC 身上的交互）：还得满足 near() 条件
       _v.subVectors(it.pos, _eye);
       var dist = _v.length();
       if (dist > (it.range || 2.5)) continue;
       var ang = Math.acos(Math.max(-1, Math.min(1, _v.normalize().dot(_f))));
       if (ang > (it.angle || 0.55)) continue;
-      var sc = ang * 2 + dist * 0.3;
+      var sc = ang * 2 + dist * 0.3 - (it.prio || 0);
       if (sc < bs) { bs = sc; best = it; }
     }
     return best || nearby;
@@ -2149,12 +2152,15 @@
   var lastPrompt = '';
   function updateInteract(dt) {
     var free = !G.hide && !G.cctvOpen && !G.phoneOpen && !G.rulesOpen && !G.receiptOpen && !G.noteOpen && !(G.hunt && G.hunt.exec);
-    var cur = free ? findTarget('E') : null, curF = free ? findTarget('F') : null;
+    var cur = free ? findTarget('E') : null, curF = free ? findTarget('F') : null,
+      curG = free ? findTarget('G') : null, curX = free ? findTarget('X') : null;
     var txt = '';
     if (G.hide) txt = '<b>F</b> 出来';
     else if (free) {
       if (cur) txt = cur.label();
       if (curF) txt += (txt ? '　' : '') + curF.label();
+      if (curG) txt += (txt ? '　' : '') + curG.label();
+      if (curX) txt += (txt ? '　' : '') + curX.label();
     }
     if (txt !== lastPrompt) { $('prompt').innerHTML = txt; lastPrompt = txt; }
     $('prompt').style.opacity = txt ? 1 : 0;
@@ -2399,7 +2405,8 @@
       var dist = Math.hypot(P.x - radio.x, P.y - radio.y, P.z - radio.z);
       var barrier = warehouse ? 0.12 : washroom ? 0.18 : receiving && !W.backDoor.open ? 0.36 : outside ? 0.24 + W.frontDoor.a * 0.45 : 1;
       var danger = G.hunt ? 0.96 : (pending('radio') ? 0.82 : clamp((G.dread - 38) / 48, 0, 1));
-      A.updateRadio(panOf(radio.x, radio.z), barrier / (1 + (dist / 3.8) ** 2), danger);
+      var duck = rocketHost ? 1 - 0.55 * rocketHost.radioDuck : 1;      // 浣熊的舞曲响起时把电台压低，危险声音仍然清楚
+      A.updateRadio(panOf(radio.x, radio.z), barrier / (1 + (dist / 3.8) ** 2) * duck, danger);
     }
   }
   function onStage(s, prev) {
@@ -2796,7 +2803,7 @@
       h: h, state: 'patrol', path: [], cur: nearestNode(sx, sz), wait: 0, repath: 0, lost: 0,
       sawHide: false, exec: null, dur: final ? Infinity : df.huntMin + Math.random() * df.huntVar, t: 0, step: 0,
       final: !!final, warning: final ? 3 : df.warn, heardReg: 0, sniffT: 0, breathGap: 0, checkedHide: null,
-      lure: null, blinkT: 0.45, blinkOff: 0
+      lure: null, blinkT: 0.45, blinkOff: 0, sees: false, tattle: null, tattleUsed: false, who: who, look: 0
     };
     removeWander(); G.wanderNext = 1e9;
     closePanels(true);
@@ -2813,6 +2820,7 @@
   }
   function endHunt() {
     var H = G.hunt; if (!H || H.exec) return;
+    if (H.tattle) H.tattle = null;                        // 剧情终止本轮猎杀：取消返回事件，清理暂退状态
     scene.remove(H.h.group); G.hunt = null;
     emit('hunt:end', { who: H.who });
     showBreath(false);
@@ -2914,9 +2922,142 @@
     if (H.checkedHide) options = options.filter(function (n) { return n !== H.checkedHide.node; });
     planNode(H, WIDX[Math.random() < 0.72 ? options[0] : pick(options.slice(0, 3))]);
   }
+  /* ================= 告老师：火箭叫出浮木名字 → 怪物破防 → 跑出去告老师 → 沿路回来 =================
+     专用暂退状态（不是 lureHunter，也不调用 endHunt）：
+     - 统一仲裁：暂退期间在 updateHunt 最前面处理，视线检测不会把怪物切回追击；
+     - 本轮剩余猎杀时长暂停保存（H.t 不走），返回后续算；世界与任务时间照常推进；
+     - 保留猎杀身份、最终盘点标记与任务进度；剧情终止本轮猎杀时随 endHunt / 检查点一起清掉。 */
+  function rocketMap() { return (NS.Rocket && NS.Rocket.map()) || NS.rocketData.MAP; }
+  function pathLen(H, toNode) {
+    var p = H.h.group.position, from = nearestNode(p.x, p.z, true);
+    if (from < 0 || toNode === undefined || toNode < 0) return Infinity;
+    var idx = findPath(from, toNode), len = 0, cx = p.x, cz = p.z;
+    for (var i = 0; i < idx.length; i++) { var w = WP[WN[idx[i]]]; len += Math.hypot(w[0] - cx, w[1] - cz); cx = w[0]; cz = w[1]; }
+    return len;
+  }
+  /* 发动前检查：怪物能不能被打断、听不听得见、至少一个可达且离玩家够远的出口 */
+  function tattleGate(o) {
+    var H = G.hunt;
+    if (!H || H.exec || H.tattle || H.state === 'drag') return { ok: false, reason: 'busy' };
+    var p = H.h.group.position, d = Math.hypot(p.x - o.x, p.z - o.z);
+    var range = o.range * (clearWalk(o.x, o.z, p.x, p.z, 0.04, true) ? 1 : o.wall);
+    if (d > range) return { ok: false, reason: 'far', dist: d };
+    var best = null, bl = Infinity;
+    rocketMap().spots.exits.forEach(function (e) {
+      var idx = WIDX[e.node], w = WP[e.node];
+      if (idx === undefined || !w) return;
+      if (Math.hypot(w[0] - P.x, w[1] - P.z) < o.minExitDist) return;
+      var len = pathLen(H, idx);
+      if (len < bl) { bl = len; best = { node: e.node, idx: idx, name: e.name, len: len }; }
+    });
+    if (!best) return { ok: false, reason: 'noexit' };
+    return { ok: true, exit: best, dist: d };
+  }
+  function tattleStart(exit, by) {
+    var H = G.hunt;
+    if (!H || H.exec || H.tattle || H.state === 'drag' || !exit) return false;      // 一次性动作锁：同一帧只成功一次
+    var hp = H.h.group.position;
+    var here = nearestNode(hp.x, hp.z, true);            // 返回点：它被打断时所在的位置，而不是过期的 H.cur
+    H.tattle = {
+      by: by || 'player', phase: 'react', t: 0, said: 0, fails: 0, stuckT: 0,
+      exit: exit, resume: here >= 0 ? here : H.cur, resumeState: H.state === 'chase' ? 'search' : (H.state === 'sniff' ? 'patrol' : (H.state || 'patrol')),
+      awayFor: 0, travelBack: 0, startedAt: G.t
+    };
+    H.lure = null; H.wait = 0; H.path = []; H.h.head.rotation.set(0, 0, 0);
+    showBreath(false);
+    return true;
+  }
+  function tattleEnd(H) {
+    var T = H.tattle; if (!T) return;
+    H.tattle = null; H.tattleUsed = true;                 // 怪物返回后本轮抗重复
+    H.state = T.resumeState === 'chase' ? 'search' : (T.resumeState || 'patrol');
+    H.wait = 0.6; H.lost = 0; H.path = []; H.h.head.rotation.set(0, 0, 0);
+    huntLine(H.who === 'guard' ? 'guard_tattle_return' : 'm_return', { queue: true });
+    if (H.state === 'search') chooseSearch(H); else pickPatrol(H, false);
+  }
+  /* 统一失败规则：路线彻底失效时结束本次尝试，怪物恢复合理行为（代价已在介入成功时结算，不重复扣） */
+  function tattleFail(H) {
+    if (!H.tattle) return;
+    H.tattle = null; H.tattleUsed = true;
+    H.state = 'patrol'; H.wait = 0.5; H.path = []; H.h.head.rotation.set(0, 0, 0);
+    pickPatrol(H, false);
+  }
+  function updateTattle(H, dt) {
+    var T = H.tattle, R = NS.rocketData.CFG.rescue, p = H.h.group.position, df = curDiff(), speed = R.leaveSpeed * df.speed;
+    T.t += dt;
+    H.h.group.visible = true;
+    openDoorsNear(H);                                       // 暂退期间照样自己推门，否则会卡在门口
+    if (T.phase === 'react') {                             // 破防：立刻僵住、头一抽一抽；等名字喊完再回话，回完话再动身
+      hIdle(H, dt);
+      if (!H.h.model) H.h.head.rotation.z = Math.sin(G.t * 22) * 0.12;
+      var au = NS.Rocket ? NS.Rocket.audio() : null, curLine = au ? au.busy() : null;
+      if (T.said === 0) { T.said = 1; huntLine(H.who === 'guard' ? 'guard_tattle_react' : 'm_react', { queue: true }); }
+      if (T.said === 1 && (!curLine || curLine.id !== 'call_name' || T.t > R.reactSec + 6)) { T.said = 2; T.reactAt = T.t; }   // 喊名最多拖 reactSec+6 秒：语音时钟停摆也不会卡死
+      if (T.said === 2 && (T.t - T.reactAt >= R.reactSec || T.t > R.reactSec + 6)) {
+        T.phase = 'leave'; T.t = 0;
+        huntLine(H.who === 'guard' ? 'guard_tattle_go' : 'm_tattle', { queue: true });
+        var to = T.resume >= 0 ? T.resume : nearestNode(p.x, p.z, true);
+        T.travelBack = pathLen(H, to) / speed;
+        /* 可用窗口 = 离开路程 + 停留 + 返回路程；总长被夹在 windowMin~windowMax 之间，扩图后不会意外变成一分钟 */
+        var wait = R.window - T.exit.len / speed - T.travelBack;
+        T.awayFor = clamp(wait, 0.6, R.windowMax);
+        planNode(H, T.exit.idx);
+      }
+      return;
+    }
+    if (T.phase === 'leave') {
+      var bx = p.x, bz = p.z;
+      if (moveAlong(H, speed, dt)) { T.phase = 'away'; T.t = 0; if (NS.Rocket) NS.Rocket.afterRescue(); return; }
+      if (Math.hypot(p.x - bx, p.z - bz) < 0.005) T.stuckT += dt; else T.stuckT = 0;
+      if (T.stuckT > 1.2 || (!H.path.length && Math.hypot(p.x - WP[T.exit.node][0], p.z - WP[T.exit.node][1]) > 1.6)) {
+        T.stuckT = 0;
+        if (++T.fails > 2) return tattleFail(H);          // 途中路线失效：重规划；仍不行就结束本次尝试
+        planNode(H, T.exit.idx);
+      }
+      return;
+    }
+    if (T.phase === 'away') {                              // 在出口磨蹭：这就是玩家的行动窗口
+      hIdle(H, dt);
+      hLook(H, Math.sin(G.t * 2) * 0.5);
+      if (T.t >= T.awayFor) {
+        T.phase = 'return'; T.t = 0;
+        var back = T.resume >= 0 ? T.resume : nearestNode(p.x, p.z, true);
+        if (back < 0) { var rf = rocketMap().spots.returns[0]; back = WIDX[rf.node]; }
+        planNode(H, back);
+      }
+      return;
+    }
+    if (T.phase === 'return') {
+      var rx = p.x, rz = p.z;
+      if (moveAlong(H, speed, dt)) return tattleEnd(H);
+      if (Math.hypot(p.x - rx, p.z - rz) < 0.005) T.stuckT += dt; else T.stuckT = 0;
+      if (T.stuckT > 1.2 || !H.path.length) {
+        T.stuckT = 0;
+        if (++T.fails > 3) return tattleFail(H);
+        planNode(H, T.resume >= 0 ? T.resume : nearestNode(p.x, p.z, true));
+      }
+    }
+  }
+  /* 声音事件（捣乱 / 它的脚步）：真实位置的一次声响，接入怪物已有的听觉与调查逻辑。
+     怪物已经直接看见玩家时，普通掉罐子不改变它的追击优先级。 */
+  function noiseEvent(x, z, radius, dur, kind) {
+    var H = G.hunt;
+    if (!H || H.exec || H.tattle || H.state === 'drag' || H.state === 'sniff') return false;
+    var p = H.h.group.position, d = Math.hypot(p.x - x, p.z - z);
+    var r = radius * (clearWalk(p.x, p.z, x, z, 0.04, true) ? 1 : NS.rocketData.CFG.mischief.noiseDecay);
+    if (d > r) return false;
+    if (H.state === 'chase' && H.sees) return false;      // 已经直接看见玩家：保留追击优先级
+    H.lure = { x: x, z: z, until: G.t + (dur || 8), noise: kind || 'noise' };
+    H.retreat = false; H.wait = 0; H.state = 'search';
+    planTo(H, x, z);
+    emit('noise', { x: x, z: z, by: kind || 'noise', radius: radius });
+    if (H.who === 'guard') huntLine('guard_investigate');
+    return true;
+  }
   function updateHunt(dt) {
     var H = G.hunt; if (!H) return;
     if (H.exec) { updateExec(H, dt); return; }
+    if (H.tattle) { updateTattle(H, dt); return; }        // 告老师暂退：统一仲裁，不走下面的视线检测
     H.t += dt;
     var pos = H.h.group.position, d = Math.hypot(pos.x - P.x, pos.z - P.z);
     var h = G.hide;
@@ -3000,7 +3141,7 @@
       if (!H.lure && H.final && !H.retreat && G.t < H.heardReg && H.cur !== WIDX.reg) { H.state = 'patrol'; planNode(H, WIDX.reg); }
       if (moveAlong(H, (H.final ? 2.75 : H.state === 'search' ? 2.5 : 2.1) * spMul, dt)) {
         if (inspectCover(H)) return;
-        if (H.lure) { H.lure = null; H.wait = 2.4; return; }
+        if (H.lure) { H.lure = null; H.wait = 2.4; if (H.who === 'guard') huntLine('guard_found_nothing'); return; }
         if (H.final) {
           if (H.cur === WIDX.reg) retreatFromCover(H);
           else {
@@ -3021,7 +3162,7 @@
     if (H.t > H.dur && !sees) endHunt();
   }
   function execute() {
-    var H = G.hunt; if (!H || H.exec) return;
+    var H = G.hunt; if (!H || H.exec || H.tattle) return;      // 暂退期间不会被抓：演出与扣费各只发生一次
     if (G.hide) {
       var kind = G.hide.kind;
       leaveHide();
@@ -3055,6 +3196,7 @@
   function cpClock(min) { var h = Math.floor(min / 60), m = Math.floor(min % 60); return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m; }
   function die() {
     G.over = true;
+    if (NS.Rocket) NS.Rocket.onOver();
     A.setHeart(0); A.setPant(0); A.radioOff(); W.radioDial.color.setHex(0x1a1a1a); A.setAmbLevel(0.0001); showBreath(false);
     if (G.waterNode) { G.waterNode.stop(); G.waterNode = null; }
     document.body.classList.remove('tired');
@@ -3199,6 +3341,34 @@
     syncAmbience(); refreshKeys();
     renderTasks(); drawRegIdle();
   }
+
+  /* ================= 火箭浣熊（中立 NPC）：只在这里开必要接点，行为在 js/rocket.js ================= */
+  var rocketHost = {
+    scene: scene, W: W, A: A, G: G, P: P, camera: camera, THREE: THREE,
+    now: function () { return G.t; },
+    after: function (sec, fn) { schedule(sec, fn); },           // 模拟时间定时：暂停 / 菜单不偷跑，检查点恢复时一起清
+    sub: sub, phone: phone,
+    addTask: addTask, doneTask: doneTask, removeTask: removeTask, setTaskText: setTaskText, pending: pending,   // 经营系统派活用
+    addInt: addInt, delInt: delInt,
+    collides: collides, inWorld: inWorld, inWarehouse: inWarehouse,
+    clearWalk: clearWalk, nearestNode: nearestNode, findPath: findPath, WP: WP, WN: WN, WIDX: WIDX,
+    panOf: panOf,
+    hunt: function () { return G.hunt; },
+    playerHidden: function () { return !!G.hide; },
+    breathHeld: function () { return !!(G.hide && keys.Space); },
+    noise: noiseEvent, tattleGate: tattleGate, tattleStart: tattleStart, openDoors: openDoorsAt,
+    setRadioDuck: function (v) { rocketHost.radioDuck = v; },
+    radioDuck: 0,
+    hud: function (html) { var el = $('snack'); if (el && el.innerHTML !== html) el.innerHTML = html; },
+    err: function (msg) { $('err').textContent = '火箭浣熊：' + msg; },
+    emit: emit,
+    caught: caughtByNPC
+  };
+  if (NS.Rocket) NS.Rocket.init(rocketHost);
+  if (NS.voice) NS.voice.init({ now: function () { return vClock; }, P: P, sub: sub, clearWalk: clearWalk, panOf: panOf });
+  if (NS.npc && NS.npc.init) NS.npc.init(rocketHost);
+  if (NS.market && NS.market.init) NS.market.init(rocketHost);
+  if (NS.opening && NS.opening.init) NS.opening.init({ scene: scene, camera: camera, emit: emit });
 
   /* ================= 01:59 / 03:59 / 05:59 结束前检查未完成的任务 ================= */
   var GATES = [
@@ -3403,6 +3573,12 @@
     } else if (code === 'KeyF') {
       var t2 = findTarget('F');
       if (t2) t2.act();
+    } else if (code === 'KeyG') {          // 请浣熊喊名字（救场）
+      var t3 = findTarget('G');
+      if (t3) t3.act();
+    } else if (code === 'KeyX') {          // 劝它安静点
+      var t4 = findTarget('X');
+      if (t4) t4.act();
     }
   }
   window.addEventListener('keydown', function (e) {
@@ -3617,7 +3793,7 @@
     setDread: function (v) { G.dread = v; }, addDread: addDread, setDiff: setDiff, lureHunter: lureHunter,
     startHunt: startHunt, endHunt: endHunt, execute: function () { if (G.hunt) execute(); },
     hideIn: hideIn, leaveHide: leaveHide, snapshot: snapshot, applyCheckpoint: applyCheckpoint,
-    schedule: schedule, WP: WP, WE: WE, graphBad: function () { return GRAPH_BAD.slice(); }, clearWalk: clearWalk,
+    schedule: schedule, WP: WP, WE: WE, WN: WN, WIDX: WIDX, rocketHost: rocketHost, graphBad: function () { return GRAPH_BAD.slice(); }, clearWalk: clearWalk,
     fakeHit: fakeHit, addFake: addFake, peek: peekMsg, omen: omen, TIMERS: TIMERS,
     /* 手动推进时语音时钟一起走（真实帧循环里由 loop 累加），否则语音引擎会认为当前台词永远播不完 */
     update: function (dt) { vClock += dt; update(dt); }, render: render, press: function (c) { onKey(c); }, keys: function () { return keys; }, updateCutscene: function (dt) { vClock += dt; updateCutscene(dt); },
