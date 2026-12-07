@@ -1,0 +1,7 @@
+{
+ "version": 2,
+ "dir": "assets/voice/",
+ "generated": "2026-12-07T09:16:06.124Z",
+ "note": "正式配音素材（灵光AI 生成）。把 <角色>/<ID>.mp3 放进这个目录并运行 tools/voice-import.js 即可生效；缺失时静音运行、字幕照常。",
+ "items": {}
+}

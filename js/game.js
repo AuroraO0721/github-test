@@ -97,7 +97,14 @@
   function angDiff(a, b) { var d = a - b; return Math.atan2(Math.sin(d), Math.cos(d)); }
   /* 游戏内定时：挂在 update(dt) 上，跟着游戏时间走——暂停 / 结局都不会偷跑 */
   var TIMERS = [];
+  var vClock = 0;          // 语音引擎用的单调时钟：过场期间也在走（主循环每帧累加）
   function schedule(delay, fn) { TIMERS.push({ t: G.t + delay, fn: fn }); }
+  /* 世界事件：语音引擎（台词 / 反应）与 NPC 框架（感知 / 关系）共用一条总线 */
+  function emit(ev, data) {
+    data = data || {};
+    if (NS.npc && NS.npc.onEvent) NS.npc.onEvent(ev, data);
+    if (NS.voice && NS.voice.emit) NS.voice.emit(ev, data);
+  }
   function runTimers() {
     for (var i = 0; i < TIMERS.length; i++) {
       if (TIMERS[i].t <= G.t) { var f = TIMERS[i].fn; TIMERS.splice(i, 1); i--; f(); }
@@ -2594,6 +2601,7 @@
     $('slit').style.display = 'block';
     A.thump(); A.click();
     if (H) { H.sawHide = saw; if (saw) sub(S.hint.exposed); }
+    emit('player:hidden', { kind: kind });
     refreshKeys();
   }
   function leaveHide() {
@@ -2608,6 +2616,7 @@
       if (H.state === 'drag' || H.state === 'sniff') { H.state = 'chase'; H.repath = 0; H.lost = 0; }
     }
     showBreath(false);
+    emit('player:shown', {});
     refreshKeys();
   }
   function showBreath(sniffing) {
@@ -3018,6 +3027,8 @@
       !Array.isArray(c.msgs) || !Array.isArray(c.mann) || !Array.isArray(c.violations)) throw new Error('检查点数据不完整');
     c = JSON.parse(JSON.stringify(c));
     closePanels(true);
+    if (NS.failShow) NS.failShow.stop();
+    if (NS.voice) NS.voice.stopAll();
     if (G.hide) leaveHide();
     if (G.cust) { G.cust.inters.forEach(delInt); G.cust.items.forEach(function (m) { scene.remove(m); }); }
     [G.cust, G.hunt, G.it, G.rain, G.outside, G.wander, G.fifth, peek].forEach(function (actor) {
@@ -3184,6 +3195,10 @@
     updateDoors(dt);
     updateLights(dt);
     updateProps(dt);
+    if (NS.Rocket) NS.Rocket.update(dt);
+    if (NS.npc) NS.npc.update(dt);
+    if (NS.market) NS.market.update(dt);
+    if (NS.voice) NS.voice.update(dt);
     updateDroppedStock();
     updateSpillPrints();
     updateInteract(dt);
@@ -3238,7 +3253,8 @@
   function loop(now) {
     requestAnimationFrame(loop);
     var raw = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
-    if (CS.on) updateCutscene(raw);
+    vClock += raw;
+    if (CS.on) { updateCutscene(raw); if (NS.voice) NS.voice.update(raw); }
     else if (!G.started) updateMenu(raw);
     else if (!G.paused && !G.over) update(raw * SPEED);
     W.updateWeather(steadyMenu && !G.started ? 0 : raw, !powerOut() && !G.lightsOff);
@@ -3252,6 +3268,8 @@
   }
   function pauseGame(on) {
     G.paused = on; $('pause').style.display = on ? 'flex' : 'none';
+    if (NS.Rocket) NS.Rocket.onPause(on);
+    if (NS.voice) NS.voice.pause(on);
     if (on) { A.breathRing(0); $('resumebtn').focus({ preventScroll: true }); }
     keys = {}; dragging = false; refreshKeys();
   }
@@ -3399,6 +3417,7 @@
   }
   $('gobtn').addEventListener('click', function () {
     A.init(); A.resume(); A.setDread(0);
+    if (NS.voice) NS.voice.preload();
     $('start').style.display = 'none';
     G.started = true;
     renderTasks(); drawRegIdle();
@@ -3453,6 +3472,7 @@
       window.removeEventListener('keydown', resumeSavedAudio, true);
       window.removeEventListener('pointerdown', resumeSavedAudio, true);
       A.init(); A.resume(); syncAmbience();
+      if (NS.voice) NS.voice.preload();
       if (G.cp && G.cp.W && G.cp.W.radio) { A.radioOn(G.cold ? 'eerie' : 'mellow'); W.radioDial.color.setHex(0xff5533); }
       if (G.waterOn && !G.waterNode) G.waterNode = A.waterOn();
     }
@@ -3521,7 +3541,9 @@
     hideIn: hideIn, leaveHide: leaveHide, snapshot: snapshot, applyCheckpoint: applyCheckpoint,
     schedule: schedule, WP: WP, WE: WE, graphBad: function () { return GRAPH_BAD.slice(); }, clearWalk: clearWalk,
     fakeHit: fakeHit, addFake: addFake, peek: peekMsg, omen: omen, TIMERS: TIMERS,
-    update: update, render: render, press: function (c) { onKey(c); }, keys: function () { return keys; }, updateCutscene: updateCutscene,
+    /* 手动推进时语音时钟一起走（真实帧循环里由 loop 累加），否则语音引擎会认为当前台词永远播不完 */
+    update: function (dt) { vClock += dt; update(dt); }, render: render, press: function (c) { onKey(c); }, keys: function () { return keys; }, updateCutscene: function (dt) { vClock += dt; updateCutscene(dt); },
+    target: function (k) { return findTarget(k || 'E'); },
     countMannequin: countMannequin, spawnFifth: spawnFifth, findPath: findPath, nearestNode: nearestNode,
     addTask: addTask, doneTask: doneTask, pending: pending, removeTask: removeTask
   };
