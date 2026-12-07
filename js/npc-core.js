@@ -31,7 +31,29 @@
   function walk(x0, z0, x1, z1, r) { return host.clearWalk(x0, z0, x1, z1, r, true); }      // 走路：门可以推开
   function nodePos(name) { var p = host.WP[name]; return p ? { x: p[0], z: p[1] } : null; }
 
-  /* ================= 感知 ================= */
+  /* ================= 感知（支持多人联机目标） ================= */
+  function getTargets() {
+    if (host && host.playersList) {
+      var list = host.playersList();
+      if (list && list.length) return list;
+    }
+    if (!host) return [];
+    return [{
+      id: 'mj', x: host.P.x, z: host.P.z,
+      hidden: host.playerHidden(), crouch: !!(host.G && host.G.crouch),
+      flashOn: !!(host.G && host.G.flashOn), downed: false
+    }];
+  }
+  function targetNear(x, z) {
+    var ts = getTargets(), best = null, bd = 1e9;
+    for (var i = 0; i < ts.length; i++) {
+      var t = ts[i];
+      if (t.hidden || t.downed) continue;
+      var d = Math.hypot(t.x - x, t.z - z);
+      if (d < bd) { bd = d; best = t; }
+    }
+    return best;
+  }
   function seesPoint(a, x, z, range, fov) {
     var d = dist(a, x, z);
     if (d > range) return false;
@@ -42,10 +64,17 @@
     return los(a.x, a.z, x, z);
   }
   function seesPlayer(a, w) {
-    if (w.hidden) return false;
-    var s = a.def.sense || {}, P = w.P;
-    var range = (s.sight || 8) * (w.G.crouch ? (s.crouchMul || 0.55) : 1) * (w.G.flashOn ? 1.25 : 1);
-    return seesPoint(a, P.x, P.z, range, s.fov || 2.2);
+    var s = a.def.sense || {}, ts = getTargets();
+    var best = null, bd = 1e9;
+    for (var i = 0; i < ts.length; i++) {
+      var t = ts[i];
+      if (t.hidden || t.downed) continue;
+      var range = (s.sight || 8) * (t.crouch ? (s.crouchMul || 0.55) : 1) * (t.flashOn ? 1.25 : 1);
+      var d = dist(a, t.x, t.z);
+      if (d < bd && seesPoint(a, t.x, t.z, range, s.fov || 2.2)) { bd = d; best = t; }
+    }
+    if (best) { a.targetId = best.id; a.targetPos = { x: best.x, z: best.z }; return true; }
+    return false;
   }
   function hears(a, x, z, radius) {
     var s = a.def.sense || {};
@@ -276,6 +305,9 @@
     this.visible = def.hiddenByDefault ? false : true; this.active = true; this.far = false;
     this.idleAt = time + rr(8, 25); this.conv = null; this.convH = null; this.ints = []; this.cart = [];
     this.caught = false;
+    this.slime = 0; this.slipUntil = 0; this.stunUntil = 0; this.slipCd = 0;
+    this.knockVx = 0; this.knockVz = 0; this.driftTilt = 0; this.portalCd = 0;
+    this.targetId = 'mj'; this.targetPos = null;
     this.st = {}; this.keep = false;          // st：跨动作保留的角色状态（阶段、埋伏点……）；keep：离场后不被时间表清掉
   }
   function world() {
@@ -436,15 +468,94 @@
     for (var i = portals.length - 1; i >= 0; i--) {
       var p = portals[i];
       p.g.rotation.z += 0.04;
+      // 追击中的敌人 / NPC 撞进传送门也会被直接传送走（喜剧反杀）
+      for (var j = 0; j < agents.length; j++) {
+        var a = agents[j];
+        if (!a.active || !a.visible || a.id === 'strange' || time < (a.portalCd || 0)) continue;
+        if (Math.hypot(a.x - p.x, a.z - p.z) < 0.92) {
+          a.x = p.tx; a.z = p.tz; a.path = null; a.portalCd = time + 6;
+          emit('portal:npc', { id: a.id, x: p.tx, z: p.tz });
+        }
+      }
+      var H = host && host.hunt ? host.hunt() : null;
+      if (H && H.h && H.h.group && time > (H.portalCd || 0)) {
+        var hp = H.h.group.position;
+        if (Math.hypot(hp.x - p.x, hp.z - p.z) < 0.95) {
+          hp.x = p.tx; hp.z = p.tz; H.portalCd = time + 6;
+          if (H.h.setPath) H.h.setPath([]);
+          emit('portal:npc', { id: H.who || 'hunt', x: p.tx, z: p.tz });
+        }
+      }
       if (time > p.until) closePortal(p);
     }
+  }
+
+  /* ================= 武器命中、粘液、击退与闪光弹晕眩 ================= */
+  function hitAgent(a, hit) {
+    if (typeof a === 'string') a = byId[a];
+    if (!a || !a.active) return false;
+    hit = hit || {};
+    var dmg = hit.damage || 0;
+    var slm = hit.slime || 0;
+    if (slm > 0) a.slime = clamp((a.slime || 0) + slm, 0, 1.25);
+    if (hit.vx || hit.vz) {
+      var scale = a.id === 'clown' ? 0.55 : (a.id === 'thanos' ? 0.3 : 1.0);
+      a.knockVx = clamp((a.knockVx || 0) + (hit.vx || 0) * scale, -12, 12);
+      a.knockVz = clamp((a.knockVz || 0) + (hit.vz || 0) * scale, -12, 12);
+    }
+    if (a.id === 'lecturer') {
+      if (a.slime >= 0.72 && time > (a.slipCd || 0)) {
+        a.slipUntil = time + 3.0; a.slipCd = time + 6.5; a.slime = 0.3;
+        if (NS.audio && NS.audio.slipFall) NS.audio.slipFall(0);
+        say(a, 'lecturer_spin', { prio: 2, force: true });
+        emit('lecturer:spin', { x: a.x, z: a.z });
+      }
+    } else if (a.id === 'clown') {
+      if (a.slime >= 1.0 && time > (a.slipCd || 0)) {
+        a.stunUntil = time + 2.4; a.slipCd = time + 5.2; a.slime = 0.0;
+        if (NS.audio && NS.audio.slipFall) NS.audio.slipFall(0);
+        say(a, 'clown_slime', { prio: 3, force: true });
+        emit('clown:slip', { x: a.x, z: a.z });
+      }
+    } else if (a.id === 'duck') {
+      angerAdd(a, 16);
+      if (time > (a.dropCd || 0)) {
+        a.dropCd = time + 8;
+        emit('npc:drop_snack', { id: 'duck', x: a.x, z: a.z });
+      }
+    } else if (a.id === 'poodle') {
+      if (slm > 0.2) a.stunUntil = Math.max(a.stunUntil || 0, time + 1.8);
+      angerAdd(a, 18);
+    } else {
+      angerAdd(a, 12);
+    }
+    emit('npc:hit', { id: a.id, damage: dmg, slime: a.slime, x: a.x, z: a.z });
+    return true;
+  }
+  function stunNearby(x, z, radius, dur) {
+    var n = 0;
+    for (var i = 0; i < agents.length; i++) {
+      var a = agents[i];
+      if (!a.active || !a.visible) continue;
+      if (dist(a, x, z) <= radius && (a.id === 'clown' || a.id === 'lecturer' || a.id === 'poodle')) {
+        a.stunUntil = Math.max(a.stunUntil || 0, time + (dur || 4));
+        n++;
+      }
+    }
+    return n;
   }
 
   /* ================= 经济 ================= */
   function wallet() { return NS.market ? NS.market.wallet() : 0; }
   function pay(n, why) { return NS.market ? NS.market.spend(n, why) : false; }
   function earn(n, why) { return NS.market ? NS.market.earn(n, why) : 0; }
-  function catchPlayer(a) { if (a.caught) return false; a.caught = true; return host.caught(a.id); }
+  function catchPlayer(a) {
+    var t = a.targetId && a.targetId !== 'mj' ? a.targetId : null;
+    if (t && host.damageTarget) return host.damageTarget(t, a.id);
+    if (a.caught) return false;
+    a.caught = true;
+    return host.caught(a.id);
+  }
 
   /* ================= 每帧 ================= */
   function animate(a, dt) {
@@ -455,7 +566,11 @@
     g.position.set(a.x, 0, a.z); g.rotation.y = a.yaw;
     var pose = a.pose;
     if (a.speed > 0.05 && (pose === 'idle' || pose === 'talk')) pose = a.def.loco || (a.speed > 2.4 ? 'run' : 'walk');
-    a.model.animate(dt, { pose: pose, speed: a.speed, talk: NS.voice && a.def.voice !== false ? NS.voice.mouth(a.id) : 0, alert: a.alert, look: a.look });
+    a.model.animate(dt, {
+      pose: pose, speed: a.speed,
+      talk: NS.voice && a.def.voice !== false ? NS.voice.mouth(a.id) : 0,
+      alert: a.alert, look: a.look, slime: a.slime || 0, driftTilt: a.driftTilt || 0
+    });
   }
   function update(dt) {
     if (!host) return;
@@ -470,11 +585,36 @@
       if (!a.active) continue;
       a.far = dist(a, w.P.x, w.P.z) > 22;
       a.speed = 0;
+      a.slime = Math.max(0, (a.slime || 0) - dt * 0.045);
+      // 击退物理滑行
+      if (Math.abs(a.knockVx) > 0.05 || Math.abs(a.knockVz) > 0.05) {
+        var kx = a.x + a.knockVx * dt, kz = a.z + a.knockVz * dt;
+        if (walk(a.x, a.z, kx, kz, Math.min(0.28, a.radius * 0.85))) { a.x = kx; a.z = kz; }
+        var damp = Math.exp(-dt * 9);
+        a.knockVx *= damp; a.knockVz *= damp;
+      }
       for (j = 0; j < a.ints.length; j++) if (a.ints[j].dyn) a.ints[j].pos.set(a.x, a.ints[j].posY || 1.15, a.z);
       host.openDoors(a.x, a.z);
       decay(a, dt);
-      if (time >= a.thinkAt && time >= a.lockUntil) { think(a, w); a.thinkAt = time + (a.def.think || 0.45) * (a.far ? 2 : 1); }
-      if (a.act && a.act.tick) { a.actT += dt; if (a.act.tick(a, w, dt) === true) endAct(a, w); }
+      // 踩到白色粘液陷阱 / 拖把湿滑区：讲师原地狂转、小丑与贵宾犬打滑硬直！
+      if ((a.id === 'lecturer' || a.id === 'clown' || a.id === 'poodle') && NS.weapons && NS.weapons.checkTraps && NS.weapons.checkTraps(a.x, a.z)) {
+        if (NS.audio && NS.audio.slipFall) NS.audio.slipFall(0);
+        if (a.id === 'lecturer') {
+          a.slipUntil = Math.max(a.slipUntil || 0, time + 3.0);
+          say(a, 'lecturer_spin', { prio: 2, force: true });
+        } else {
+          a.stunUntil = Math.max(a.stunUntil || 0, time + 2.6);
+          if (a.id === 'clown') say(a, 'clown_slime', { prio: 3, force: true });
+        }
+      }
+      if (time < (a.slipUntil || 0)) {
+        a.yaw += dt * 11; a.pose = 'drift'; a.driftTilt = 0.25;
+      } else if (time < (a.stunUntil || 0)) {
+        a.pose = 'slip'; a.driftTilt = 0;
+      } else {
+        if (time >= a.thinkAt && time >= a.lockUntil) { think(a, w); a.thinkAt = time + (a.def.think || 0.45) * (a.far ? 2 : 1); }
+        if (a.act && a.act.tick) { a.actT += dt; if (a.act.tick(a, w, dt) === true) endAct(a, w); }
+      }
       if (a.conv) { a.speed = 0; a.pose = 'talk'; if (time - (a.convAt || 0) > 45) endConvo(a); }   // 兜底：对话句被顶掉也不会让角色一直「说」下去
       idleChatter(a, w);
       a.animDt += dt;
@@ -546,7 +686,7 @@
     addInt: addInt, delInt: function (a, it) { host.delInt(it); var i = a.ints.indexOf(it); if (i >= 0) a.ints.splice(i, 1); }, force: force, endAct: endAct, converseWith: converseWith, world: world,
     catchPlayer: catchPlayer, emit: emit, wallet: wallet, pay: pay, earn: earn,
     slowPlayer: function (k, sec) { if (k < playerSlow || time > slowUntil) playerSlow = k; slowUntil = time + sec; },
-    spawn: spawn, despawn: despawn, soldierMesh: soldierMesh
+    spawn: spawn, despawn: despawn, soldierMesh: soldierMesh, targetNear: targetNear, hitAgent: hitAgent
   };
 
   NS.npc = {
@@ -554,6 +694,7 @@
     update: update, onEvent: onEvent, spawn: spawn, despawn: despawn,
     get: function (id) { return byId[id] || null; }, list: function () { return agents.slice(); },
     posOf: posOf, anyNear: anyNear, atFrontDoor: atFrontDoor,
+    hitAgent: hitAgent, stunNearby: stunNearby,
     snapshot: snapshot, restore: restore, debug: debug, log: function () { return log.slice(-120); },
     force: function (id, act) { var a = byId[id]; return a ? force(a, act) : false; },
     say: function (id, line, o) { var a = byId[id]; return a ? say(a, line, o) : sayAt(line, posOf(id) ? posOf(id).x : 0, posOf(id) ? posOf(id).z : 0, o); },
