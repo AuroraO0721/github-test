@@ -39,9 +39,184 @@
   /* 商品包装随机取图集里的一格，再用顶点色做一点明暗差 */
   function tint() { var v = 0.78 + Math.random() * 0.22; return new THREE.Color(v, v, v); }
 
+  function wetGlassMaterial() {
+    var map = ctex(256, 256, function (g, w, h) {
+      for (var i = 0; i < 74; i++) {
+        var len = 3 + Math.random() * Math.random() * 37;
+        var x = Math.random() * w, y = len + 2 + Math.random() * (h - len - 5);
+        var glint = g.createLinearGradient(0, y - len, 0, y);
+        glint.addColorStop(0, 'rgba(171,203,232,0)');
+        glint.addColorStop(1, 'rgba(202,227,248,0.55)');
+        g.strokeStyle = glint;
+        g.lineWidth = 0.45 + Math.random() * 0.7;
+        g.beginPath();
+        g.moveTo(x + 1.6, y - len);
+        g.quadraticCurveTo(x - 1.4, y - len * 0.55, x, y);
+        g.stroke();
+        g.fillStyle = 'rgba(214,238,255,0.38)';
+        g.beginPath(); g.ellipse(x, y, 0.8, 1.3, 0, 0, Math.PI * 2); g.fill();
+      }
+    });
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    var mat = new THREE.MeshBasicMaterial({
+      map: map, transparent: true, opacity: 0.60, side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    });
+    if (NS.tex) NS.tex.loadHero('glass_rain.png', { repeat: true, noMaps: true }, function (rec) {
+      mat.map = rec.tex; mat.opacity = 0.52; mat.needsUpdate = true;
+    });
+    return mat;
+  }
+  function runoffPane(w, h, material) {
+    var geo = new THREE.PlaneGeometry(w, h);
+    var uv = geo.getAttribute('uv');
+    for (var i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * w / h);
+    return new THREE.Mesh(geo, material);
+  }
+  function outdoorRain(scene) {
+    var floor = 0.07, height = 6.8, farZ = 19.5, width = 20;
+    var drops = Array.from({ length: 340 }, function (_, i) {
+      var z = i < 135 ? 6.45 + Math.random() * 3.2 : 9.65 + Math.random() * (farZ - 9.65);
+      return {
+        x: (Math.random() - 0.5) * width, y: floor + Math.random() * height, z: z,
+        speed: 5.8 + Math.random() * 4, length: 0.12 + Math.random() * 0.31
+      };
+    });
+    var positions = new THREE.BufferAttribute(new Float32Array(drops.length * 6), 3);
+    positions.setUsage(THREE.DynamicDrawUsage);
+    var colors = new Float32Array(drops.length * 6);
+    drops.forEach(function (drop, i) {
+      // 路灯下的雨偏暖，玻璃店面前的雨只吃到一点冷光。
+      var lamp = Math.max(0, 1 - Math.hypot(drop.x - 2.3, drop.z - 10.6) / 7.5);
+      var shade = 0.28 + lamp * 0.52;
+      colors.set([shade * (0.57 + lamp * 0.43), shade * 0.81, shade * (1 - lamp * 0.38)], i * 6);
+    });
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', positions);
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 3.4, 13), 14);
+    scene.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({
+      vertexColors: true, transparent: true, opacity: 0.53, depthWrite: false, blending: THREE.AdditiveBlending
+    })));
+    function update(dt) {
+      drops.forEach(function (drop, i) {
+        drop.y -= dt * drop.speed;
+        if (drop.y < floor) drop.y += height;
+        var fall = height + floor - drop.y;
+        var x = drop.x + fall * 0.14, z = drop.z + fall * 0.03;
+        // 雨丝下端亮，上端淡出。
+        var end = Math.min(drop.length, height + floor - drop.y);
+        positions.setXYZ(i * 2, x, drop.y, z);
+        positions.setXYZ(i * 2 + 1, x - end * 0.14, drop.y + end, z - end * 0.03);
+      });
+      positions.needsUpdate = true;
+    }
+    update(0);
+    return update;
+  }
+
+  function pavementGlints(scene) {
+    var map = ctex(128, 128, function (g, w, h) {
+      g.save();
+      g.translate(0, h * 0.35);
+      g.scale(1, 0.30);
+      var glow = g.createRadialGradient(w * 0.5, h * 0.5, 0, w * 0.5, h * 0.5, w * 0.5);
+      glow.addColorStop(0, 'rgba(255,255,255,0.58)');
+      glow.addColorStop(0.42, 'rgba(255,255,255,0.28)');
+      glow.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = glow; g.fillRect(0, 0, w, h);
+      g.restore();
+      g.globalCompositeOperation = 'destination-out';
+      for (var y = 48; y < 80; y += 2 + Math.random() * 3) {
+        g.fillStyle = 'rgba(0,0,0,' + (0.18 + Math.random() * 0.3) + ')';
+        g.fillRect(0, y, w, 0.5 + Math.random() * 1.2);
+      }
+    });
+    var road = new THREE.MeshBasicMaterial({
+      map: map, color: 0xffa864, opacity: 0.23, transparent: true,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    });
+    var shop = road.clone();
+    shop.color.setHex(0xa0c9ff);
+    shop.opacity = 0.29;
+    var geo = new THREE.PlaneGeometry(1, 1);
+    [
+      [-4.9, 7.45, 3.2, 4.4, 0.064, shop],
+      [-1.3, 7.86, 1.2, 2.8, 0.064, shop],
+      [3.7, 7.23, 2.1, 3.8, 0.064, shop],
+      [1.9, 10.3, 4.9, 7.1, 0.012, road],
+      [4.5, 12.2, 2.8, 4.4, 0.012, road],
+      [-2.4, 13.3, 3.5, 5.3, 0.012, road]
+    ].forEach(function (p) {
+      var m = new THREE.Mesh(geo, p[5]);
+      m.rotation.x = -Math.PI / 2;
+      m.scale.set(p[2], p[3], 1);
+      m.position.set(p[0], p[4], p[1]);
+      scene.add(m);
+    });
+    return shop;
+  }
+
+  function parkedScooter(scene, W) {
+    var group = new THREE.Group();
+    group.position.set(-2.35, 0.06, 7.35);
+    group.rotation.y = -0.1;
+    var rubber = NS.lam({ color: 0x171b1f, specular: 0x282828 });
+    var metal = NS.lam({ color: 0x89939a, specular: 0x50575e, shininess: 32 });
+    var body = NS.lam({ color: 0x537078, specular: 0x4b5c66, shininess: 42 });
+    var lamp = new THREE.MeshBasicMaterial({ color: 0x74848b });
+    var round = new THREE.SphereGeometry(1, 14, 8), up = new THREE.Vector3(0, 1, 0);
+    function shape(geometry, material, x, y, z) {
+      var mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, y, z); group.add(mesh);
+      return mesh;
+    }
+    function oval(material, x, y, z, w, h, d) {
+      var mesh = shape(round, material, x, y, z);
+      mesh.scale.set(w, h, d);
+      return mesh;
+    }
+    function rod(from, to, radius, material) {
+      var start = new THREE.Vector3().fromArray(from), end = new THREE.Vector3().fromArray(to);
+      var delta = end.clone().sub(start), center = start.addScaledVector(delta, 0.5);
+      var mesh = shape(new THREE.CylinderGeometry(radius, radius, delta.length(), 8), material, center.x, center.y, center.z);
+      mesh.quaternion.setFromUnitVectors(up, delta.normalize());
+    }
+    [-0.62, 0.62].forEach(function (x) {
+      shape(new THREE.CylinderGeometry(0.23, 0.23, 0.109, 20), rubber, x, 0.23, 0).rotation.x = Math.PI / 2;
+      shape(new THREE.CylinderGeometry(0.134, 0.134, 0.121, 14), metal, x, 0.23, 0).rotation.x = Math.PI / 2;
+      oval(body, x, 0.47, 0, 0.26, 0.078, 0.11);
+    });
+    oval(body, -0.37, 0.53, 0, 0.42, 0.22, 0.177);
+    oval(rubber, -0.34, 0.75, 0, 0.38, 0.079, 0.178);
+    oval(body, 0.075, 0.34, 0, 0.46, 0.062, 0.159);
+    oval(body, 0.42, 0.60, 0, 0.146, 0.28, 0.18).rotation.z = -0.24;
+    oval(rubber, 0.47, 0.87, 0, 0.12, 0.092, 0.145);
+    oval(lamp, 0.572, 0.873, 0, 0.03, 0.068, 0.09);
+    oval(new THREE.MeshBasicMaterial({ color: 0x692922 }), -0.747, 0.59, 0, 0.032, 0.04, 0.098);
+    [-0.07, 0.07].forEach(function (z) { rod([0.62, 0.23, z], [0.43, 0.85, z], 0.024, metal); });
+    rod([0.43, 0.85, 0], [0.34, 1.01, 0], 0.036, metal);
+    rod([0.34, 1.01, -0.25], [0.34, 1.01, 0.25], 0.019, metal);
+    [-1, 1].forEach(function (side) {
+      rod([0.34, 1.01, side * 0.19], [0.34, 1.01, side * 0.31], 0.031, rubber);
+    });
+    rod([-0.30, 0.30, 0.08], [-0.42, 0.012, 0.24], 0.018, metal);
+    scene.add(group);
+    NS.surf.shadow(scene, group.position.x, group.position.z, 1.94, 0.68, 0.54, 0.064);
+    W.colliders.push([-3.25, 7.02, -1.47, 7.78]);
+    W.scooterLight = lamp;
+  }
+
   /* ================================================================== */
   NS.buildWorld = function (scene, renderer) {
     var W = { colliders: [], poi: {} };
+    W.hideSpots = {
+      counter: { x: -4.25, y: 0.43, z: 2.88, fx: -4.25, fz: 2.18, yaw: Math.PI, node: 'reg' },
+      racks: [
+        { x: -21.2, y: 0.48, z: -16.2, fx: -21.2, fz: -15.24, yaw: Math.PI, node: 'rackW' },
+        { x: -14.8, y: 0.48, z: -19.6, fx: -14.8, fz: -20.56, yaw: 0, node: 'rackN' }
+      ]
+    };
     scene.background = new THREE.Color(0x04060a);
     scene.fog = new THREE.FogExp2(0x04060a, 0.046);
 
@@ -136,15 +311,20 @@
     b.box(0, 2.62, 5.9, 1.9, 0.2, 0.2, 0xd8dadb);
     b.box(0, 2.51, 5.9, 1.7, 0.02, 0.14, DARK, 'dark');
     var glassMat = new THREE.MeshBasicMaterial({ color: 0x9fc4e8, transparent: true, opacity: 0.09, depthWrite: false, side: THREE.DoubleSide });
+    var runoffMat = wetGlassMaterial();
     [-1, 1].forEach(function (sd) {
       var gp = new THREE.Mesh(new THREE.PlaneGeometry(7.14, 2.2), glassMat);
       gp.position.set(sd * 4.43, 1.4, 6.1); scene.add(gp);
+      var runoff = runoffPane(7.14, 2.2, runoffMat);
+      runoff.position.set(gp.position.x, gp.position.y, 6.104); scene.add(runoff);
     });
     // 店门：两扇能滑开的玻璃门
     var leafMat = new THREE.MeshBasicMaterial({ color: 0x9fc4e8, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
     var leafL = new THREE.Group(), leafR = new THREE.Group();
     [[-1, leafL], [1, leafR]].forEach(function (p) {
       var gl = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 2.3), leafMat); gl.position.set(0, 1.15, 0); p[1].add(gl);
+      var runoff = runoffPane(0.8, 2.3, runoffMat);
+      runoff.position.set(0, 1.15, 0.006); p[1].add(runoff);
       var st = new THREE.Mesh(new THREE.BoxGeometry(0.04, 2.3, 0.05), NS.lam({ color: 0x23262b }));
       st.position.set(-p[0] * 0.38, 1.15, 0); p[1].add(st);
       var tp = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.05, 0.05), NS.lam({ color: 0x23262b }));
@@ -165,10 +345,17 @@
     W.colliders.push([1.3, 5.1, 1.8, 5.5]);
 
     /* ---------- 收银台 ---------- */
-    b.box(-4.5, 0.52, 3.0, 4.0, 1.04, 0.8, 0x4a515c, 'lam');
+    // 台面下的空位从店员侧进去，在面板横缝里能看见顾客侧地面。
+    b.box(-5.82, 0.52, 3.0, 1.36, 1.04, 0.8, 0x4a515c, 'lam');
+    b.box(-3.02, 0.52, 3.0, 1.04, 1.04, 0.8, 0x4a515c, 'lam');
     b.box(-4.5, 1.06, 3.0, 4.1, 0.04, 0.9, 0xd6d9dc, 'metal');
-    b.box(-4.5, 0.55, 3.41, 3.9, 0.7, 0.02, 0x1e6fd9);        // 正面装饰板
-    b.box(-4.5, 0.62, 2.59, 3.7, 0.5, 0.02, 0x6a717c, 'lam');        // 店员侧背板
+    b.box(-5.795, 0.55, 3.41, 1.31, 0.7, 0.02, 0x1e6fd9);
+    b.box(-3.045, 0.55, 3.41, 0.99, 0.7, 0.02, 0x1e6fd9);
+    b.box(-4.34, 0.76, 3.38, 1.60, 0.56, 0.06, 0x1e6fd9);
+    b.box(-4.34, 0.18, 3.38, 1.60, 0.36, 0.06, 0x1e6fd9);
+    b.box(-5.745, 0.62, 2.59, 1.21, 0.5, 0.02, 0x6a717c, 'lam');
+    b.box(-3.095, 0.62, 2.59, 0.89, 0.5, 0.02, 0x6a717c, 'lam');
+    b.box(-4.34, 0.99, 2.63, 1.60, 0.1, 0.06, 0x6a717c, 'paintMetal');
     b.box(-7.0, 0.52, 1.75, 2.0, 1.04, 1.7, 0x4a515c, 'lam');        // 转角柜
     b.box(-7.0, 1.06, 1.75, 2.0, 0.04, 1.7, 0xd6d9dc, 'metal');
     // 烟柜
@@ -238,9 +425,18 @@
     mwGlow.position.set(-7.105, 1.25, 1.25); mwGlow.rotation.y = Math.PI / 2; scene.add(mwGlow);
     W.micro = { pivot: mwPivot, open: false, a: 0 };
     W.microGlow = mwGlow.material;
-    // 关东煮（转角柜上，锅盖能掀开）
+    // 关东煮（转角柜上，锅盖能掀开；实拍 6 格高汤食材贴图覆在锅顶）
     b.box(-7.3, 1.2, 2.25, 0.36, 0.24, 0.5, 0x9aa0a6, 'metal');
     b.box(-7.3, 1.31, 2.25, 0.3, 0.03, 0.44, 0x2a1a12, 'dark');
+    var odenMat = NS.lam({ color: 0x5c3a22, specular: 0x3a3228, shininess: 36 });
+    var odenSoup = new THREE.Mesh(new THREE.PlaneGeometry(0.30, 0.44), odenMat);
+    odenSoup.rotation.x = -Math.PI / 2; odenSoup.rotation.z = Math.PI / 2;
+    odenSoup.position.set(-7.3, 1.326, 2.25); scene.add(odenSoup);
+    if (NS.tex) NS.tex.loadHero('oden_soup.jpg', { repeat: false, normStrength: 0.6 }, function (rec) {
+      odenMat.color.setHex(0xffffff); odenMat.map = rec.tex;
+      if (rec.normal) { odenMat.normalMap = rec.normal; odenMat.normalScale.set(0.35, 0.35); }
+      odenMat.needsUpdate = true;
+    });
     var lidPivot = new THREE.Group(); lidPivot.position.set(-7.48, 1.33, 2.25);
     var lid = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.02, 0.5), NS.lam({ color: 0x9aa0a6 }));
     lid.position.set(0.18, 0, 0); lidPivot.add(lid); scene.add(lidPivot);
@@ -258,6 +454,7 @@
           b.quad(x + sx * 0.492, y, zc, len, 0.045, sx > 0 ? 'x+' : 'x-', WHITE, 'tag', [0, 0, len / 0.24, 1]);
           for (var z = z0 + 0.1; z < z1 - 0.12;) {
             var w = 0.16 + Math.random() * 0.08, h = 0.12 + Math.random() * 0.17, d = 0.24 + Math.random() * 0.1;
+            if (z + w > z1 - 0.06) break;
             var inGap = gap && sx === gap.side && z > gap.z0 - 0.1 && z + w < gap.z1 + 0.1;
             if (!inGap && Math.random() > 0.06) {
               b.box(x + sx * (0.49 - d / 2 - 0.02), y + 0.015 + h / 2, z + w / 2, d, h, w, tint(), 'prod');
@@ -274,12 +471,13 @@
     gondola(1.5, -4, 0.5, { side: -1, z0: -2.7, z1: -1.3 });
     gondola(4.5, -4, 0.5);
     // 靠墙货架（右墙）
-    b.box(7.7, 0.9, -2.0, 0.5, 1.8, 5.0, 0x33373d, 'dark');
+    b.box(7.845, 0.9, -2.0, 0.21, 1.8, 5.0, 0x33373d, 'dark');
     for (var wy = 0.25; wy < 1.7; wy += 0.36) {
       b.box(7.55, wy, -2.0, 0.4, 0.03, 4.9, 0xdadde0, 'metal');
       b.quad(7.348, wy, -2.0, 4.9, 0.045, 'x-', WHITE, 'tag', [0, 0, 4.9 / 0.24, 1]);
       for (var wz = -4.35; wz < 0.35;) {
         var ww = 0.18 + Math.random() * 0.1;
+        if (wz + ww > 0.42) break;
         b.box(7.5, wy + 0.015 + 0.11, wz + ww / 2, 0.3, 0.22, ww, tint(), 'prod');
         wz += ww + 0.03;
       }
@@ -334,22 +532,25 @@
 
     /* ---------- 后仓 ---------- */
     // 货架（靠西墙，门洞以北）
-    for (var k = 0; k < 3; k++) b.box(-7.5, 1.0, -11.6 + k * 1.2, 0.06, 2.0, 0.06, 0x4a4f55, 'dark');
-    for (var k2 = 0; k2 < 3; k2++) b.box(-7.1, 1.0, -11.6 + k2 * 1.2, 0.06, 2.0, 0.06, 0x4a4f55, 'dark');
+    for (var k = 0; k < 3; k++) b.box(-7.5, 1.0, -11.6 + k * 1.2, 0.06, 2.0, 0.06, 0x4a4f55, 'paintMetal');
+    for (var k2 = 0; k2 < 3; k2++) b.box(-7.1, 1.0, -11.6 + k2 * 1.2, 0.06, 2.0, 0.06, 0x4a4f55, 'paintMetal');
     [0.35, 1.0, 1.65].forEach(function (y) {
-      b.box(-7.3, y, -10.4, 0.5, 0.04, 2.4, 0x5a6068, 'dark');
-      for (var z = -11.5; z < -9.35;) {
-        var w2 = 0.35 + Math.random() * 0.25, h2 = 0.25 + Math.random() * 0.25;
-        b.box(-7.3, y + 0.02 + h2 / 2, z + w2 / 2, 0.4, h2, w2, tint(), 'card');
-        z += w2 + 0.06;
-      }
+      b.box(-7.3, y, -10.4, 0.5, 0.04, 2.4, 0x5a6068, 'paintMetal');
+      [[-11.54, -10.46], [-10.34, -9.26]].forEach(function (span) {
+        for (var z = span[0]; z < span[1];) {
+          var w2 = 0.30 + Math.random() * 0.18, h2 = 0.25 + Math.random() * 0.25;
+          if (z + w2 > span[1]) break;
+          b.box(-7.3, y + 0.02 + h2 / 2, z + w2 / 2, 0.34, h2, w2, tint(), 'card');
+          z += w2 + 0.06;
+        }
+      });
     });
     W.colliders.push([-8, -11.75, -7.0, -9.05]);
     // 三页日记各自的位置：储物柜里（工服口袋）、卫生间洗手台上、仓库最里面那托货上
     var NOTE_SPOTS = [
-      { p: [-2.29, 1.13, -10.74], r: [0, -Math.PI / 2, 0.1] },
+      { p: [-2.248, 1.13, -10.74], r: [0, -Math.PI / 2, 0.1] },
       { p: [1.1, 0.878, -8.78], r: [-Math.PI / 2, 0, 0.3] },
-      { p: [-13.2, 0.632, -25.3], r: [-Math.PI / 2, 0, -0.2] }
+      { p: [-13.2, 0.623, -25.3], r: [-Math.PI / 2, 0, -0.2] }
     ];
     var noteGeo = new THREE.PlaneGeometry(0.26, 0.30);
     var noteMat = NS.lam({ color: 0xece5d0, side: THREE.DoubleSide, emissive: 0x2e2a22 });
@@ -397,25 +598,42 @@
     lever.position.set(-2.09, 1.6, -7.2); scene.add(lever);
     W.lever = lever;
     // 员工储物柜（右墙靠里）
-    b.box(-2.03, 0.9, -11.15, 0.04, 1.8, 1.2, 0x5a6570, 'metal');
-    b.box(-2.21, 0.9, -11.74, 0.42, 1.8, 0.03, 0x5a6570, 'metal');
-    b.box(-2.21, 0.9, -10.56, 0.42, 1.8, 0.03, 0x5a6570, 'metal');
-    b.box(-2.21, 1.79, -11.15, 0.42, 0.03, 1.2, 0x5a6570, 'metal');
-    b.box(-2.21, 0.02, -11.15, 0.42, 0.04, 1.2, 0x5a6570, 'metal');
-    b.box(-2.21, 0.9, -11.15, 0.42, 1.8, 0.03, 0x4a5560, 'metal');
+    b.box(-2.03, 0.9, -11.15, 0.04, 1.8, 1.2, 0x5a6570, 'paintMetal');
+    b.box(-2.21, 0.9, -11.74, 0.42, 1.8, 0.03, 0x5a6570, 'paintMetal');
+    b.box(-2.21, 0.9, -10.56, 0.42, 1.8, 0.03, 0x5a6570, 'paintMetal');
+    b.box(-2.21, 1.79, -11.15, 0.42, 0.03, 1.2, 0x5a6570, 'paintMetal');
+    b.box(-2.21, 0.02, -11.15, 0.42, 0.04, 1.2, 0x5a6570, 'paintMetal');
+    b.box(-2.21, 0.9, -11.15, 0.42, 1.8, 0.03, 0x4a5560, 'paintMetal');
     b.box(-2.2, 1.2, -10.86, 0.08, 0.62, 0.4, 0x1e6fd9);          // 挂着的工服
-    b.box(-2.2, 1.53, -10.86, 0.02, 0.03, 0.42, 0x9aa0a6, 'metal');        // 衣架
-    b.box(-2.14, 1.38, -10.9, 0.01, 0.07, 0.1, 0xe8e8e8);         // 工牌
-    for (var lk = 0; lk < 5; lk++) b.box(-2.2, 0.12 + lk * 0.09, -11.44, 0.26, 0.08, 0.4, tint(), 'prod');
+    b.box(-2.2, 1.53, -10.86, 0.02, 0.03, 0.42, 0x9aa0a6, 'paintMetal');   // 衣架
+    b.box(-2.246, 1.38, -10.9, 0.01, 0.07, 0.1, 0xe8e8e8);        // 工牌
+    for (var lk = 0; lk < 5; lk++) b.box(-2.2, 0.08 + lk * 0.08, -11.44, 0.26, 0.08, 0.4, tint(), 'prod');
     W.lockers = [];
-    [[-10.57, 1], [-11.73, -1]].forEach(function (p, i) {
+    var lockerEdgeMat = NS.surf.mat('paintMetal', true).clone();
+    lockerEdgeMat.color.setHex(0x5a6570);
+    var lockerFaceMats = [lockerEdgeMat.clone(), lockerEdgeMat.clone()];
+    [[-10.57, -1], [-11.73, 1]].forEach(function (p, idx) {
       var pv = new THREE.Group(); pv.position.set(-2.43, 0.9, p[0]);
-      var dr = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.72, 0.56), NS.lam({ color: 0x5a6570 }));
+      var mats = [lockerEdgeMat, lockerFaceMats[idx], lockerEdgeMat, lockerEdgeMat, lockerEdgeMat, lockerEdgeMat];
+      var dr = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.72, 0.56), mats);
       dr.position.set(0, 0, p[1] * 0.28); pv.add(dr);
       var hd = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.12, 0.03), NS.lam({ color: 0x9aa0a6 }));
       hd.position.set(-0.03, 0, p[1] * 0.5); pv.add(hd);
       scene.add(pv);
       W.lockers.push({ pivot: pv, open: false, a: 0, dir: p[1] });
+    });
+    if (NS.tex) NS.tex.loadHero('locker_door.jpg', { repeat: false, normStrength: 0.9 }, function (rec) {
+      lockerFaceMats.forEach(function (fm, idx) {
+        var t = idx === 0 ? rec.tex.clone() : rec.tex;
+        if (idx === 0) { t.wrapS = THREE.RepeatWrapping; t.repeat.x = -1; t.offset.x = 1; t.needsUpdate = true; }
+        fm.color.setHex(0xffffff); fm.map = t;
+        if (rec.normal) {
+          var nt = idx === 0 ? rec.normal.clone() : rec.normal;
+          if (idx === 0) { nt.wrapS = THREE.RepeatWrapping; nt.repeat.x = -1; nt.offset.x = 1; nt.needsUpdate = true; }
+          fm.normalMap = nt; fm.normalScale.set(0.65, 0.65);
+        }
+        fm.needsUpdate = true;
+      });
     });
     W.colliders.push([-2.46, -11.8, -2.0, -10.5]);
 
@@ -425,9 +643,9 @@
     b.box(-0.2, 1.45, -7.5, 3.4, 2.9, 0.2, PORC, 'tile');           // 南
     b.box(1.5, 1.45, -9.7, 0.2, 2.9, 4.6, PORC, 'tile');            // 东
     // 隔间
-    b.box(0.3, 1.1, -11.1, 0.04, 1.9, 1.4, 0x8b9698, 'metal');
-    b.box(0.85, 2.09, -10.4, 1.1, 0.06, 0.05, 0x8b9698, 'metal');
-    b.box(1.25, 1.1, -10.4, 0.3, 1.9, 0.04, 0x8b9698, 'metal');
+    b.box(0.3, 1.1, -11.1, 0.04, 1.9, 1.4, 0x8b9698, 'paintMetal');
+    b.box(0.85, 2.09, -10.4, 1.1, 0.06, 0.05, 0x8b9698, 'paintMetal');
+    b.box(1.25, 1.1, -10.4, 0.3, 1.9, 0.04, 0x8b9698, 'paintMetal');
     // 马桶：盖子是掀起来的，里面是黑的
     b.box(0.85, 0.2, -11.42, 0.38, 0.4, 0.5, PORC, 'gloss');
     b.box(0.85, 0.6, -11.72, 0.42, 0.36, 0.16, PORC, 'gloss');
@@ -480,9 +698,13 @@
       new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.55, depthWrite: false }));
     pool.rotation.x = -Math.PI / 2; pool.position.set(1.2, 0.875, -8.9); pool.visible = false; scene.add(pool);
     W.pool = pool;
-    // 卫生间的门
+    // 卫生间的门（全高防火门贴 util_door.jpg；半高隔间门保持 paintMetal 不贴防火门）
+    var utilDoorEdge = NS.lam({ color: 0x4b5560 });
+    var utilDoorFace = new THREE.MeshPhongMaterial({ color: 0x4b5560, specular: 0x2a2f36, shininess: 24 });
     var wcPivot = new THREE.Group(); wcPivot.position.set(-1.9, 0, -9.4);
-    var wcDr = boxMesh(0.05, 2.06, 0.88, 0x4b5560); wcDr.position.set(0, 1.03, 0.45);
+    var wcDr = new THREE.Mesh(new THREE.BoxGeometry(0.05, 2.06, 0.88),
+      [utilDoorFace, utilDoorFace, utilDoorEdge, utilDoorEdge, utilDoorEdge, utilDoorEdge]);
+    wcDr.position.set(0, 1.03, 0.45);
     var wcH = boxMesh(0.1, 0.04, 0.12, 0x9aa0a6); wcH.position.set(-0.06, 1.02, 0.78);
     wcPivot.add(wcDr); wcPivot.add(wcH); scene.add(wcPivot);
     W.wcDoor = { pivot: wcPivot, open: false, a: 0 };
@@ -543,7 +765,7 @@
     b.box(-8.1, 1.3, -8.84, 0.28, 2.6, 0.08, STEEL_D, 'steel');
     b.box(-8.1, 1.3, -6.16, 0.28, 2.6, 0.08, STEEL_D, 'steel');
     b.box(-8.1, 2.64, -7.5, 0.28, 0.1, 2.76, STEEL_D, 'steel');
-    b.box(-8.1, 0.006, -7.5, 0.26, 0.012, 2.6, 0x5a6068, 'metal');
+    b.box(-8.1, 0.006, -7.5, 0.26, 0.012, 2.6, 0x5a6068, 'paintMetal');
     var signWh = plane(0.9, 0.24, ctex(360, 96, function (g, w, h) {
       g.fillStyle = '#16233a'; g.fillRect(0, 0, w, h);
       g.strokeStyle = '#d8dde2'; g.lineWidth = 3; g.strokeRect(5, 5, w - 10, h - 10);
@@ -587,7 +809,7 @@
     b.beam([-9.3, 4.12, -25.8], [-9.3, 4.12, -6.4], 0.09, 0.09, PIPE, 'steel');
     [-9.6, -14.5, -19.6, -24.2].forEach(function (z) {
       b.beam([-23.8, 4.12, z], [-9.3, 4.12, z], 0.06, 0.06, PIPE, 'steel');
-      for (var x = -22.5; x < -10; x += 3.2) b.box(x, 4.06, z, 0.05, 0.1, 0.05, 0x9a9a9a, 'metal');   // 喷头
+      for (var x = -22.5; x < -10; x += 3.2) b.box(x, 4.06, z, 0.05, 0.1, 0.05, 0x9a9a9a, 'paintMetal');   // 喷头
     });
 
     /* 灯具：6 盏吊着的日光灯，其中 1 盏坏了、1 盏接触不良 */
@@ -596,7 +818,7 @@
     FIX.forEach(function (f) {
       var x = f[0], z = f[1], y = 3.7;
       b.box(x, y + 0.05, z, 1.5, 0.07, 0.2, 0x6a7078, 'steel');                        // 灯壳
-      [-0.6, 0.6].forEach(function (dx) { b.beam([x + dx, y + 0.08, z], [x + dx, 4.3, z], 0.02, 0.02, 0x8a8a8a, 'metal'); });   // 吊链
+      [-0.6, 0.6].forEach(function (dx) { b.beam([x + dx, y + 0.08, z], [x + dx, 4.3, z], 0.02, 0.02, 0x8a8a8a, 'paintMetal'); });   // 吊链
       var pm = new THREE.MeshBasicMaterial({ color: f[2] ? 0xe8f0ff : 0x30343a });
       var pn = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.14), pm);
       pn.rotation.x = Math.PI / 2; pn.position.set(x, y + 0.012, z); scene.add(pn);
@@ -616,14 +838,15 @@
         var bh = 0.26 + Math.random() * 0.16, nx = 2 + ((Math.random() * 2) | 0), bw = 1.12 / nx, bd = 0.92 / 2;
         if (yy + bh - y - 0.14 > maxH) break;
         for (var a = 0; a < nx; a++) for (var c = 0; c < 2; c++) {
-          if (Math.random() < 0.08) continue;                                     // 偶尔缺一箱
-          b.box(xc - 0.56 + (a + 0.5) * bw, yy + bh / 2, z - 0.46 + (c + 0.5) * bd, bw - 0.02, bh - 0.012, bd - 0.02, tint(), 'card');
+          if (l === layers - 1 && Math.random() < 0.08) continue;                 // 只有顶层可以缺箱
+          b.box(xc - 0.56 + (a + 0.5) * bw, yy + bh / 2, z - 0.46 + (c + 0.5) * bd, bw - 0.02, bh, bd - 0.02, tint(), 'card');
         }
         yy += bh;
       }
     }
-    function rackRow(z, x0, x1, bays) {
+    function rackRow(z, x0, x1, bays, hide) {
       var bl = (x1 - x0) / bays, dep = 1.1, H = 4.4, i, s;
+      var hideBay = hide ? Math.floor((hide.x - x0) / bl) : -1;
       for (i = 0; i <= bays; i++) {
         var x = x0 + i * bl;
         for (s = -1; s <= 1; s += 2) {
@@ -645,18 +868,29 @@
       });
       [0, 1.61, 3.01].forEach(function (y, lv) {                                   // 货物
         for (i = 0; i < bays; i++) {
-          if (Math.random() < 0.16) continue;                                     // 空货位
+          if ((i === hideBay && lv === 0) || Math.random() < 0.16) continue;      // 底层躲藏位留空
           palletLoad(x0 + (i + 0.5) * bl, y, z, [1.3, 1.05, 1.15][lv]);
         }
       });
+      if (hide) {
+        var aisle = Math.sign(hide.fz - z), coverZ = z + aisle * 0.39;
+        b.box(x0 + (hideBay + 0.5) * bl, 1.58, z, bl - 0.12, 0.055, 1.05, 0x977a54, 'pallet');
+        b.box(hide.x - 0.54, 0.35, coverZ - aisle * 0.11, 0.40, 0.70, 0.44, 0xb29a7b, 'card');
+        b.box(hide.x + 0.54, 0.25, coverZ - aisle * 0.11, 0.42, 0.50, 0.44, 0x9e866d, 'card');
+        b.box(hide.x + 0.54, 0.66, coverZ - aisle * 0.12, 0.36, 0.32, 0.36, 0xb39a79, 'card');
+        b.box(hide.x, 0.09, coverZ, 0.72, 0.18, 0.20, 0x977a54, 'pallet');
+        b.box(hide.x, 0.40, z - aisle * 0.44, 0.80, 0.80, 0.10, 0x977a54, 'pallet');
+      }
       W.colliders.push([x0 - 0.08, z - dep / 2 - 0.04, x1 + 0.08, z + dep / 2 + 0.04]);
       NS.surf.shadow(scene, (x0 + x1) / 2, z, x1 - x0 + 0.8, dep + 0.9, 0.5);
     }
-    [-9.4, -12.8, -16.2, -19.6].forEach(function (z) { rackRow(z, -22, -11, 4); });
+    rackRow(-9.4, -22, -11, 4);
+    rackRow(-12.8, -22, -11, 4);
+    W.hideSpots.racks.forEach(function (hide) { rackRow(hide.z, -22, -11, 4, hide); });
 
     // 补货点：刚拆出来的一托泡面（"去仓库搬一箱泡面"就是搬它）
     b.box(-12.0, 0.07, -7.25, 1.2, 0.14, 1.0, 0xb89a6a, 'pallet');
-    [[-12.28, 0.38, -7.48], [-11.72, 0.38, -7.48], [-12.28, 0.38, -7.02], [-11.72, 0.38, -7.02], [-12.0, 0.82, -7.25]].forEach(function (p) {
+    [[-12.28, 0.38, -7.48], [-11.72, 0.38, -7.48], [-12.28, 0.38, -7.02], [-11.72, 0.38, -7.02], [-12.0, 0.86, -7.25]].forEach(function (p) {
       b.box(p[0], p[1], p[2], 0.5, 0.48, 0.42, tint(), 'card');
     });
     W.colliders.push([-12.65, -7.8, -11.35, -6.7]);
@@ -669,7 +903,7 @@
     b.box(-14.24, 1.75, -25.93, 0.12, 3.5, 0.12, STEEL, 'steel');
     b.box(-16.5, 3.7, -25.78, 4.7, 0.4, 0.4, STEEL, 'steel');                     // 卷筒箱
     b.box(-13.9, 1.4, -25.9, 0.22, 0.3, 0.1, 0xd4a81e, 'hazard');                 // 电动卷帘按钮盒
-    b.box(-16.5, 0.012, -24.6, 3.2, 0.024, 2.0, 0x7a8088, 'metal');               // 登车板
+    b.box(-16.5, 0.012, -24.6, 3.2, 0.024, 2.0, 0x7a8088, 'paintMetal');          // 登车板
     b.box(-18.95, 0.6, -25.92, 0.3, 0.5, 0.14, 0x1a1c1f, 'dark');                 // 防撞块
     b.box(-14.05, 0.6, -25.92, 0.3, 0.5, 0.14, 0x1a1c1f, 'dark');
     b.quad(-16.5, 0.005, -23.35, 4.8, 0.3, 'y+', WHITE, 'hazard', [0, 0, 4.8 / 0.4, 0.75]);   // 卷帘门前的禁放线
@@ -696,7 +930,7 @@
     b.box((CX0 + CX1) / 2, CH, CZ1, CX1 - CX0, 0.06, 0.06, STEEL, 'steel');
     b.box(CX0, 1.3, (CZ0 + CZ1) / 2, 0.05, 0.05, CZ1 - CZ0, STEEL, 'steel');      // 中横档
     b.box((CX0 + CX1) / 2, 1.3, CZ1, CX1 - CX0, 0.05, 0.05, STEEL, 'steel');
-    b.box(-11.0, 1.25, CZ1 + 0.05, 0.07, 0.11, 0.05, 0xb89a3a, 'metal');          // 挂锁
+    b.box(-11.0, 1.25, CZ1 + 0.05, 0.07, 0.11, 0.05, 0xb89a3a, 'paintMetal');     // 挂锁
     [0.5, 1.1, 1.7].forEach(function (y) {                                       // 里面的货架
       b.box(-10.4, y, -25.55, 3.6, 0.04, 0.5, 0x5a6068, 'dark');
       for (var x = -12.0; x < -8.9; x += 0.42) b.box(x + 0.18, y + 0.15, -25.55, 0.3, 0.26, 0.34, tint(), 'prod');
@@ -726,16 +960,16 @@
     // 东北角靠墙的那托货：第三页日记就压在上面
     b.box(-13.2, 0.07, -25.3, 1.2, 0.14, 1.0, 0xb89a6a, 'pallet');
     b.box(-13.2, 0.38, -25.3, 0.62, 0.48, 0.52, tint(), 'card');
-    b.box(-13.62, 0.3, -25.12, 0.3, 0.32, 0.34, tint(), 'card');
+    b.box(-13.66, 0.3, -25.12, 0.26, 0.32, 0.34, tint(), 'card');
     W.colliders.push([-13.85, -25.85, -12.55, -24.75]);
     NS.surf.shadow(scene, -13.2, -25.3, 1.6, 1.4, 0.5);
     (function () {                                                                // 地牛
       var x = -14.6, z = -23.0;
       [-0.2, 0.2].forEach(function (dx) {
-        b.box(x + dx, 0.085, z - 0.45, 0.16, 0.05, 1.15, 0xc8501e, 'metal');     // 货叉
+        b.box(x + dx, 0.085, z - 0.45, 0.16, 0.05, 1.15, 0xc8501e, 'paintMetal'); // 货叉
         b.box(x + dx, 0.05, z - 0.95, 0.1, 0.1, 0.08, 0x1a1c1f, 'dark');          // 前轮
       });
-      b.box(x, 0.2, z + 0.22, 0.56, 0.3, 0.3, 0xc8501e, 'metal');                 // 液压泵体
+      b.box(x, 0.2, z + 0.22, 0.56, 0.3, 0.3, 0xc8501e, 'paintMetal');            // 液压泵体
       b.box(x, 0.1, z + 0.3, 0.18, 0.2, 0.14, 0x1a1c1f, 'dark');                  // 转向轮
       b.beam([x, 0.35, z + 0.25], [x, 1.12, z + 0.5], 0.04, 0.04, 0x2a2c30, 'dark');   // 拉杆
       b.box(x, 1.14, z + 0.52, 0.34, 0.05, 0.05, 0x2a2c30, 'dark');               // 把手
@@ -745,21 +979,21 @@
     (function () {                                                                // 靠墙的手推车
       var x = -8.55, z = -11.0;
       [-0.2, 0.2].forEach(function (dz) {
-        b.beam([x, 0.12, z + dz], [x + 0.22, 1.3, z + dz], 0.035, 0.035, 0xa8281e, 'metal');
+        b.beam([x, 0.12, z + dz], [x + 0.22, 1.3, z + dz], 0.035, 0.035, 0xa8281e, 'paintMetal');
         b.box(x - 0.02, 0.11, z + dz + (dz > 0 ? 0.05 : -0.05), 0.05, 0.22, 0.05, 0x1a1c1f, 'dark');
       });
-      [0.45, 0.8, 1.15].forEach(function (y) { b.box(x + (y - 0.12) * 0.173, y, z, 0.03, 0.03, 0.4, 0xa8281e, 'metal'); });
-      b.box(x - 0.12, 0.012, z, 0.26, 0.02, 0.44, 0x8a8f96, 'metal');             // 铲板
+      [0.45, 0.8, 1.15].forEach(function (y) { b.box(x + (y - 0.12) * 0.173, y, z, 0.03, 0.03, 0.4, 0xa8281e, 'paintMetal'); });
+      b.box(x - 0.12, 0.012, z, 0.26, 0.02, 0.44, 0x8a8f96, 'paintMetal');        // 铲板
       W.colliders.push([x - 0.3, z - 0.3, -8.2, z + 0.3]);
     })();
     (function () {                                                                // 人字梯
       var x = -9.1, z = -15.2, m = 0x9aa0a6;
       [-0.22, 0.22].forEach(function (dx) {
-        b.beam([x + dx, 0, z + 0.42], [x + dx, 1.7, z], 0.035, 0.06, m, 'metal');
-        b.beam([x + dx, 0, z - 0.42], [x + dx, 1.7, z], 0.035, 0.06, m, 'metal');
+        b.beam([x + dx, 0, z + 0.42], [x + dx, 1.7, z], 0.035, 0.06, m, 'paintMetal');
+        b.beam([x + dx, 0, z - 0.42], [x + dx, 1.7, z], 0.035, 0.06, m, 'paintMetal');
       });
-      for (var y = 0.3; y < 1.6; y += 0.3) b.box(x, y, z + 0.42 * (1 - y / 1.7), 0.44, 0.02, 0.09, m, 'metal');
-      b.box(x, 1.72, z, 0.5, 0.04, 0.16, 0xc8501e, 'metal');
+      for (var y = 0.3; y < 1.6; y += 0.3) b.box(x, y, z + 0.42 * (1 - y / 1.7), 0.44, 0.02, 0.09, m, 'paintMetal');
+      b.box(x, 1.72, z, 0.5, 0.04, 0.16, 0xc8501e, 'paintMetal');
       W.colliders.push([x - 0.3, z - 0.5, x + 0.3, z + 0.5]);
       NS.surf.shadow(scene, x, z, 0.8, 1.2, 0.35);
     })();
@@ -816,6 +1050,14 @@
     [[-7.3, 10.75], [-4.7, 10.75], [-7.3, 12.45], [-4.7, 12.45]].forEach(function (p) { b.box(p[0], 0.3, p[1], 0.6, 0.6, 0.22, 0x0a0a0a, 'dark'); });
     // 垃圾桶
     b.box(5.6, 0.5, 7.2, 0.5, 1.0, 0.5, 0x2c4636, 'dark');
+    parkedScooter(scene, W);
+    var updateOutdoorRain = outdoorRain(scene), shopGlint = pavementGlints(scene);
+    W.updateWeather = function (dt, powered) {
+      updateOutdoorRain(dt);
+      runoffMat.map.offset.y = (runoffMat.map.offset.y + dt * 0.033) % 1;
+      var target = powered ? 0.29 : 0.04;
+      shopGlint.opacity += (target - shopGlint.opacity) * Math.min(1, dt * 4);
+    };
     // 自动售货机（店内右前角）
     b.box(7.65, 0.95, 3.7, 0.6, 1.9, 1.2, 0x1e6fd9, 'dark');
     b.box(7.345, 0.3, 3.7, 0.02, 0.24, 0.8, 0x0d1014, 'dark');
@@ -859,13 +1101,6 @@
     W.colliders.push([-0.86, 5.9, 0.86, 6.4]);           // 店门（关上时挡路）
     W.frontDoor.col = W.colliders[W.colliders.length - 1];
 
-    var staticMesh = b.build();
-    staticMesh.traverse(function (mesh) {
-      if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true; }
-    });
-    scene.add(staticMesh);
-    W.staticMesh = staticMesh;
-
     /* ---------- 远处楼群（不受雾影响） ---------- */
     var bMat = new THREE.MeshBasicMaterial({ color: 0x080b11, fog: false });
     var wMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0, fog: false });
@@ -894,14 +1129,24 @@
         g.fillText(text, w / 2, h / 2 + 2);
       });
     }
+    function mountedSign(x, y, z, w, h, tex) {
+      b.box(x, y, z, w, h, 0.03, DARK, 'dark');
+      [-1, 1].forEach(function (side) {
+        var face = plane(w, h, tex);
+        face.position.set(x, y, z + side * 0.017);
+        face.rotation.y = side < 0 ? Math.PI : 0;
+        scene.add(face);
+      });
+    }
     ['零食', '泡面 · 速食', '日用百货'].forEach(function (t, i) {
-      var s = plane(1.0, 0.32, signTex(t, '#16324f', '#ffffff', 384, 122, 54));
-      s.position.set(-1.5 + i * 3, 2.25, 0.56); s.material.side = THREE.DoubleSide; scene.add(s);
-      var s2 = plane(1.0, 0.32, signTex(t, '#16324f', '#ffffff', 384, 122, 54));
-      s2.position.set(-1.5 + i * 3, 2.25, -4.06); s2.material.side = THREE.DoubleSide; scene.add(s2);
+      var x = -1.5 + i * 3, tex = signTex(t, '#16324f', '#ffffff', 384, 122, 54);
+      [0.50, -4.00].forEach(function (z) {
+        mountedSign(x, 2.25, z, 1.0, 0.32, tex);
+        [-0.36, 0.36].forEach(function (dx) { b.box(x + dx, 1.965, z, 0.02, 0.27, 0.02, 0x8a8f96, 'paintMetal'); });
+      });
     });
-    var cashSign = plane(1.3, 0.34, signTex('收银台', '#ff8a1f', '#ffffff', 384, 100, 58));
-    cashSign.position.set(-4.5, 2.55, 3.0); cashSign.material.side = THREE.DoubleSide; scene.add(cashSign);
+    mountedSign(-4.5, 2.55, 3.0, 1.3, 0.34, signTex('收银台', '#ff8a1f', '#ffffff', 384, 100, 58));
+    [-0.45, 0.45].forEach(function (dx) { b.box(-4.5 + dx, 2.96, 3.0, 0.02, 0.49, 0.02, 0x8a8f96, 'paintMetal'); });
     var brSign = plane(1.0, 0.26, signTex('后仓 · 员工通道', '#23262b', '#e8e6e1', 512, 132, 46));
     brSign.position.set(-5.5, 2.38, -5.98); scene.add(brSign);
     var coldSign = plane(2.4, 0.2, signTex('冷藏 · 饮料', '#1e6fd9', '#ffffff', 768, 64, 42));
@@ -917,9 +1162,11 @@
       g.fillStyle = '#8fc0ff'; g.font = '700 54px ' + FONT;
       g.fillText('鲸鱼便利', w / 2, 200);
     });
-    // 招牌朝外；店内一侧另贴一张反过来的，这样从店里看也是正的
-    var neonMat = new THREE.MeshBasicMaterial({ map: neonTex, transparent: true });
-    [[6.26, 0], [6.24, Math.PI]].forEach(function (p) {
+    // 招牌挂在玻璃内侧，内外两面的字都朝向读者。
+    b.box(-4.6, 2.30, 6.03, 1.8, 0.015, 0.02, 0x20232a, 'paintMetal');
+    [-0.65, 0.65].forEach(function (dx) { b.box(-4.6 + dx, 2.41, 6.03, 0.012, 0.22, 0.012, 0x20232a, 'paintMetal'); });
+    var neonMat = new THREE.MeshBasicMaterial({ map: neonTex, transparent: true, depthWrite: false });
+    [[6.04, 0], [6.02, Math.PI]].forEach(function (p) {
       var nm = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.9), neonMat);
       nm.position.set(-4.6, 1.85, p[0]); nm.rotation.y = p[1]; scene.add(nm);
     });
@@ -995,18 +1242,24 @@
     hands.visible = false; scene.add(hands); W.handprints = hands;
 
     /* ---------- 夜班工作清单 ---------- */
-    var rulesTex = ctex(512, 720, function (g, w, h) {
-      g.fillStyle = '#e9e2cd'; g.fillRect(0, 0, w, h);
-      speckle(g, w, h, 320, 0.04, false);
+    function drawRulesCanvas(g, w, h, paperImg) {
+      if (paperImg) g.drawImage(paperImg, 0, 0, w, h);
+      else { g.fillStyle = '#e9e2cd'; g.fillRect(0, 0, w, h); speckle(g, w, h, 320, 0.04, false); }
       g.fillStyle = '#2e3c36'; g.font = '700 54px ' + FONT; g.textAlign = 'center';
       g.fillText('夜班工作清单', w / 2, 92);
       g.fillStyle = '#6b6252'; g.font = '22px ' + FONT;
       g.fillText('鲸鱼便利 24H', w / 2, 134);
-      g.textAlign = 'left'; g.fillStyle = '#2a2620'; g.font = '26px ' + FONT;
+      g.textAlign = 'left'; g.fillStyle = '#2a2620'; g.strokeStyle = '#2a2620'; g.lineWidth = 2; g.font = '26px ' + FONT;
       NS.story.checklist.forEach(function (t, i) {
         var y = 215 + i * 62;
         g.strokeRect(42, y - 22, 24, 24); g.fillText(t, 86, y);
       });
+    }
+    var rulesTex = ctex(512, 720, function (g, w, h) { drawRulesCanvas(g, w, h, null); });
+    if (NS.tex) NS.tex.loadImage('paper_old.jpg', function (im) {
+      var c = rulesTex.image;
+      drawRulesCanvas(c.getContext('2d'), c.width, c.height, im);
+      rulesTex.needsUpdate = true;
     });
     var rules = plane(0.62, 0.87, rulesTex, { lit: true });
     rules.position.set(-7.985, 1.62, 4.7); rules.rotation.y = Math.PI / 2; scene.add(rules);
@@ -1044,12 +1297,13 @@
     W.regScreen = regM.material;
     W.drawReg = function (o) {
       var g = reg.g;
-      g.fillStyle = '#062a2e'; g.fillRect(0, 0, 320, 200);
-      g.fillStyle = '#12b8a6'; g.fillRect(0, 0, 320, 34);
-      g.fillStyle = '#04211f'; g.font = '700 20px ' + FONT; g.textAlign = 'left'; g.textBaseline = 'middle';
+      g.fillStyle = o.warn ? '#240608' : '#062a2e'; g.fillRect(0, 0, 320, 200);
+      g.fillStyle = o.warn ? '#8e2019' : '#12b8a6'; g.fillRect(0, 0, 320, 34);
+      g.fillStyle = o.warn ? '#ffe4de' : '#04211f'; g.font = '700 20px ' + FONT; g.textAlign = 'left'; g.textBaseline = 'middle';
       g.fillText('鲸鱼便利 POS', 12, 18);
-      g.fillStyle = '#bff5ee'; g.font = '22px ' + FONT;
+      g.fillStyle = o.warn ? '#ff6356' : '#bff5ee'; g.font = '22px ' + FONT;
       g.fillText(o.line1 || '', 14, 68);
+      if (o.warn) g.fillStyle = '#ffa59e';
       g.fillText(o.line2 || '', 14, 104);
       g.font = '700 30px "Consolas",monospace'; g.fillStyle = '#ffffff';
       g.fillText(o.line3 || '', 14, 152);
@@ -1070,6 +1324,16 @@
     var cctvM = plane(0.6, 0.38, cctvTex, {});
     cctvM.position.set(-5.4, 1.42, 3.105); cctvM.rotation.y = Math.PI; scene.add(cctvM);
     W.cctvScreen = cctvM.material;
+    var alarmTex = ctex(256, 160, function (g, w, h) {
+      g.fillStyle = '#4d0809'; g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#ef5143'; g.lineWidth = 3; g.strokeRect(5, 5, w - 10, h - 10);
+      g.fillStyle = '#ff9787'; g.font = '700 30px ' + FONT; g.textAlign = 'center';
+      g.fillText('4 号通道', w / 2, 68); g.fillText('信号异常', w / 2, 108);
+    });
+    W.cctvAlarm = plane(0.6, 0.38, alarmTex, {});
+    W.cctvAlarm.position.copy(cctvM.position); W.cctvAlarm.position.z -= 0.003;
+    W.cctvAlarm.rotation.y = cctvM.rotation.y; W.cctvAlarm.visible = false;
+    scene.add(W.cctvAlarm);
 
     /* ---------- 收音机指示灯 / 小票 ---------- */
     var dial = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.03), new THREE.MeshBasicMaterial({ color: 0x1a1a1a }));
@@ -1082,7 +1346,9 @@
 
     /* ---------- 门 ---------- */
     var bdPivot = new THREE.Group(); bdPivot.position.set(-6.04, 0, -6.0);
-    var bd = boxMesh(1.08, 2.06, 0.06, 0x3a4654); bd.position.set(0.54, 1.03, 0);
+    var bd = new THREE.Mesh(new THREE.BoxGeometry(1.08, 2.06, 0.06),
+      [utilDoorEdge, utilDoorEdge, utilDoorEdge, utilDoorEdge, utilDoorFace, utilDoorFace]);
+    bd.position.set(0.54, 1.03, 0);
     var bdWin = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.5), new THREE.MeshBasicMaterial({ color: 0x0a0f14 }));
     bdWin.position.set(0.54, 1.45, 0.035);
     var bdWin2 = bdWin.clone(); bdWin2.position.z = -0.035; bdWin2.rotation.y = Math.PI;
@@ -1101,7 +1367,14 @@
     W.colliders.push(W.backDoor.openCol);
 
     var rdPivot = new THREE.Group(); rdPivot.position.set(-5.6, 0, -12.0);
-    var rd = boxMesh(1.2, 2.06, 0.07, 0x4b5560); rd.position.set(0.6, 1.03, 0);
+    var rd = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.06, 0.07),
+      [utilDoorEdge, utilDoorEdge, utilDoorEdge, utilDoorEdge, utilDoorFace, utilDoorFace]);
+    rd.position.set(0.6, 1.03, 0);
+    if (NS.tex) NS.tex.loadHero('util_door.jpg', { repeat: false, normStrength: 0.85 }, function (rec) {
+      utilDoorFace.color.setHex(0xffffff); utilDoorFace.map = rec.tex;
+      if (rec.normal) { utilDoorFace.normalMap = rec.normal; utilDoorFace.normalScale.set(0.6, 0.6); }
+      utilDoorFace.needsUpdate = true;
+    });
     var rdBar = boxMesh(0.9, 0.06, 0.1, 0x2b3036); rdBar.position.set(0.6, 1.05, 0.06);
     rdPivot.add(rd); rdPivot.add(rdBar);
     scene.add(rdPivot);
@@ -1222,25 +1495,29 @@
       cam(-7.4, 2.85, 5.4, -2.5, 1.0, 1.5),
       cam(7.5, 2.85, 5.5, 1.2, 0.9, -2.0),
       cam(7.2, 2.85, -4.9, 0, 1.0, 6.5),
-      cam(-8.6, 4.5, -6.6, -17, 1.0, -14.5)                 // 仓库
+      cam(-8.65, 4.02, -18.65, -17, 1.0, -17.7)              // 东侧往北挪，转向月台时绕过北排货架
     ];
     // 探头模型：每个都能手动转一个角度
     var CAM_PRESETS = [
       [[-2.5, 1.0, 1.5], [-4.5, 1.2, -4.5]],
       [[1.2, 0.9, -2.0], [6.3, 1.0, 3.6]],
-      [[0, 1.0, 6.5], [0, 1.2, -5.5]],
-      [[-17, 1.0, -14.5], [-10.5, 1.0, -20.5]]                // 仓库：货架中段 / 月台
+      [[0, 1.0, 6.5], [-5.9, 0.8, 11.6]],                   // 门口 / 玻璃外的停车位
+      [[-17, 1.0, -17.7], [-16.5, 1.8, -25.65]]              // 货架通道 / 月台卷帘门
     ];
+    var camFlangeGeo = new THREE.CylinderGeometry(0.065, 0.065, 0.026, 12);
+    var camFlangeMat = NS.lam({ color: 0x8a8f96 });
     W.camHeads = W.cams.map(function (c, i) {
+      var p = c.position, ceilY = i === 3 ? WHH : 3.2;
+      b.box(p.x, (p.y + ceilY) / 2, p.z, 0.03, ceilY - p.y, 0.03, 0x8a8f96, 'paintMetal');
+      var flange = new THREE.Mesh(camFlangeGeo, camFlangeMat);
+      flange.position.set(p.x, ceilY - 0.013, p.z); scene.add(flange);
       var g = new THREE.Group(); g.position.copy(c.position);
       var body = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.24), NS.lam({ color: 0xd0d0d0 }));
       var lens = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.02), new THREE.MeshBasicMaterial({ color: 0x111111 }));
       lens.position.z = 0.13;
       var led = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.01), new THREE.MeshBasicMaterial({ color: 0xff3b30 }));
       led.position.set(0.04, 0.03, 0.125);
-      var arm = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.2, 0.03), NS.lam({ color: 0x8a8f96 }));
-      arm.position.set(0, 0.13, -0.05);
-      g.add(body); g.add(lens); g.add(led); g.add(arm);
+      g.add(body); g.add(lens); g.add(led);
       scene.add(g);
       var t = CAM_PRESETS[i][0];
       g.lookAt(t[0], t[1], t[2]);
@@ -1253,8 +1530,18 @@
       W.camHeads[i].i = k;
     };
 
-    /* ---------- 环境反射：站在店中央把场景拍成一张立方体图 ---------- */
+    var staticMesh = b.build();
+    staticMesh.traverse(function (mesh) {
+      if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true; }
+    });
+    scene.add(staticMesh);
+    W.staticMesh = staticMesh;
+
+    /* ---------- 环境反射：站在店中央把场景拍成一张立方体图（实拍贴图到位后再自动重烘一次） ---------- */
     NS.surf.bakeEnv(renderer, scene, 0, 1.3, 0);
+    if (NS.tex) NS.tex.onStoreReady(function () {
+      NS.surf.bakeEnv(renderer, scene, 0, 1.3, 0);
+    });
 
     return W;
   };

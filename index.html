@@ -23,6 +23,7 @@ canvas#c.psx{image-rendering:pixelated}
 
 /* ---------- HUD ---------- */
 #hud{opacity:0;transition:opacity .6s}
+#hud.monitoring #clock,#hud.monitoring #clocksub,#hud.monitoring #tasks{visibility:hidden}
 #clock{position:absolute;left:28px;top:22px;font:700 44px/1 "Consolas","Courier New",monospace;
   color:#ff4a3d;text-shadow:0 0 14px rgba(255,60,40,.55);letter-spacing:2px}
 #clocksub{position:absolute;left:30px;top:74px;font-size:12px;color:#8b8f96;letter-spacing:3px}
@@ -104,6 +105,39 @@ canvas#c.psx{image-rendering:pixelated}
   linear-gradient(90deg,#475249,#232b25 3%,#0b100e) right/48% 100% no-repeat,
   linear-gradient(#101510,#202821) top/100% 8% no-repeat,
   linear-gradient(#202821,#101510) bottom/100% 13% no-repeat}
+#slit.counter{background:
+  linear-gradient(90deg,#080709,#211716) left/17% 100% no-repeat,
+  linear-gradient(90deg,#211716,#080709) right/17% 100% no-repeat,
+  linear-gradient(#0a0809 76%,#352323 98%,#140f11) top/100% 32% no-repeat,
+  linear-gradient(#1c1413,#090809) bottom/100% 16% no-repeat}
+#slit.rack{background:
+  linear-gradient(90deg,#121013,#332722 99%,#161112) left/19% 100% no-repeat,
+  linear-gradient(90deg,#161112,#332722 1%,#151013) right/23% 100% no-repeat,
+  linear-gradient(#0d0b0b 61%,#3d2d23 72%,#1c110c) top/100% 28% no-repeat,
+  repeating-linear-gradient(88deg,#251b15 0 8%,#3c2a1f 8% 9%,#0d0a0a 9% 10%) bottom/100% 22% no-repeat}
+#breath-vignette{opacity:0;background:radial-gradient(ellipse at center,transparent 12%,rgba(8,3,4,.52) 54%,#050304 84%)}
+#grab-hands{opacity:0;pointer-events:none;transition:opacity .28s ease-in;z-index:16;overflow:hidden}
+#grab-hands:before,#grab-hands:after{content:"";position:absolute;top:-8%;bottom:-8%;width:58%;
+  background:radial-gradient(ellipse at center,#030406 45%,rgba(3,4,6,.94) 70%,transparent 100%);
+  filter:blur(7px);transition:transform .58s cubic-bezier(.16,.84,.44,1)}
+#grab-hands:before{left:-58%;transform:translateX(0) rotate(-6deg);border-radius:0 42% 48% 0}
+#grab-hands:after{right:-58%;transform:translateX(0) rotate(6deg);border-radius:42% 0 0 48%}
+#grab-hands.on{opacity:1}
+#grab-hands.on:before{transform:translateX(96%) rotate(-2deg)}
+#grab-hands.on:after{transform:translateX(-96%) rotate(2deg)}
+.diff-row{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid #8394923b;font-size:13px;color:#b8c5c0}
+.diff-row span{flex:0 0 64px;letter-spacing:.08em}
+.diff-group{flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.diff-btn{background:#0e171a;border:1px solid #445550;color:#b8c5c0;padding:5px 4px;font:inherit;font-size:12px;
+  cursor:pointer;letter-spacing:.05em;transition:all .15s}
+.diff-btn:hover{border-color:#93a8a1;color:#fff}
+.diff-btn.on{background:#2a1718;border-color:#fa816e;color:#ffede4;font-weight:700}
+.diff-hint{font-size:11px;color:#8fa09b;padding:5px 12px 9px;border-bottom:1px solid #8394923b;letter-spacing:.04em}
+#breath-prompt{position:absolute;left:50%;bottom:calc(5vh + 39px);transform:translateX(-50%);
+  color:#f1ebe0;text-shadow:0 1px 4px #000,0 0 10px #000;letter-spacing:1px;font-size:15px;
+  white-space:nowrap;opacity:0;transition:opacity .16s ease-out}
+#breath-prompt.on{opacity:1}
+#breath-prompt b{color:#ffd166}
 /* 体力耗尽：视野跟着喘气一起一伏 */
 body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
 @keyframes tiredpulse{0%,100%{filter:brightness(1)}50%{filter:brightness(.62)}}
@@ -122,39 +156,96 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
 #cs-skip{position:fixed;right:24px;bottom:13vh;font-size:12px;color:#7d828a;letter-spacing:2px;display:none;pointer-events:none;z-index:6}
 #cctvlabels{display:none}
 #cctvlabels .cl{position:absolute;font:13px "Consolas",monospace;color:#b6ffcb;text-shadow:0 0 4px #000;letter-spacing:1px}
-#cctvlabels .rec{position:absolute;right:22px;top:16px;color:#ff3b30;font:700 14px "Consolas",monospace;animation:blink 1s steps(2) infinite}
+#cctvlabels .cl[data-feed="1"]{left:18px;top:14px}
+#cctvlabels .cl[data-feed="2"]{left:calc(50% + 18px);top:14px}
+#cctvlabels .cl[data-feed="3"]{left:18px;top:calc(50% + 14px)}
+#cctvlabels .cl[data-feed="4"]{left:calc(50% + 18px);top:calc(50% + 14px)}
+#cctvlabels:not([data-channel="0"]) .cl{display:none}
+#cctvlabels[data-channel="1"] .cl[data-feed="1"],#cctvlabels[data-channel="2"] .cl[data-feed="2"],
+#cctvlabels[data-channel="3"] .cl[data-feed="3"],#cctvlabels[data-channel="4"] .cl[data-feed="4"]{display:block;left:18px;top:14px}
+#cctvlabels .rec{position:absolute;right:22px;top:14px;display:flex;align-items:center;gap:9px;
+  background:rgba(0,0,0,.56);color:#b6ffcb;padding:4px 7px;font:700 13px "Consolas",monospace}
+#cctvlabels .rec-dot{color:#ff3b30;animation:blink 1s steps(2) infinite}
 @keyframes blink{50%{opacity:0}}
-#cctvlabels .exit{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);color:#b6ffcb;font-size:13px;background:rgba(0,0,0,.5);padding:5px 12px}
+#cctvlabels .exit{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);color:#b6ffcb;font-size:13px;
+  text-align:center;width:max-content;max-width:calc(100% - 26px);background:rgba(0,0,0,.67);padding:5px 12px}
+#cctvlabels .exit span{display:inline-block;margin:0 5px}
+#cctvlabels[data-channel="0"] .single-controls,#cctvlabels:not([data-channel="0"]) .quad-controls{display:none}
 
 /* ---------- 菜单 ---------- */
 .screen{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;
   background:radial-gradient(ellipse at center,#10131a 0%,#050608 75%);z-index:20}
-#start h1{font-size:92px;letter-spacing:26px;margin-left:26px;font-weight:900;color:#f2efe8;text-shadow:0 0 40px rgba(255,60,40,.25)}
-#start .tag{color:#ff4a3d;letter-spacing:9px;font-size:14px;margin:6px 0 30px}
-#start .intro{max-width:560px;color:#b9bcc2;font-size:15px;line-height:1.9;text-align:center;margin-bottom:30px}
-#start .ctl{display:grid;grid-template-columns:repeat(3,auto);gap:8px 26px;font-size:13px;color:#8b8f96;margin-bottom:34px}
-#start .ctl b{color:#e8e6e1;font-weight:400;border:1px solid #44484e;padding:1px 6px;border-radius:3px;margin-right:6px}
+.menu-screen{justify-content:flex-start;overflow:auto;overscroll-behavior:contain;color-scheme:dark}
+.menu-content{width:min(100%,420px);margin-block:auto}
+#start{align-items:flex-start;padding:clamp(24px,6vw,92px);
+  background:linear-gradient(90deg,rgba(4,7,9,.98),rgba(4,7,9,.78) 35%,rgba(4,7,9,.16) 73%,rgba(4,7,9,.04)),
+  linear-gradient(0deg,rgba(2,4,6,.8),transparent 28%)}
+.shift-label{display:flex;align-items:center;gap:9px;color:#b3beba;letter-spacing:.15em;font-size:12px}
+.shift-label i{width:7px;height:7px;border-radius:50%;background:#f07868;box-shadow:0 0 11px #ed634a}
+.shift-label time{font:12px Consolas,"Courier New",monospace;color:#d2c8bf;margin-left:6px}
+#start h1{font-size:clamp(68px,12vw,154px);font-weight:900;line-height:1.04;letter-spacing:.12em;margin-top:12px;
+  color:#f4f1e9;text-shadow:0 0 38px rgba(215,238,224,.15)}
+#start .intro{max-width:275px;color:#c7cecb;font-size:14px;line-height:1.95;margin:16px 0 23px}
+.menu-actions{border-top:1px solid #83949257}
+.menu-action,.menu-details>summary{width:100%;display:flex;align-items:center;gap:12px;min-height:47px;
+  font:inherit;letter-spacing:.12em;text-align:left;color:#dde5df;cursor:pointer;background:none;border:0;
+  border-bottom:1px solid #8394923b;padding:8px 12px;transition:background .16s,color .16s}
+.menu-action{min-height:55px;font-size:18px;color:#ffede4;font-weight:700;position:relative}
+.menu-action:before{content:"";position:absolute;inset-block:12px;left:0;width:2px;background:#fa816e}
+.menu-action:after{content:"→";margin-left:auto;letter-spacing:0;color:#ff9d8a}
+.menu-details>summary{font-size:14px;list-style:none}
+.menu-details>summary::-webkit-details-marker{display:none}
+.menu-details>summary:after{content:"+";font:18px Consolas,monospace;color:#c2d2c9;margin-left:auto}
+.menu-details[open]>summary:after{content:"−"}
+.menu-action:hover,.menu-details>summary:hover,.menu-details[open]>summary{background:#b2ccb714;color:#fff}
+.desktop-only{display:none!important}
+body.desktop-app .desktop-only{display:flex!important}
+body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:center;justify-content:center}
+.menu-subaction{width:100%;display:flex;align-items:center;gap:12px;min-height:45px;font:inherit;font-size:14px;
+  letter-spacing:.12em;text-align:left;color:#dde5df;cursor:pointer;background:none;border:0;
+  border-bottom:1px solid #8394923b;padding:8px 12px;transition:background .16s,color .16s}
+.menu-subaction:hover{background:#b2ccb714;color:#fff}
+.menu-subaction.danger{color:#d9a6a0}
+.menu-subaction.danger:hover{background:#52181444;color:#ffd0c8}
+.ending-actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.btn.btn-muted{background:#23282e;color:#d6dcd8}
+.btn.btn-muted:hover{background:#343b43;box-shadow:none}
+.menu-screen :focus-visible{outline:2px solid #f6a48e;outline-offset:-2px}
+.menu-help{margin:14px 0 4px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;font-size:13px}
+.menu-help>div{display:grid;gap:4px;align-content:start}
+.menu-help dd{color:#acb8b4}
+.menu-help kbd{font:12px/1.4 Consolas,"Microsoft YaHei",monospace;color:#edf0ec;padding:1px 4px;
+  background:#142022;border:1px solid #52625d;border-radius:3px}
 .btn{pointer-events:auto;cursor:pointer;font:700 17px "Microsoft YaHei",sans-serif;letter-spacing:8px;padding:14px 44px 14px 52px;
   background:#c5281c;color:#fff;border:none;border-radius:2px;transition:all .2s}
 .btn:hover{background:#e5372a;box-shadow:0 0 30px rgba(229,55,42,.45)}
-.note{margin-top:18px;font-size:12px;color:#5d6168;letter-spacing:2px}
-#pause{display:none;background:rgba(3,4,6,.82)}
-#pause h2{font-size:34px;letter-spacing:14px;margin-bottom:14px}
-#pause p{color:#8b8f96;font-size:13px;letter-spacing:2px}
+#pause{display:none;background:rgba(3,6,8,.69);padding:22px}
+#pause .menu-content{padding:24px;background:rgba(10,16,19,.92);border:1px solid #71867a66;
+  box-shadow:0 18px 55px rgba(0,0,0,.5);backdrop-filter:blur(8px)}
+#pause h2{font-size:34px;letter-spacing:.2em;margin-bottom:18px;font-weight:700}
 /* ---------- 设置面板 ---------- */
-.opts{pointer-events:auto;margin:20px 0 0;padding:14px 18px 12px;width:360px;background:rgba(10,12,16,.72);
-  border:1px solid rgba(255,255,255,.12);border-radius:4px;font-size:13px;color:#b9bcc2;letter-spacing:1px}
-.opts .row{display:flex;align-items:center;gap:12px;margin:8px 0}
-.opts label{flex:0 0 86px;color:#8b8f96}
-.opts input[type=range]{flex:1;accent-color:#c5281c;cursor:pointer}
-.opts select{flex:1;padding:4px 8px;border:1px solid #44484e;background:#191c22;color:#e8e6e1;font:inherit}
-.opts .set-val{flex:0 0 46px;text-align:right;color:#e8e6e1;font-family:Consolas,"Courier New",monospace}
-.opts .chk{flex:1;display:flex;align-items:center;gap:8px;cursor:pointer}
-.opts .chk input{accent-color:#c5281c;cursor:pointer}
-.opts .set-reset{background:none;border:1px solid #44484e;color:#8b8f96;font-size:12px;padding:3px 10px;
-  border-radius:3px;cursor:pointer;letter-spacing:2px}
-.opts .set-reset:hover{color:#e8e6e1;border-color:#8b8f96}
-.opts .tip{margin-top:8px;font-size:11px;color:#5d6168;letter-spacing:1px}
+.opts{padding:8px 12px;background:#0c1518e8;border-bottom:1px solid #8394923b;font-size:13px;color:#dbe5df}
+.opts .row{display:flex;align-items:center;gap:10px;min-height:38px}
+.opts label{color:#b8c5c0}
+.opts .row>label{flex:0 0 88px}
+.opts input[type=range]{flex:1;min-width:48px;accent-color:#ed907f;cursor:pointer}
+.opts select{flex:1;min-width:0;padding:5px 8px;border:1px solid #52625d;background:#172123;color:#edf0ec;font:inherit}
+.opts .set-val{flex:0 0 38px;text-align:right;color:#edf0ec;font-family:Consolas,"Courier New",monospace}
+.opts .row>.chk{flex:1;display:flex;align-items:center;gap:8px;cursor:pointer}
+.opts .chk input{accent-color:#ed907f;cursor:pointer}
+.opts .set-reset{background:none;border:1px solid #52625d;color:#c9d5ce;font:inherit;padding:5px 8px;cursor:pointer}
+.opts .set-reset:hover{color:#fff;border-color:#b8c5c0}
+@media(max-width:620px){
+  #start{background:linear-gradient(90deg,rgba(4,7,9,.94),rgba(4,7,9,.62));padding:24px}
+  #keys{max-width:calc(100% - 40px)}
+  #tasks{right:16px;width:min(41vw,250px)}
+  #toasts{top:110px;width:calc(100% - 32px)}
+  #phone{right:12px;bottom:12px;width:min(330px,calc(100% - 24px));height:min(520px,calc(100vh - 24px))}
+  #rules,#note{width:min(430px,calc(100% - 24px));max-height:90vh;padding:20px}
+}
+@media(prefers-reduced-motion:reduce){
+  .menu-screen *{transition:none}
+}
 #ending{display:none;background:#000;z-index:30;padding:40px;overflow-y:auto;align-items:flex-start}
 #ending .ew{max-width:620px;text-align:left;margin:auto}
 #ending .etitle{font-size:13px;letter-spacing:8px;color:#ff4a3d;margin-bottom:10px}
@@ -177,6 +268,8 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
 <div id="cctvred" class="layer"></div>
 <div id="flash" class="layer"></div>
 <div id="slit" class="layer"></div>
+<div id="breath-vignette" class="layer"></div>
+<div id="grab-hands" class="layer"></div>
 
 <div id="hud" class="layer">
   <div id="clock">00:00</div>
@@ -186,19 +279,24 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
   <div id="prompt"></div>
   <div id="holdbar"><i></i></div>
   <div id="sub"></div>
+  <div id="breath-prompt">按住 <b>空格</b> 屏住呼吸</div>
   <div id="toasts"></div>
   <div id="keys">
-    <b>WASD</b>移动 &nbsp; <b>Shift</b>跑 &nbsp; <b>鼠标</b>视角 &nbsp; <b>E</b>互动 &nbsp; <b>F</b>躲藏 &nbsp; <b>Q</b>手机 &nbsp; <b>H</b>清单 &nbsp; <b>T</b>手电 &nbsp; <b>M</b>静音 &nbsp; <b>[ ]</b>灵敏度
+    <b>WASD</b>移动 &nbsp; <b>Shift</b>跑 &nbsp; <b>鼠标</b>视角 &nbsp; <b>C / Ctrl</b>下蹲 &nbsp; <b>E</b>互动 &nbsp; <b>F</b>躲藏 &nbsp; <b>空格</b>屏息 &nbsp; <b>Q</b>手机 &nbsp; <b>H</b>清单 &nbsp; <b>T</b>手电 &nbsp; <b>M</b>静音 &nbsp; <b>[ ]</b>灵敏度
   </div>
 </div>
 
-<div id="cctvlabels" class="layer">
-  <div class="cl" style="left:18px;top:14px">CAM 01 收银台</div>
-  <div class="cl" style="left:calc(50% + 18px);top:14px">CAM 02 货架区</div>
-  <div class="cl" style="left:18px;top:calc(50% + 14px)">CAM 03 大门</div>
-  <div class="cl" style="left:calc(50% + 18px);top:calc(50% + 14px)">CAM 04 仓库</div>
-  <div class="rec">● REC</div>
-  <div class="exit">按 E 或 Esc 离开监控</div>
+<div id="cctvlabels" class="layer" data-channel="0">
+  <div class="cl" data-feed="1">CAM 01 收银台</div>
+  <div class="cl" data-feed="2">CAM 02 货架区</div>
+  <div class="cl" data-feed="3">CAM 03 大门</div>
+  <div class="cl" data-feed="4">CAM 04 仓库</div>
+  <div class="rec"><span class="rec-dot">● REC</span><span id="cctv-time">00:00</span></div>
+  <div class="exit">
+    <span class="quad-controls">1–4 放大单路</span>
+    <span class="single-controls">1–4 切换 · 0 四分屏 · A / D 转动镜头</span>
+    <span>E / Esc 关闭</span>
+  </div>
 </div>
 
 <div id="phone">
@@ -220,32 +318,66 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
 <div id="cs-sub"></div>
 <div id="cs-skip">按 E 跳过</div>
 
-<div id="start" class="screen">
-  <h1>夜班</h1>
-  <div class="tag">24H 便利店 · 00:00 至 06:00</div>
-  <div class="intro" id="start-intro"></div>
-  <div class="ctl">
-    <span><b>W A S D</b>移动</span><span><b>Shift</b>跑（会喘）</span><span><b>鼠标</b>环顾</span>
-    <span><b>E</b>互动 / 按住</span><span><b>F</b>躲进储物柜</span><span><b>Q</b>手机</span>
-    <span><b>H</b>工作清单</span><span><b>T</b>手电筒</span><span><b>Esc</b>暂停</span>
+<div id="start" class="screen menu-screen">
+  <div class="menu-content">
+    <div class="shift-label"><i aria-hidden="true"></i>鲸鱼便利 24H <time>00:00</time></div>
+    <h1>夜班</h1>
+    <p class="intro" id="start-intro"></p>
+    <div class="menu-actions">
+      <button class="menu-action" id="gobtn" type="button">打卡上班</button>
+      <div class="diff-row">
+        <span>班次难度</span>
+        <div class="diff-group">
+          <button class="diff-btn" data-diff="easy" type="button">实习夜班</button>
+          <button class="diff-btn" data-diff="normal" type="button">标准夜班</button>
+          <button class="diff-btn" data-diff="hard" type="button">连轴加班</button>
+        </div>
+      </div>
+      <div class="diff-hint" id="diff-hint">标准节奏 · 平衡潜行与屏息</div>
+      <details class="menu-details" name="start-tools">
+        <summary>值班设置</summary>
+        <div class="opts">
+          <div class="row"><label for="start-qual">画面画质</label><select class="set-qual" id="start-qual"><option value="crisp">清晰复古</option><option value="high">原生高清</option><option value="psx">PSX 像素</option></select></div>
+          <div class="row"><label for="start-sens">鼠标灵敏度</label><input class="set-sens" id="start-sens" type="range" min="0.2" max="3" step="0.05" value="1"><span class="set-val">100%</span></div>
+          <div class="row"><label class="chk"><input class="set-inv" type="checkbox">反转 Y 轴</label><button class="set-reset" type="button">恢复默认</button></div>
+        </div>
+      </details>
+      <details class="menu-details" name="start-tools">
+        <summary>值班操作</summary>
+        <dl class="menu-help">
+          <div><dt><kbd>W A S D</kbd> <kbd>鼠标</kbd></dt><dd>移动与环顾</dd></div>
+          <div><dt><kbd>Shift</kbd> <kbd>C / Ctrl</kbd></dt><dd>奔跑与下蹲</dd></div>
+          <div><dt><kbd>E</kbd></dt><dd>互动，按提示长按</dd></div>
+          <div><dt><kbd>F</kbd> <kbd>空格</kbd></dt><dd>躲藏或离开，长按空格屏息</dd></div>
+          <div><dt><kbd>Q</kbd> <kbd>H</kbd></dt><dd>查看手机和清单</dd></div>
+          <div><dt><kbd>T</kbd> <kbd>M</kbd></dt><dd>手电与静音</dd></div>
+          <div><dt><kbd>0–4</kbd> <kbd>A / D</kbd></dt><dd>监控里切画面和转镜头</dd></div>
+          <div><dt><kbd>Esc</kbd> <kbd>F11</kbd></dt><dd>暂停与全屏切换</dd></div>
+        </dl>
+      </details>
+      <button class="menu-subaction desktop-only desktop-fs-btn" type="button">切换全屏模式（F11）</button>
+      <button class="menu-subaction danger desktop-only desktop-exit-btn" type="button">退出游戏</button>
+    </div>
   </div>
-  <button class="btn" id="gobtn">打卡上班</button>
-  <div class="opts">
-    <label class="row">画面画质<select class="set-qual"><option value="crisp">清晰复古</option><option value="high">原生高清</option><option value="psx">PSX 像素</option></select></label>
-    <div class="row"><label>鼠标灵敏度</label><input class="set-sens" type="range" min="0.2" max="3" step="0.05" value="1"><span class="set-val">100%</span></div>
-    <div class="row"><label class="chk"><input class="set-inv" type="checkbox">反转 Y 轴</label><button class="set-reset" type="button">恢复默认</button></div>
-    <div class="tip">游戏中按 [ 和 ] 也能调；按 Esc 暂停后可以拖滑块</div>
-  </div>
-  <div class="note">建议戴耳机 · 夜间请调低亮度</div>
 </div>
 
-<div id="pause" class="screen">
-  <h2>暂停</h2>
-  <p>点击画面继续</p>
-  <div class="opts">
-    <label class="row">画面画质<select class="set-qual"><option value="crisp">清晰复古</option><option value="high">原生高清</option><option value="psx">PSX 像素</option></select></label>
-    <div class="row"><label>鼠标灵敏度</label><input class="set-sens" type="range" min="0.2" max="3" step="0.05" value="1"><span class="set-val">100%</span></div>
-    <div class="row"><label class="chk"><input class="set-inv" type="checkbox">反转 Y 轴</label><button class="set-reset" type="button">恢复默认</button></div>
+<div id="pause" class="screen menu-screen">
+  <div class="menu-content">
+    <h2>已暂停</h2>
+    <div class="menu-actions">
+      <button class="menu-action" id="resumebtn" type="button">继续值班</button>
+      <details class="menu-details">
+        <summary>值班设置</summary>
+        <div class="opts">
+          <div class="row"><label for="pause-diff">班次难度</label><select class="set-diff" id="pause-diff"><option value="easy">实习夜班（偏剧情）</option><option value="normal">标准夜班（推荐）</option><option value="hard">连轴加班（硬核）</option></select></div>
+          <div class="row"><label for="pause-qual">画面画质</label><select class="set-qual" id="pause-qual"><option value="crisp">清晰复古</option><option value="high">原生高清</option><option value="psx">PSX 像素</option></select></div>
+          <div class="row"><label for="pause-sens">鼠标灵敏度</label><input class="set-sens" id="pause-sens" type="range" min="0.2" max="3" step="0.05" value="1"><span class="set-val">100%</span></div>
+          <div class="row"><label class="chk"><input class="set-inv" type="checkbox">反转 Y 轴</label><button class="set-reset" type="button">恢复默认</button></div>
+        </div>
+      </details>
+      <button class="menu-subaction desktop-only desktop-fs-btn" type="button">切换全屏模式（F11）</button>
+      <button class="menu-subaction danger desktop-only desktop-exit-btn" type="button">退出游戏</button>
+    </div>
   </div>
 </div>
 
@@ -255,7 +387,10 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
     <h2 id="ehead"></h2>
     <div id="ebody"></div>
     <div class="stats" id="estats"></div>
-    <button class="btn" id="againbtn">再上一次夜班</button>
+    <div class="ending-actions">
+      <button class="btn" id="againbtn">再上一次夜班</button>
+      <button class="btn btn-muted desktop-only desktop-exit-btn" type="button">退出游戏</button>
+    </div>
   </div>
 </div>
 
@@ -272,6 +407,7 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
 <script src="three.min.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/story.js"></script>
+<script src="js/textures.js"></script>
 <script src="js/surface.js"></script>
 <script src="js/world.js"></script>
 <script src="js/entities.js"></script>

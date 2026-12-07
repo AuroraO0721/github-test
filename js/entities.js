@@ -37,6 +37,15 @@
     var mSkin = mono || lam({ color: o.skin !== undefined ? o.skin : 0xd9b99b });
     if (o.glow !== undefined && mSkin.emissive) mSkin.emissive = new THREE.Color(o.glow);
     var mCoat = mono || lam({ color: o.coat !== undefined ? o.coat : 0x2b3442 });
+    if (o.hood && !mono && NS.tex) {
+      NS.tex.loadHero('coat_wet.jpg', { repeat: true, needWet: true, normStrength: 0.9 }, function (rec) {
+        mCoat.color.setHex(0x6e7b86); mCoat.map = rec.tex;
+        mCoat.specular = new THREE.Color(0x5c6872); mCoat.shininess = 62;
+        if (rec.normal) { mCoat.normalMap = rec.normal; mCoat.normalScale.set(0.6, 0.6); }
+        if (rec.specWet) mCoat.specularMap = rec.specWet;
+        mCoat.needsUpdate = true;
+      });
+    }
     var mPants = mono || lam({ color: o.pants !== undefined ? o.pants : 0x1a1c21 });
     var mHair = mono || lam({ color: o.hair !== undefined ? o.hair : 0x15130f });
     var mShoe = mono || lam({ color: 0x0c0c0d });
@@ -166,6 +175,67 @@
       group: g, head: headG, legL: legL, legR: legR, armL: armL, armR: armR, torso: torso,
       phone: phone, mouth: mouth, headY: hipY + 0.79 * s, phase: Math.random() * 6
     };
+  };
+
+  NS.makeHunter = function (height) {
+    var group = new THREE.Group(), torso = new THREE.Group(), head = new THREE.Group();
+    var coat = new THREE.MeshPhongMaterial({ color: 0x181f24, specular: 0x525c64, shininess: 56, emissive: 0x080a0c });
+    if (NS.tex) {
+      NS.tex.loadHero('coat_wet.jpg', { repeat: true, needWet: true, normStrength: 0.95 }, function (rec) {
+        coat.color.setHex(0x6c7782); coat.map = rec.tex;
+        if (rec.normal) { coat.normalMap = rec.normal; coat.normalScale.set(0.75, 0.75); }
+        if (rec.specWet) coat.specularMap = rec.specWet;
+        coat.needsUpdate = true;
+      });
+    }
+    var cloth = NS.lam({ color: 0x0b0d0e, specular: 0x14171a, shininess: 13 });
+    var skin = NS.lam({ color: 0x303539, specular: 0x232a2d, shininess: 21, emissive: 0x0a0c0d });
+    function piece(parent, geometry, material, x, y, z) {
+      var mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, y, z); parent.add(mesh);
+      return mesh;
+    }
+    function profile(rings) {
+      return new THREE.LatheGeometry(rings.map(function (point) { return new THREE.Vector2(point[0], point[1]); }), 20);
+    }
+
+    torso.position.y = 0.9; torso.rotation.x = 0.09;
+    group.add(torso);
+    var overcoat = piece(torso, profile([[0, -0.51], [0.26, -0.51], [0.26, -0.37], [0.24, -0.12],
+      [0.21, 0.15], [0.23, 0.37], [0.26, 0.53], [0.23, 0.59], [0.15, 0.63], [0.1, 0.66], [0, 0.66]]), coat, 0, 0, 0);
+    overcoat.scale.z = 0.57;
+    var collar = piece(torso, new THREE.CylinderGeometry(0.117, 0.146, 0.13, 16, 1, true), coat, 0, 0.67, 0);
+    collar.scale.z = 0.88;
+    var seam = piece(torso, new THREE.CylinderGeometry(0.003, 0.005, 1.02, 5), cloth, 0.025, 0.03, 0.149);
+    seam.rotation.x = -0.016;
+
+    head.position.set(0, 0.77, 0.01); torso.add(head);
+    var face = piece(head, new THREE.SphereGeometry(0.118, 20, 14), skin, 0, 0, 0);
+    face.scale.set(0.9, 1.35, 0.96);
+
+    function limb(parent, material, x, y, length, radius, tip) {
+      var joint = new THREE.Group(); joint.position.set(x, y, 0); parent.add(joint);
+      piece(joint, new THREE.CylinderGeometry(radius, tip, length, 12), material, 0, -length / 2, 0);
+      return joint;
+    }
+    function arm(side) {
+      var upper = limb(torso, coat, side * 0.239, 0.51, 0.34, 0.076, 0.057);
+      upper.rotation.z = side * 0.105;
+      var fore = limb(upper, coat, 0, -0.315, 0.36, 0.06, 0.043);
+      fore.rotation.x = -0.15;
+      piece(fore, new THREE.SphereGeometry(0.047, 10, 8), cloth, 0, -0.38, 0.01).scale.set(0.71, 1.55, 0.65);
+      return upper;
+    }
+    function leg(side) {
+      var upper = limb(group, cloth, side * 0.102, 0.9, 0.83, 0.079, 0.049);
+      piece(upper, new THREE.SphereGeometry(0.09, 12, 8), cloth, 0, -0.85, 0.055).scale.set(0.7, 0.56, 1.34);
+      return upper;
+    }
+    var model = { group: group, torso: torso, head: head, armL: arm(-1), armR: arm(1),
+      legL: leg(-1), legR: leg(1), phone: { visible: false }, phase: 0 };
+    group.scale.setScalar(height / 1.83);
+    enableShadows(group);
+    return model;
   };
 
   /* 服装店的展示模特：光滑的白色塑料、车削成型的躯干、球形关节、圆形底座，没有五官。

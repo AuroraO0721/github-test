@@ -1,14 +1,24 @@
-# 本地打包产物（单文件版，体积大且与源码重复）
+# 本地打包产物（单文件版与桌面 EXE，体积大且与源码重复）
 game.html
 夜班.html
+夜班_单文件版.html
+夜班.exe
+tools/exe/assets.zip
+tools/exe/*.syso
+tools/exe/nightshift.ico
 
-# Windows 启动脚本（本机路径依赖）
+# Windows 旧启动脚本（本机路径依赖）
 launch.vbs
 
-# 截图与调试产物
+# 截图与调试产物（只忽略根目录截图，放行 assets 里的正式贴图与音频）
 screenshots/
-*.png
-*.jpg
+/*.png
+/*.jpg
+!assets/**/*.jpg
+!assets/**/*.png
+!assets/**/*.mp3
+!assets/**/*.ogg
+!assets/**/*.wav
 
 # 编辑器与系统文件
 .vscode/

@@ -7,6 +7,7 @@
   var muted = false;
   var radioTimer = null, radioNodes = null;
   var heartTimer = null, heartLevel = 0;
+  var rooms = null, roomLevels = [1, 0, 0, 0];
 
   function now() { return ctx.currentTime; }
 
@@ -31,6 +32,7 @@
     amb.connect(master);
     amb.gain.setTargetAtTime(1, now(), 0.7);
     startAmbience();
+    loadRadioClip();
   };
   A.resume = function () { if (ctx && ctx.state === 'suspended') ctx.resume(); };
   A.toggleMute = function () {
@@ -40,22 +42,40 @@
   };
 
   /* ---------- 环境底噪 ---------- */
+  function roomGain(level) {
+    var gain = ctx.createGain();
+    gain.gain.value = level;
+    gain.connect(amb);
+    return gain;
+  }
+
+  function roomNoise(type, freq, q, volume, dest) {
+    var source = ctx.createBufferSource(); source.buffer = noiseBuf; source.loop = true;
+    var filter = ctx.createBiquadFilter(); filter.type = type; filter.frequency.value = freq; filter.Q.value = q;
+    var gain = ctx.createGain(); gain.gain.value = volume;
+    source.connect(filter); filter.connect(gain); gain.connect(dest);
+    source.start(now(), Math.random() * 1.5);
+  }
+
   function startAmbience() {
+    rooms = roomLevels.map(roomGain);
+    var store = rooms[0], rain = rooms[1], warehouse = rooms[2], washroom = rooms[3];
+
     // 低频嗡鸣
     var o1 = ctx.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = 47;
     var f1 = ctx.createBiquadFilter(); f1.type = 'lowpass'; f1.frequency.value = 150;
     var g1 = ctx.createGain(); g1.gain.value = 0.09;
-    o1.connect(f1); f1.connect(g1); g1.connect(amb); o1.start();
+    o1.connect(f1); f1.connect(g1); g1.connect(store); o1.start();
 
     var o2 = ctx.createOscillator(); o2.type = 'sine'; o2.frequency.value = 55.5;
     var g2 = ctx.createGain(); g2.gain.value = 0.07;
-    o2.connect(g2); g2.connect(amb); o2.start();
+    o2.connect(g2); g2.connect(store); o2.start();
 
     // 冰柜压缩机
     var o3 = ctx.createOscillator(); o3.type = 'triangle'; o3.frequency.value = 100;
     var g3 = ctx.createGain(); g3.gain.value = 0.022;
     var compressor = ctx.createGain();
-    o3.connect(g3); g3.connect(compressor); compressor.connect(amb); o3.start();
+    o3.connect(g3); g3.connect(compressor); compressor.connect(store); o3.start();
     var lfo = ctx.createOscillator(); lfo.frequency.value = 0.13;
     var lg = ctx.createGain(); lg.gain.value = 0.012;
     lfo.connect(lg); lg.connect(g3.gain); lfo.start();
@@ -64,15 +84,34 @@
     var o4 = ctx.createOscillator(); o4.type = 'square'; o4.frequency.value = 120;
     var f4 = ctx.createBiquadFilter(); f4.type = 'highpass'; f4.frequency.value = 2600;
     var g4 = ctx.createGain(); g4.gain.value = 0.0035;
-    o4.connect(f4); f4.connect(g4); g4.connect(amb); o4.start();
+    o4.connect(f4); f4.connect(g4); g4.connect(store); o4.start();
 
     // 空气流动
-    var n = ctx.createBufferSource(); n.buffer = noiseBuf; n.loop = true;
-    var nf = ctx.createBiquadFilter(); nf.type = 'lowpass'; nf.frequency.value = 420;
-    var ng = ctx.createGain(); ng.gain.value = 0.05;
-    n.connect(nf); nf.connect(ng); ng.connect(amb); n.start();
+    roomNoise('lowpass', 420, 0.7, 0.05, store);
+
+    // 门外雨幕、铁皮屋的低频穿堂风、狭窄隔间里的灯管嗡声。
+    roomNoise('lowpass', 980, 0.7, 0.18, rain);
+    roomNoise('bandpass', 3400, 0.65, 0.085, rain);
+    roomNoise('lowpass', 190, 1.25, 0.34, warehouse);
+    roomNoise('bandpass', 420, 3.6, 0.083, warehouse);
+    roomNoise('bandpass', 870, 1.1, 0.065, washroom);
+    var buzz = ctx.createOscillator(); buzz.type = 'triangle'; buzz.frequency.value = 100;
+    var buzzGain = ctx.createGain(); buzzGain.gain.value = 0.04;
+    buzz.connect(buzzGain); buzzGain.connect(washroom); buzz.start();
     A._ambNodes = { compressor: compressor };
   }
+
+  A.setRoomAmbience = function (store, rain, warehouse, washroom) {
+    if (!rooms) return;
+    var t = now(), levels = [store, rain, warehouse, washroom];
+    for (var i = 0; i < rooms.length; i++) {
+      var level = Math.max(0, Math.min(1, levels[i]));
+      if (level === roomLevels[i]) continue;
+      if (Math.abs(level - roomLevels[i]) < 0.015 && level !== 0 && level !== 1) continue;
+      roomLevels[i] = level;
+      rooms[i].gain.setTargetAtTime(level, t, 0.28);
+    }
+  };
 
   A.setCompressor = function (on) {
     if (!ctx) return;
@@ -104,12 +143,35 @@
   }
 
   /* ---------- 具体音效 ---------- */
-  A.step = function () {
-    if (!ctx) return;
-    noiseHit(now(), 0.07, 'bandpass', 320 + Math.random() * 120, 1.4, 0.16);
-    noiseHit(now() + 0.02, 0.05, 'lowpass', 140, 0.7, 0.2);
+  A.step = function (volume) {
+    var v = volume === undefined ? 1 : volume;
+    if (!ctx || v <= 0) return;
+    noiseHit(now(), 0.07, 'bandpass', 320 + Math.random() * 120, 1.4, 0.16 * v);
+    noiseHit(now() + 0.02, 0.05, 'lowpass', 140, 0.7, 0.2 * v);
   };
   A.beep = function () { if (!ctx) return; tone(1480, now(), 0.07, 'square', 0.07); };
+  A.punchCard = function () {
+    if (!ctx) return;
+    var t = now();
+    noiseHit(t, 0.03, 'bandpass', 1300, 0.9, 0.072);
+    tone(1175, t + 0.045, 0.085, 'sine', 0.085);
+    tone(1568, t + 0.15, 0.15, 'sine', 0.11);
+  };
+  A.inventoryTick = function () {
+    if (!ctx) return;
+    var t = now();
+    tone(1840, t, 0.075, 'square', 0.043);
+    tone(2210, t + 0.095, 0.08, 'sine', 0.052);
+  };
+  A.cctvAlarm = function (pan) {
+    if (!ctx) return;
+    var t = now(), out = panTo(pan);
+    for (var i = 0; i < 3; i++) {
+      var t0 = t + i * 0.31;
+      tone(1030, t0, 0.15, 'square', 0.065, out);
+      tone(1450, t0 + 0.04, 0.11, 'sine', 0.085, out);
+    }
+  };
   A.pay = function () {
     if (!ctx) return;
     var t = now();
@@ -303,32 +365,129 @@
     o1.connect(bp); bp.connect(g1); g1.connect(out);
     o1.start(tt); o1.stop(tt + 0.9);
   }
+  var radioClipBuf = null, radioClipState = 0, radioClipWaiters = [], radioPlayedOnce = false;
+  function loadRadioClip(cb) {
+    if (!ctx) return;
+    if (radioClipState === 2) { if (cb) cb(radioClipBuf); return; }
+    if (radioClipState === -1) { if (cb) cb(null); return; }
+    if (cb) radioClipWaiters.push(cb);
+    if (radioClipState === 1) return;
+    radioClipState = 1;
+    var inline = window.NS_INLINE_ASSETS || {};
+    var src = inline['assets/audio/radio.mp3'] || inline['assets/audio/radio.ogg'] || inline['assets/audio/radio.wav'] || 'assets/audio/radio.mp3';
+    if (!window.fetch) {
+      radioClipState = -1;
+      var q0 = radioClipWaiters.slice(); radioClipWaiters.length = 0;
+      q0.forEach(function (fn) { fn(null); });
+      return;
+    }
+    fetch(src).then(function (res) {
+      if (!res.ok) throw new Error('no radio clip');
+      return res.arrayBuffer();
+    }).then(function (ab) {
+      return new Promise(function (resolve, reject) {
+        var p = ctx.decodeAudioData(ab, resolve, reject);
+        if (p && p.then) p.then(resolve, reject);
+      });
+    }).then(function (decoded) {
+      radioClipBuf = decoded; radioClipState = 2;
+      var q = radioClipWaiters.slice(); radioClipWaiters.length = 0;
+      q.forEach(function (fn) { fn(decoded); });
+    }).catch(function () {
+      radioClipState = -1;
+      var q = radioClipWaiters.slice(); radioClipWaiters.length = 0;
+      q.forEach(function (fn) { fn(null); });
+    });
+  }
+  function attachRadioClip(n, buf) {
+    if (!ctx || radioNodes !== n || !buf || n.clipSrc) return;
+    if (radioTimer) { clearInterval(radioTimer); radioTimer = null; }
+    var clip = ctx.createBufferSource();
+    clip.buffer = buf; clip.loop = true;
+    var initRate = n.distortion > 0.25 ? Math.max(0.75, 1 - n.distortion * 0.09) : 1;
+    clip.playbackRate.value = initRate;
+    var hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 260;
+    var bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1350; bp.Q.value = 0.78;
+    var boost = ctx.createGain(); boost.gain.value = 1.6;
+    clip.connect(hp); hp.connect(bp); bp.connect(boost); boost.connect(n.out);
+    var offset = radioPlayedOnce ? Math.random() * Math.max(0.1, buf.duration - 1) : 0;
+    radioPlayedOnce = true;
+    clip.start(now(), offset);
+    n.clipSrc = clip;
+  }
+  A._radioState = function () { return radioClipState; };
+
   A.radioOn = function (mode) {
-    if (!ctx || radioNodes) return;
-    var t = now();
-    var out = ctx.createGain(); out.gain.value = 0.0001;
-    out.gain.exponentialRampToValueAtTime(mode === 'mellow' ? 0.36 : 0.5, t + 0.4);
-    out.connect(master);
+    if (!ctx) return;
+    mode = mode === 'mellow' ? 'mellow' : 'eerie';
+    if (radioNodes) { A.radioMode(mode); return; }
+    var speaker = ctx.createGain(); speaker.gain.value = 0;
+    var pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    speaker.connect(pan || master);
+    if (pan) pan.connect(master);
+    var signal = ctx.createGain(); signal.gain.value = 0;
+    signal.connect(speaker);
     var s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
     var f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1500; f.Q.value = 0.8;
-    var g = ctx.createGain(); g.gain.value = mode === 'mellow' ? 0.018 : 0.05;
-    s.connect(f); f.connect(g); g.connect(out); s.start();
-    radioNodes = { out: out, src: s, g: g, mode: mode === 'mellow' ? 'mellow' : 'eerie', i: -1 };
-    radioTick();
-    radioTimer = setInterval(radioTick, 720);
+    var staticGain = ctx.createGain(); staticGain.gain.value = 0;
+    s.connect(f); f.connect(staticGain); staticGain.connect(speaker);
+    s.start(now(), Math.random() * 1.5);
+    var n = radioNodes = {
+      out: signal, speaker: speaker, src: s, clipSrc: null, staticGain: staticGain, staticFilter: f, pan: pan,
+      mode: mode, i: -1, bearing: 0, audibility: -1, interference: 0, distortion: -1
+    };
+    A.updateRadio(0, 1, 0);
+    if (radioClipState === 2) {
+      attachRadioClip(n, radioClipBuf);
+    } else if (radioClipState === -1) {
+      radioTick();
+      radioTimer = setInterval(radioTick, 720);
+    } else {
+      loadRadioClip(function (buf) {
+        if (radioNodes !== n) return;
+        if (buf) attachRadioClip(n, buf);
+        else { radioTick(); radioTimer = setInterval(radioTick, 720); }
+      });
+    }
+  };
+  A.updateRadio = function (pan, audibility, interference) {
+    var n = radioNodes;
+    if (!n) return;
+    var t = now();
+    if (Math.abs(audibility - n.audibility) > 0.012 || (audibility === 0 && n.audibility !== 0)) {
+      n.audibility = audibility;
+      n.speaker.gain.setTargetAtTime(audibility * 0.55, t, 0.15);
+    }
+    if (n.pan && Math.abs(pan - n.bearing) > 0.018) {
+      n.bearing = pan;
+      n.pan.pan.setTargetAtTime(pan, t, 0.08);
+    }
+    n.interference = interference;
+    var distortion = Math.max(n.mode === 'eerie' ? 0.38 : 0, interference);
+    if (Math.abs(distortion - n.distortion) > 0.012) {
+      n.distortion = distortion;
+      n.out.gain.setTargetAtTime(0.68 * (1 - distortion * 0.97), t, 0.14);
+      n.staticGain.gain.setTargetAtTime(0.016 + 0.72 * distortion * distortion, t, 0.14);
+      n.staticFilter.frequency.setTargetAtTime(1250 + 1050 * distortion, t, 0.19);
+    }
+    if (n.clipSrc) {
+      var rate = distortion > 0.25 ? Math.max(0.75, 1 - distortion * 0.09 + (Math.random() - 0.5) * 0.04 * distortion) : 1;
+      n.clipSrc.playbackRate.setTargetAtTime(rate, t, 0.16);
+    }
   };
   A.radioMode = function (mode) {   // 同一个电台，信号突然变了
     if (!radioNodes || radioNodes.mode === mode) return;
     radioNodes.mode = mode; radioNodes.i = -1;
-    radioNodes.g.gain.setTargetAtTime(mode === 'mellow' ? 0.018 : 0.05, now(), 0.3);
+    A.updateRadio(radioNodes.bearing, radioNodes.audibility, radioNodes.interference);
   };
   A.radioOff = function () {
     if (!radioNodes) return;
-    var t = now();
-    try { radioNodes.out.gain.setTargetAtTime(0.0001, t, 0.05); } catch (e) {}
-    var n = radioNodes;
-    setTimeout(function () { try { n.src.stop(); } catch (e) {} }, 300);
+    var n = radioNodes, t = now();
+    n.speaker.gain.setTargetAtTime(0, t, 0.05);
+    n.src.stop(t + 0.3);
+    if (n.clipSrc) { try { n.clipSrc.stop(t + 0.3); } catch (e) {} }
     clearInterval(radioTimer);
+    radioTimer = null;
     radioNodes = null;
     A.click();
   };
@@ -382,8 +541,9 @@
   // 远处走远的脚步
   A.farSteps = function (n) {
     if (!ctx) return;
+    n = n || 5;
     var t = now(), out = panned();
-    for (var i = 0; i < (n || 5); i++) {
+    for (var i = 0; i < n; i++) {
       var t0 = t + i * (0.52 + Math.random() * 0.08), v = 0.22 * (1 - i / (n + 2));
       tone(64, t0, 0.12, 'sine', v, out);
       noiseHit(t0, 0.05, 'lowpass', 260, 0.7, v * 0.6, out);
@@ -607,10 +767,37 @@
     p.connect(dest || master);
     return p;
   }
-  // 塑料关节的"咔哒"
-  A.joint = function (vol) {
+  A.sniff = function (pan) {
     if (!ctx) return;
-    var t = now(), out = panned();
+    var t = now(), out = panTo(pan);
+    noiseHit(t, 0.17, 'bandpass', 775, 1.7, 0.18, out);
+    noiseHit(t + 0.21, 0.27, 'bandpass', 940, 1.4, 0.19, out);
+    noiseHit(t + 0.27, 0.58, 'lowpass', 430, 0.8, 0.085, out);
+  };
+  A.gasp = function () {
+    if (!ctx) return;
+    var t = now();
+    noiseHit(t, 0.34, 'bandpass', 1390, 1.1, 0.32);
+    noiseHit(t + 0.08, 0.48, 'bandpass', 530, 1.1, 0.19);
+    noiseHit(t + 0.35, 0.38, 'bandpass', 810, 0.9, 0.11);
+  };
+  // 憋气接近极限时才出现的微弱耳鸣。
+  var breathRingGain = null;
+  A.breathRing = function (level) {
+    if (!ctx) return;
+    level = level || 0;
+    if (!breathRingGain) {
+      if (level <= 0) return;
+      var o = ctx.createOscillator(); o.frequency.value = 2030;
+      breathRingGain = ctx.createGain(); breathRingGain.gain.value = 0;
+      o.connect(breathRingGain); breathRingGain.connect(master); o.start();
+    }
+    breathRingGain.gain.setTargetAtTime(Math.min(1, Math.max(0, level)) * 0.013, now(), 0.15);
+  };
+  // 塑料关节的"咔哒"
+  A.joint = function (vol, pan) {
+    if (!ctx) return;
+    var t = now(), out = pan === undefined ? panned() : panTo(pan);
     noiseHit(t, 0.02, 'bandpass', 2400, 3, 0.3 * (vol || 1), out);
     tone(880, t, 0.03, 'square', 0.05 * (vol || 1), out);
     noiseHit(t + 0.07, 0.03, 'bandpass', 1500, 3, 0.2 * (vol || 1), out);

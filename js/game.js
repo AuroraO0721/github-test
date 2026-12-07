@@ -7,6 +7,11 @@
   S.checklist.forEach(function (text) {
     var li = document.createElement('li'); li.textContent = text; $('rules').querySelector('ol').appendChild(li);
   });
+  if (NS.tex) NS.tex.loadImage('paper_old.jpg', function () {
+    var bg = 'url("' + NS.tex.resolve('assets/tex/paper_old.jpg') + '") center/cover';
+    $('rules').style.background = bg;
+    $('note').style.background = bg;
+  });
   function pick(a) { return a[(Math.random() * a.length) | 0]; }
 
   window.addEventListener('error', function (e) { $('err').textContent = 'ERR: ' + e.message; });
@@ -54,17 +59,17 @@
 
   /* ================= 状态 ================= */
   var SEC = 1.5;            // 现实 1.5 秒 = 游戏 1 分钟
-  var EYE = 1.66, RAD = 0.32;
+  var EYE = 1.66, CROUCH_EYE = 1.02, RAD = 0.32, INV_SECONDS = 9;
   var G = {
     started: false, paused: false, over: false, t: 0, min: 0, si: 0,
     notice: 0, violations: [], routineDone: 0, sales: 0,
     carrying: false, flashOn: false, blackout: false, blackoutPending: false,
-    cctvOpen: false, cctvRed: false, cctvHaunt: false, cctvView: 0, cctvShadow: false,
+    cctvOpen: false, cctvRed: false, cctvChannel: 0, cctvView: 0, cctvShadow: false,
     phoneOpen: false, rulesOpen: false, receiptOpen: false,
-    rearState: 'locked', invProg: 0, itPos: 0, invHunt: false,
+    rearState: 'locked', invProg: 0, invLocked: 0, invPulse: 0, invHunt: false,
     cust: null, rain: null, it: null, outside: null, spill: null,
     shake: 0, wander: null, wanderNext: 100, eyesNext: 100, ambT: 12, flickNext: 22,
-    notesRead: 0, noteSeen: [false, false, false], noteOpen: false, viaRear: false,
+    notesRead: 0, noteSeen: [false, false, false], noteOpen: false, viaRear: false, keyPlaced: false,
     lightsOff: false, restLight: true, doorOpen: false, waterOn: false, waterT: 0, waterNode: null,
     microState: 0, microT: 0, odenOn: false, canOut: false, rummageT: 0,
     stallLocked: false, stallUnlock: 0, mirrorLook: 0, dripT: 6,
@@ -73,14 +78,15 @@
     dread: 0, dreadStage: 0, dim: null, darkT: 0, omenT: 8, omenCD: {}, compT: 12, compStop: false, whisT: 6, clockGlitchT: 0, clockGlitchS: '', clockT: 8, breathT: 8, audioT: 0,
     cold: false, stuckT: 0, gate: 0, gateNag: false, clockFlick: 0, clockGlitch: false,
     /* 猎杀 / 躲藏 / 体力 */
-    hunt: null, hide: null, stam: 1, exhausted: false, running: false, swing: 0,
+    hunt: null, hide: null, crouch: false, crouchToggle: false, breath: 1, breathSpent: false,
+    stam: 1, exhausted: false, running: false, swing: 0,
     cp: null, cpNext: 60, keysFaded: false,
     /* 第四面墙 */
     fakeT: 45, fakeDone: 0, fifthSeen: false,
     whDead: {}, countStarted: false, mopPrint: false,
     flags: {}
   };
-  var P = { x: -4.0, z: 1.9, yaw: Math.PI, pitch: 0, step: 0 };
+  var P = { x: -4.0, y: EYE, z: 1.9, yaw: Math.PI, pitch: 0, step: 0 };
   var initialState = JSON.stringify(G);
   var keys = {}, dragging = false, hadLock = false;
   var INT = [], tasks = [], msgs = [];
@@ -98,14 +104,21 @@
     }
   }
 
-  /* ================= 设置：鼠标灵敏度 / Y 轴反转（存在 localStorage） ================= */
+  /* ================= 设置：难度 / 鼠标灵敏度 / Y 轴反转（存在 localStorage） ================= */
+  var DIFFS = {
+    easy:   { label: '实习夜班 · 偏剧情体验，恶意度慢、屏息更宽容', dread: 0.65, speed: 0.82, huntMin: 18, huntVar: 5, warn: 3.4, flashHear: 12, breathSec: 5.5, sniffGrace: 1.20 },
+    normal: { label: '标准夜班 · 完整潜行、屏息与终局盘点博弈',     dread: 1.00, speed: 1.00, huntMin: 26, huntVar: 7, warn: 2.8, flashHear: 16, breathSec: 4.5, sniffGrace: 0.85 },
+    hard:   { label: '连轴加班 · 巡查更快、感知更敏锐、屏息更苛刻', dread: 1.35, speed: 1.12, huntMin: 31, huntVar: 6, warn: 2.2, flashHear: 18, breathSec: 3.9, sniffGrace: 0.65 }
+  };
+  function curDiff() { return DIFFS[SET.diff] || DIFFS.normal; }
   var SET_KEY = 'nightshift.settings.v1';
-  var SET = { sens: 1, invertY: false, qual: 'crisp' };
+  var SET = { sens: 1, invertY: false, qual: 'crisp', diff: 'normal' };
   try {
     var _s = JSON.parse(localStorage.getItem(SET_KEY) || '{}');
     if (typeof _s.sens === 'number' && _s.sens >= 0.2 && _s.sens <= 3) SET.sens = _s.sens;
     SET.invertY = !!_s.invertY;
     if (['crisp', 'high', 'psx'].indexOf(_s.qual) >= 0) SET.qual = _s.qual;
+    if (DIFFS[_s.diff]) SET.diff = _s.diff;
   } catch (e) { }
   function saveSet() { try { localStorage.setItem(SET_KEY, JSON.stringify(SET)); } catch (e) { } }
   function syncSetUI() {
@@ -114,6 +127,15 @@
     Array.prototype.forEach.call(document.querySelectorAll('.set-val'), function (el) { el.textContent = pct; });
     Array.prototype.forEach.call(document.querySelectorAll('.set-inv'), function (el) { el.checked = SET.invertY; });
     Array.prototype.forEach.call(document.querySelectorAll('.set-qual'), function (el) { el.value = SET.qual; });
+    Array.prototype.forEach.call(document.querySelectorAll('.set-diff'), function (el) { el.value = SET.diff; });
+    Array.prototype.forEach.call(document.querySelectorAll('.diff-btn'), function (el) {
+      el.classList.toggle('on', el.getAttribute('data-diff') === SET.diff);
+    });
+    var dh = $('diff-hint'); if (dh) dh.textContent = curDiff().label;
+  }
+  function setDiff(d) {
+    if (!DIFFS[d]) return;
+    SET.diff = d; saveSet(); syncSetUI();
   }
   function setSens(v, quiet) {
     SET.sens = Math.round(Math.max(0.2, Math.min(3, v)) * 100) / 100;
@@ -128,14 +150,16 @@
       el.addEventListener('change', function () { SET.invertY = el.checked; saveSet(); syncSetUI(); });
     });
     Array.prototype.forEach.call(document.querySelectorAll('.set-reset'), function (el) {
-      el.addEventListener('click', function () { SET.invertY = false; SET.qual = 'crisp'; setSens(1, true); fit(); });
+      el.addEventListener('click', function () { SET.invertY = false; SET.qual = 'crisp'; SET.diff = 'normal'; setSens(1, true); fit(); });
     });
     Array.prototype.forEach.call(document.querySelectorAll('.set-qual'), function (el) {
       el.addEventListener('change', function () { SET.qual = el.value; saveSet(); syncSetUI(); fit(); });
     });
-    // 面板上的操作不要穿透成"点击画面继续"
-    Array.prototype.forEach.call(document.querySelectorAll('.opts'), function (el) {
-      ['mousedown', 'click', 'keydown'].forEach(function (ev) { el.addEventListener(ev, function (e) { e.stopPropagation(); }); });
+    Array.prototype.forEach.call(document.querySelectorAll('.set-diff'), function (el) {
+      el.addEventListener('change', function () { setDiff(el.value); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.diff-btn'), function (el) {
+      el.addEventListener('click', function () { setDiff(el.getAttribute('data-diff')); A.click(); });
     });
     syncSetUI();
   }
@@ -146,6 +170,7 @@
   }
   function paintClock() {
     var s = clockStr();
+    if (G.cctvOpen) $('cctv-time').textContent = s;
     if (G.clockGlitchT > 0) s = G.clockGlitchS;
     else if (G.clockGlitch) s = s.slice(0, 4) + '-';
     $('clock').textContent = s;
@@ -153,6 +178,7 @@
   }
 
   function powerOut() { return G.blackout || !!G.hunt; }
+  function registerPowered() { return !powerOut() || !!(G.hunt && G.hunt.final); }
 
   /* ================= 待办 / 手机 / 字幕 ================= */
   function renderTasks() {
@@ -206,8 +232,10 @@
     if (G.phoneOpen) appendMsg(m);
     var el = document.createElement('div');
     el.className = 'toast' + (m.unknown ? ' unknown' : '');
-    var w = document.createElement('span'); w.className = 'who'; w.textContent = from;
-    el.appendChild(w); el.appendChild(document.createTextNode(text));
+    if (from) {
+      var w = document.createElement('span'); w.className = 'who'; w.textContent = from; el.appendChild(w);
+    }
+    el.appendChild(document.createTextNode(text));
     $('toasts').appendChild(el);
     setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 5600);
     A.buzz(m.unknown ? 1 : 2);
@@ -259,6 +287,7 @@
   /* 暂停、查看清单、手机和躲藏时显示按键提示。 */
   function refreshKeys() {
     var show = !G.keysFaded || G.paused || G.rulesOpen || G.phoneOpen || !!G.hunt || !!G.hide;
+    $('keys').style.display = G.cctvOpen ? 'none' : 'block';
     $('keys').style.opacity = show ? 1 : 0.14;
   }
   /* 画面惊吓效果：雪花噪点 + 镜头抖动 */
@@ -271,9 +300,8 @@
     A.staticBurst(dur || 0.5);
   }
 
-  /* ================= 跳脸杀 ================= */
-  var APP = /Electron/.test(navigator.userAgent) || location.hash.indexOf('app') >= 0 ||
-    (location.protocol === 'http:' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname));   // 打包成独立软件后运行
+  /* ================= 过场 ================= */
+  var APP = /Electron/.test(navigator.userAgent) || location.hash.indexOf('app') >= 0;
   var INTRO = [
     { dur: 5.5, fade: 'in', cam: { a: [9, 2.2, 17, 0, 1.6, 6], b: [5, 1.9, 12, 0, 1.6, 6] }, text: S.intro[0], sfx: function () { A.creak(); } },
     { dur: 5, cam: { a: [1.6, 1.7, 9.5, 0, 1.5, 6], b: [0.2, 1.7, 7.4, 0, 1.5, 6] }, text: S.intro[1] },
@@ -375,15 +403,19 @@
   function syncView() {
     var cp = Math.cos(P.pitch);
     _f.set(-Math.sin(P.yaw) * cp, Math.sin(P.pitch), -Math.cos(P.yaw) * cp);
-    _eye.set(P.x, EYE, P.z);
+    _eye.set(P.x, P.y, P.z);
   }
   function findTarget(key) {
     syncView();
-    var best = null, bs = 1e9;
+    var best = null, nearby = null, bs = 1e9;
     for (var i = 0; i < INT.length; i++) {
       var it = INT[i];
       if ((it.key || 'E') !== key) continue;
       if (!it.enabled()) continue;
+      if (it.near) {
+        if (!nearby && it.near()) nearby = it;
+        continue;
+      }
       _v.subVectors(it.pos, _eye);
       var dist = _v.length();
       if (dist > (it.range || 2.5)) continue;
@@ -392,7 +424,7 @@
       var sc = ang * 2 + dist * 0.3;
       if (sc < bs) { bs = sc; best = it; }
     }
-    return best;
+    return best || nearby;
   }
   function isLookingAt(x, y, z, maxAng) {
     syncView();
@@ -402,7 +434,8 @@
   }
 
   function drawRegIdle() {
-    if (powerOut()) return;
+    if (!registerPowered()) return;
+    if (G.invHunt) { drawInventory(); return; }
     W.drawReg({
       line1: '夜班  ' + clockStr(), line2: '收银员：临时工', line3: '¥ 0.00',
       line4: '等待顾客'
@@ -417,24 +450,64 @@
     W.drawReg({ line1: '应收', line2: '顾客已出示付款码', line3: '¥ ' + c.amount.toFixed(2), line4: '扫码枪对准后按 E' });
   }
 
-  addInt({
+  function drawInventory() {
+    var percent = Math.floor(G.invProg * 100 + 1e-6);
+    if (G.invDisplayed === percent) return;
+    G.invDisplayed = percent;
+    W.drawReg({ line1: S.inventory.warning, line2: '每核对四分之一即自动保存',
+      line3: percent + '%', line4: '已保存 ' + Math.round(G.invLocked * 100 / INV_SECONDS) + '%', warn: true });
+  }
+
+  var shiftKey = new THREE.Group();
+  var keyMetal = NS.lam({ color: 0xb4a680, specular: 0x77736c, shininess: 42 });
+  var keyRing = new THREE.Mesh(new THREE.TorusGeometry(0.021, 0.0035, 6, 16), keyMetal);
+  var keyBlade = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.016, 0.004), keyMetal);
+  var keyTag = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.026, 0.005), NS.lam({ color: 0xcfb25c }));
+  keyBlade.position.set(0.044, 0.005, 0); keyTag.position.set(-0.024, -0.021, 0); keyTag.rotation.z = -0.5;
+  shiftKey.add(keyRing, keyBlade, keyTag);
+  shiftKey.position.set(-3.74, 1.096, 2.83); shiftKey.rotation.set(-Math.PI / 2, 0, -0.34);
+  shiftKey.visible = false; scene.add(shiftKey);
+
+  var frontWatcher = NS.makeHunter(2.2);
+  frontWatcher.group.position.set(0.85, 0, 6.8);
+  frontWatcher.group.rotation.y = Math.PI;
+  frontWatcher.group.visible = false; scene.add(frontWatcher.group);
+
+  function returnShiftKey() {
+    G.keyPlaced = true; shiftKey.visible = true; frontWatcher.group.visible = true;
+    doneTask('keyReturn');
+    setTaskText('leave', '从后门离开');
+    A.click(); A.knock();
+    drawRegIdle();
+    phone('店长', S.boss.frontBait);
+  }
+
+  var registerInt = addInt({
     pos: W.poi.register, range: 2.3, angle: 0.6,
     enabled: function () { return true; },
     label: function () {
-      if (powerOut()) return '<b>E</b> 收银机（没电）';
+      if (!registerPowered()) return '<b>E</b> 收银机（没电）';
       if (G.cust && G.cust.stage === 'pay') return '<b>E</b> 扫码收款';
       if (pending('inv')) return '<b>E</b> 按住 盘点收银机';
+      if (pending('keyReturn')) return '<b>E</b> 把钥匙留在收银台';
       return '<b>E</b> 收银机';
     },
-    hold: function () { return (pending('inv') && !powerOut()) ? 6 : 0; },
+     hold: function () { return (pending('inv') && registerPowered()) ? INV_SECONDS : 0; },
     tick: function (p) {
-      G.invProg = Math.max(G.invProg, p);
-      W.drawReg({ line1: '盘点中', line2: '库存核对', line3: Math.round(G.invProg * 100) + '%', line4: '请勿离开收银台', warn: true });
+      G.invProg = p;
+      G.invLocked = Math.floor(p * 4 + 1e-8) * INV_SECONDS / 4;
+      if (G.t >= G.invPulse && G.hunt && G.hunt.final) {
+        G.invPulse = G.t + 0.54;
+        G.hunt.heardReg = G.t + 1.1;
+        A.inventoryTick();
+      }
+      drawInventory();
     },
     done: function () { doneTask('inv'); endBlackout(); },
     act: function () {
-      if (powerOut()) sub(S.hint.noPower);
+      if (!registerPowered()) sub(S.hint.noPower);
       else if (G.cust && G.cust.stage === 'pay') payCustomer();
+      else if (pending('keyReturn')) returnShiftKey();
       else A.click();
     }
   });
@@ -453,8 +526,9 @@
         A.radioOff(); W.radioDial.color.setHex(0x1a1a1a);
         if (pending('radio')) { doneTask('radio'); calm(6); }
       } else {
-        // 两点之前是正常的夜间电台；两点以后信号就变了
+        // 两点之前是正常的夜间电台；两点以后信号就变了；猎杀时打开可声东击西
         A.radioOn(G.min < 120 ? 'mellow' : 'eerie'); W.radioDial.color.setHex(0xff5533);
+        lureHunter(W.poi.radio.x, W.poi.radio.z, 9);
         fakeHit('radio');
       }
     }
@@ -478,7 +552,7 @@
     pos: W.poi.reardoor, range: 2.9, angle: 0.7,
     enabled: function () { return true; },
     label: function () {
-      if (G.viaRear && pending('leave')) return '<b>E</b> 从后门离开';
+      if (G.viaRear && pending('leave')) return G.keyPlaced ? '<b>E</b> 从后门离开' : '<b>E</b> 后门';
       if (G.rearState === 'unlocked') return '<b>E</b> 按住 锁上后门';
       if (G.rearState === 'ajar') return '<b>E</b> 关上后门';
       return '<b>E</b> 后门（已上锁）';
@@ -490,7 +564,11 @@
       if (pending('rear')) { doneTask('rear'); cctvRedOff(); }
     },
     act: function () {
-      if (G.viaRear && pending('leave')) { leave(true); return; }
+      if (G.viaRear && pending('leave')) {
+        if (G.keyPlaced) leave(true);
+        else sub(S.hint.keyBack);
+        return;
+      }
       if (G.rearState === 'ajar') { closeRear(); return; }
       if (G.hunt) { A.thump(); sub(S.hint.blocked); return; }
       if (fakePending('rear')) { rearAjar(); fakeHit('rear'); return; }
@@ -552,12 +630,11 @@
     pos: W.poi.frontdoor, range: 2.6, angle: 0.7,
     enabled: function () { return true; },
     label: function () {
-      if (pending('leave')) return G.viaRear ? '<b>E</b> 店门（推不动）' : '<b>E</b> 锁门，下班';
+      if (pending('leave')) return '<b>E</b> 从正门出去交班';
       if (G.hunt) return '<b>E</b> 店门（推不动）';
       return G.doorOpen ? '<b>E</b> 把店门关上' : '<b>E</b> 推开店门';
     },
     act: function () {
-      if (G.viaRear && pending('leave')) { A.thud(); sub(S.hint.rearExit); return; }
       if (pending('leave')) { leave(false); return; }
       if (G.hunt) { A.thud(); sub(S.hint.blocked); return; }
       G.doorOpen = !G.doorOpen; A.slide();
@@ -569,7 +646,7 @@
       pos: note.position, range: i === 0 ? 1.75 : 2.4, angle: 0.65,
       enabled: function () {
         return note.visible && !G.noteOpen && (i !== 0 || W.lockers[0].open) &&
-          clearWalk(P.x, P.z, note.position.x, note.position.z, 0.015, false, [0.30, 0.14, 0.80][i]);
+          clearWalk(P.x, P.z, note.position.x, note.position.z, 0.015, false, [0.34, 0.14, 0.80][i]);
       },
       label: function () { return '<b>E</b> 看那页纸'; },
       act: function () { readNote(i); }
@@ -618,7 +695,10 @@
     },
     act: function () {
       if (G.microState === 0) { G.microState = 1; W.micro.open = true; A.thump(); }
-      else if (G.microState === 1) { G.microState = 2; W.micro.open = false; G.microT = 4; A.thump(); A.micro(4); }
+      else if (G.microState === 1) {
+        G.microState = 2; W.micro.open = false; G.microT = 4; A.thump(); A.micro(4);
+        lureHunter(W.poi.micro.x, W.poi.micro.z, 8);
+      }
       else if (G.microState === 3) {
         G.microState = 0; A.click();
         doneTask('micro'); calm(6);
@@ -699,6 +779,17 @@
       act: function () { hideIn('locker', i); }
     });
   });
+  [W.hideSpots.counter].concat(W.hideSpots.racks).forEach(function (spot, i) {
+    addInt({
+      key: 'F', enabled: function () { return !G.hide && !G.carrying; },
+      near: function () {
+        return i === 0 ? P.x >= -5.2 && P.x <= -3.5 && P.z >= 1.85 && P.z <= 2.6 :
+          Math.hypot(P.x - spot.fx, P.z - spot.fz) <= 0.85 && clearWalk(P.x, P.z, spot.fx, spot.fz, 0.06);
+      },
+      label: function () { return i === 0 ? '<b>F</b> 钻进收银台下' : '<b>F</b> 藏进货架底层'; },
+      act: function () { hideIn(i === 0 ? 'counter' : 'rack', i - 1); }
+    });
+  });
   // 翻货堆
   addInt({
     pos: W.poi.boxes, key: 'F', range: 2.5, angle: 0.7,
@@ -764,7 +855,7 @@
     pos: W.poi.dryer, range: 2.2, angle: 0.6,
     enabled: function () { return true; },
     label: function () { return '<b>E</b> 烘手机'; },
-    act: function () { A.dryer(3.2); }
+    act: function () { A.dryer(3.2); lureHunter(W.poi.dryer.x, W.poi.dryer.z, 8); }
   });
 
   function setLights(on) {
@@ -1028,16 +1119,9 @@
   }
 
   /* ================= 异常实体 ================= */
-  var IT_LOOK = {
-    height: 2.15, armLen: 1.05, thin: 0.8, skin: 0xb4b8bc, coat: 0x090a0c, pants: 0x07080a,
-    face: false, eyes: true, mouth: true, teeth: true, hunch: 0.26, fingers: true, elbow: 0.12
-  };
-  function spawnIt(x, z, mode, glow) {
+  function spawnIt(x, z, mode) {
     removeIt();
-    var o = {};
-    for (var k in IT_LOOK) o[k] = IT_LOOK[k];
-    o.glow = glow || 0x16181c;
-    var h = NS.makeHuman(o);
+    var h = NS.makeHunter(2.12);
     h.group.position.set(x, 0, z); scene.add(h.group);
     G.it = { h: h, mode: mode, t: 0, look: 0, seen: false };
     return G.it;
@@ -1051,7 +1135,6 @@
     var spot = watcherSpot();
     if (spot) spawnIt(spot[0], spot[1], 'haunt');
   }
-  var STALK = [[3, -3.4], [3, -1.4], [3, 1.0], [1.0, 1.7], [-1.2, 1.9], [-2.5, 1.8]];
   function updateIt(dt) {
     var it = G.it; if (!it) return;
     if (it.mode === 'haunt') {
@@ -1063,18 +1146,7 @@
     var dx = P.x - pos.x, dz = P.z - pos.z, d = Math.sqrt(dx * dx + dz * dz);
     h.group.rotation.y = Math.atan2(dx, dz);
     h.head.rotation.z = 0.3;
-    if (h.mouth) h.mouth.scale.y = 1 + Math.max(0, 4.5 - d) * 2.6;   // 越近嘴张得越大
-    if (it.mode === 'stalk') {
-      var tg = STALK[G.itPos], ex = tg[0] - pos.x, ez = tg[1] - pos.z, ed = Math.sqrt(ex * ex + ez * ez);
-      if (ed > 0.05) {
-        var st = Math.min(ed, 2.3 * dt);
-        pos.x += ex / ed * st; pos.z += ez / ed * st;
-        NS.walkHuman(h, dt, 2.0);
-      } else NS.idleHuman(h, dt);
-      if (d < 1.2 && G.invProg === 0) {   // 一直没去盘点、直接撞上去
-        A.whisper(1.4); flicker(0.4); removeIt();
-      }
-    } else if (it.mode === 'rear') {
+    if (it.mode === 'rear') {
       NS.idleHuman(h, dt);
       if (d < 3 && !it.seen) { it.seen = true; A.whisper(2.2); }
     }
@@ -1083,8 +1155,7 @@
   var peek = null;
   function spawnPeek(x, z) {
     if (peek) scene.remove(peek.h.group);
-    var o = Object.assign({}, IT_LOOK, { glow: 0x1a1c20, eyes: false, mouth: false, teeth: false });
-    var h = NS.makeHuman(o);
+    var h = NS.makeHunter(2.12);
     h.group.position.set(x, 0, z); scene.add(h.group);
     peek = { h: h, t: 0, x: x, z: z };
   }
@@ -1149,10 +1220,7 @@
     }
   }
   // 只在监控里出现的人
-  var cctvFig = NS.makeHuman({
-    height: 2.1, armLen: 0.86, thin: 0.8, skin: 0x15181b, coat: 0x090a0c, pants: 0x07080a,
-    face: false, glow: 0x080909, hunch: 0.18
-  });
+  var cctvFig = NS.makeHunter(2.12);
   var cctvPlayer = NS.makeHuman({ height: 1.72, coat: 0x486675, pants: 0x272d33, apron: 0x236a87 });
   cctvFig.group.name = 'cctv-shadow'; cctvPlayer.group.name = 'cctv-player';
   cctvFig.group.visible = cctvPlayer.group.visible = false;
@@ -1235,22 +1303,23 @@
      多出来的那一具不在寄存单上，吊牌是空白的。 */
   var FIFTH_SPOTS = [[-10.2, -7.6], [-11.6, -11.1], [-11.6, -14.5], [-11.6, -17.9], [-16.2, -11.1], [-16.2, -14.5],
     [-16.2, -17.9], [-16.2, -22.6], [-22.9, -11.1], [-22.9, -14.5], [-22.9, -17.9], [-20.0, -22.2], [-9.6, -14.0]];
-  function occupied(x, z) {
+  function occupied(x, z, except) {
     for (var i = 0; i < MANN.length; i++) {
+      if (MANN[i] === except) continue;
       var p = MANN[i].h.group.position;
       if (Math.abs(p.x - x) < 0.6 && Math.abs(p.z - z) < 0.6) return true;
     }
     return false;
   }
-  /* far=true：出生时挑一个离你远、你又看不见的位置；否则挑一个比现在更近、同样不在你视野里的位置 */
-  function pickFifthSpot(far, curD) {
-    var best = null, bd = far ? 0 : (curD || 1e9) - 0.3;
+  /* 出生时挑一个离玩家远、又不在视野里的位置。 */
+  function pickFifthSpot() {
+    var best = null, bd = 5;
     for (var i = 0; i < FIFTH_SPOTS.length; i++) {
       var s = FIFTH_SPOTS[i], d = Math.sqrt(Math.pow(s[0] - P.x, 2) + Math.pow(s[1] - P.z, 2));
-      if (far ? d < 5 : (d < 1.7 || d > 14)) continue;
+      if (d <= bd) continue;
       if (isLookingAt(s[0], 1.5, s[1], 1.15)) continue;     // 不能凭空出现在你眼前
       if (occupied(s[0], s[1])) continue;
-      if (far ? d > bd : d < bd) { bd = d; best = s; }
+      bd = d; best = s;
     }
     return best;
   }
@@ -1297,7 +1366,7 @@
   addMannequin([[-21.4, -11.1]], false, false, '01');
   addMannequin([[-16.2, -17.9]], false, false, '02');
   addMannequin([[-9.6, -21.4]], false, false, '03');
-  addMannequin([[-21.4, -14.5], [-21.4, -17.9], [-16.2, -14.5], [-16.2, -23.2]], true, false, '04');
+  addMannequin([[-19.6, -14.5], [-21.4, -17.9], [-16.2, -14.5], [-16.2, -23.2]], true, false, '04');
 
   function countMannequin(m) {
     A.click();
@@ -1314,6 +1383,8 @@
     if (counted < 4) {
       setTaskText('count', '清点仓库的假人（' + counted + ' / 4）');
       if (counted === 2) { G.countStarted = true; spawnFifth(); }
+    } else if (G.fifth && !G.fifth.spent) {
+      setTaskText('count', '清点仓库的假人（4 / 4） · 从门帘撤回');
     } else {
       doneTask('count'); calm(8);
     }
@@ -1321,11 +1392,13 @@
   /* 第五具：你清点到第二具的时候，仓库最远端一盏灯"啪"地灭了——它已经站在你看不见的地方 */
   function spawnFifth() {
     if (G.fifth || G.over || !inWarehouse(P.x, P.z)) return;
-    var s = pickFifthSpot(true);
+    var s = pickFifthSpot();
     if (!s) return;
     G.fifth = addMannequin([s], false, true);
     G.fifth.born = G.t;
     if (G.countStarted) killWhLight();
+    var fourth = MANN[3].h.group.position;
+    A.joint(0.55, panOf(fourth.x, fourth.z));
   }
   function killWhLight() {
     var bi = -1, bd = 0;
@@ -1354,30 +1427,50 @@
     if (pending('count') && inWarehouse(P.x, P.z) && !G.flags.countText) {
       G.flags.countText = true; unknownText(S.unknown.count);
     }
-    if (pending('count') && (G.fifthCounted || (G.countStarted && G.fifthSeen)) && P.x > -7.9) {
-      doneTask('count'); calm(8); sub(S.hint.four);
-    }
     var m = G.fifth;
     if (!m) {   // 没去清点的人：两点半以后只要进过仓库，它照样会出现
       if ((G.min > 150 || G.countStarted) && inWarehouse(P.x, P.z)) spawnFifth();
       return;
     }
+    if (P.x > -7.9 && !G.hunt && (counted >= 4 || G.fifthCounted || (G.countStarted && G.fifthSeen))) {
+      m.spent = true;
+      if (pending('count')) { doneTask('count'); calm(8); sub(S.hint.four); }
+    }
+    if (m.spent || G.hunt || G.hide) return;
     var pos = m.h.group.position;
-    var d = Math.sqrt(Math.pow(pos.x - P.x, 2) + Math.pow(pos.z - P.z, 2));
-    var looked = d < 14 && isLookingAt(pos.x, 1.5, pos.z, 0.6) && clearWalk(P.x, P.z, pos.x, pos.z, 0.04);
+    var dx = P.x - pos.x, dz = P.z - pos.z, d = Math.hypot(dx, dz);
+    var clear = d < 14 && clearWalk(P.x, P.z, pos.x, pos.z, 0.04);
+    var looked = clear && isLookingAt(pos.x, 1.5, pos.z, 0.6);
     if (!G.fifthSeen && looked) {
       G.fifthSeen = true;
-      sub(S.hint.four);
+      sub(S.hint.four, true);
       A.sting(); A.whisper(2.4); glitch(0.5);
     }
     // 红绿灯：盯着它，它一动不动；一移开视线，它就一格一格往你这边挪，带着塑料关节的咔哒声
-    if (looked || !inWarehouse(P.x, P.z) || G.t - m.born < 1.2) { m.jump = 0; return; }
-    m.jump += dt;
-    if (m.jump > 1.1 && d > 1.8) {
-      m.jump = 0;
-      var s = pickFifthSpot(false, d);
-      if (s) { moveMannequin(m, s); m.step++; poseFifth(m); A.joint(1); }
+    if (looked || !inWarehouse(P.x, P.z) || G.t - m.born < 1.2) { m.jump = m.closeT = 0; return; }
+    m.closeT = clear && d < 1.35 ? (m.closeT || 0) + dt : 0;
+    if (m.closeT >= 1 && startHunt()) {
+      m.spent = true; G.fifthSeen = true;
+      A.joint(1.4, panOf(pos.x, pos.z)); A.sting();
+      return;
     }
+    m.jump += dt;
+    if (m.jump < 0.95 || d <= 0.99) return;
+    m.jump = 0;
+    var step = Math.min(2.65, d - 0.98), x = pos.x + step * dx / d, z = pos.z + step * dz / d;
+    if (!clearWalk(pos.x, pos.z, x, z, 0.23)) {
+      var from = nearestNode(pos.x, pos.z, true), to = nearestNode(P.x, P.z, true), route = findPath(from, to);
+      var wp = WP[WN[from]];
+      if (!wp) return;
+      if (route.length && Math.hypot(pos.x - wp[0], pos.z - wp[1]) < 0.3) wp = WP[WN[route[0]]];
+      dx = wp[0] - pos.x; dz = wp[1] - pos.z; var gap = Math.hypot(dx, dz);
+      if (gap < 0.02) return;
+      step = Math.min(step, gap); x = pos.x + step * dx / gap; z = pos.z + step * dz / gap;
+    }
+    if (!inWarehouse(x, z) || occupied(x, z, m) || Math.hypot(x - P.x, z - P.z) < 0.8 ||
+      !clearWalk(pos.x, pos.z, x, z, 0.23) ||
+      (isLookingAt(x, 1.5, z, 0.65) && clearWalk(P.x, P.z, x, z, 0.04))) return;
+    moveMannequin(m, [x, z]); m.step++; poseFifth(m); A.joint(1, panOf(x, z));
   }
   function updateMannequins(dt) {
     for (var i = 0; i < MANN.length; i++) {
@@ -1485,7 +1578,14 @@
     W.entryPrints.visible = true;
     return true;
   }
-  var fallenBox = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.10), NS.surf.mat('prod', true));
+  var fallenGeo = new THREE.BoxGeometry(0.14, 0.16, 0.10);
+  (function () {
+    var r = NS.surf.cellRect(0), uv = fallenGeo.getAttribute('uv');
+    for (var ui = 0; ui < uv.count; ui++) {
+      uv.setXY(ui, r[0] + uv.getX(ui) * (r[2] - r[0]), r[1] + uv.getY(ui) * (r[3] - r[1]));
+    }
+  })();
+  var fallenBox = new THREE.Mesh(fallenGeo, NS.surf.mat('prod', true));
   fallenBox.name = 'fallen-box'; fallenBox.visible = false;
   fallenBox.castShadow = fallenBox.receiveShadow = true;
   scene.add(fallenBox);
@@ -1523,7 +1623,7 @@
   function cctvRedOff() { G.cctvRed = false; }
   function rearAjar() {
     G.rearState = 'ajar'; W.rearDoor.led.color.setHex(0xff3b30);
-    spawnIt(-4.85, -12.4, 'rear', 0x4a4f58);
+    spawnIt(-4.85, -12.4, 'rear');
     A.creak();
     addTask('closeRear', '去后仓看看', true);
   }
@@ -1541,35 +1641,39 @@
   function readReceipt() {
     $('receipt').textContent = S.receipt; $('receipt').style.display = 'block';
     G.receiptOpen = true; A.whisper(2.2);
-    schedule(1.7, function () { if (G.receiptOpen) violate(S.incident.receipt); });
+    if (!G.flags.readReceipt) {
+      G.flags.readReceipt = true;
+      G.violations.push(clockStr() + '　' + S.incident.receipt);
+      addDread(29);
+      schedule(1.4, haunt);
+    }
   }
   function closeReceipt() { $('receipt').style.display = 'none'; G.receiptOpen = false; }
   function blackout() {
     if (G.blackout || G.invHunt) return;
     if (G.hunt) { G.blackoutPending = true; return; }
     G.blackoutPending = false;
-    G.blackout = true; G.invHunt = true; G.invProg = 0; G.itPos = 0; G.lightsOff = false;
+    G.blackout = true; G.invHunt = true; G.invProg = G.invLocked = G.invPulse = 0; G.lightsOff = false;
     syncAmbience(); A.powerDown(); A.breaker(); G.flashOn = true;
     if (G.cust) dismissCustomer();
-    removeWander();
+    removeWander(); removeIt(); closePanels(true);
     W.lever.position.y = 1.46; W.switchLed.color.setHex(0xff3b30);   // 电闸跳了
     addTask('breaker', '去后仓合上电闸', true);
     addTask('inv', '回收银台，按住收银机盘点', true);
-    spawnIt(3, -3.4, 'stalk');
   }
   function restorePower() {
-    G.blackout = false; G.lightsOff = false;      // 注意：invHunt 不在这里结束——合上电闸之后，它才真正开始往收银台走
+    G.blackout = false; G.lightsOff = false;
     A.breaker(); A.powerUp(); flicker(0.5);
-    syncAmbience();
     W.lever.position.y = 1.6; W.switchLed.color.setHex(0x35d07f);
     if (pending('breaker')) doneTask('breaker');
     spawnPeek(-7.82, -7.52);
+    drawInventory();
+    sub(S.inventory.recovered, true, 4200);
+    startHunt(true);
   }
   function endBlackout() {
-    G.flashOn = false; G.invHunt = false; G.invProg = 0;
-    flicker(0.6); removeIt();
-    drawRegIdle();
-    calm(8); takeCheckpoint();
+    G.flashOn = false; G.invHunt = false; G.invProg = G.invLocked = 0;
+    endHunt(); takeCheckpoint();
   }
   function toggleRules(on) {
     G.rulesOpen = on === undefined ? !G.rulesOpen : on;
@@ -1578,12 +1682,36 @@
   }
 
   /* ---------- 监控 ---------- */
+  var cctvScareCamera = W.cams[0].clone();
+  function cctvForbidden() { return G.min >= 212 && G.min < 222; }
+  function cctvBait() {
+    A.slam(1, panOf(-10.5, -7.5)); A.cctvAlarm(panOf(W.poi.cctv.x, W.poi.cctv.z));
+    phone('店长', S.boss.cctvBait);
+  }
+  function endCctvBait() {
+    if (!G.flags.sawCctv) {
+      var bait = msgs.find(function (m) { return m.text === S.boss.cctvBait; });
+      if (bait) {
+        msgs.splice(msgs.indexOf(bait), 1);
+        if (G.phoneOpen) togglePhone(true);
+        phone('', S.boss.cctvWithdrawn, { sys: true });
+      }
+    }
+    unknownText(S.unknown.identity);
+  }
+  function selectCCTV(channel) {
+    G.cctvChannel = channel;
+    $('cctvlabels').dataset.channel = channel;
+  }
   function openCCTV() {
-    G.cctvOpen = true; G.cctvView = 0; G.cctvShadow = false; G.cctvShadowTriggered = false;
+    G.cctvOpen = true; G.cctvView = 0; G.cctvShadow = false;
+    G.cctvForbiddenView = cctvForbidden(); G.cctvScareAt = G.t + 0.7; G.cctvScareUntil = 0;
+    selectCCTV(0); $('cctv-time').textContent = clockStr();
+    $('hud').classList.add('monitoring');
     $('cctvlabels').style.display = 'block'; $('scan').style.opacity = 1;
     canvas.style.filter = 'grayscale(1) brightness(1.5) contrast(1.25) sepia(1) hue-rotate(72deg) saturate(2.6)';
-    $('cctvred').style.opacity = G.cctvRed ? 1 : 0;
-    $('cross').style.display = 'none'; $('keys').style.display = 'none'; A.click();
+    $('cctvred').style.opacity = (G.cctvRed || cctvForbidden()) ? 1 : 0;
+    $('cross').style.display = 'none'; refreshKeys(); A.click();
     $('lines').style.opacity = 0;
     G.cctvSecondary = G.min > 240 && !G.cctvLate && Math.random() < 0.6;
     cctvPlayer.group.position.set(P.x, 0, P.z);
@@ -1592,8 +1720,9 @@
   function closeCCTV(quiet) {
     if (!G.cctvOpen) return;
     G.cctvOpen = false;
+    $('hud').classList.remove('monitoring');
     $('cctvlabels').style.display = 'none'; $('scan').style.opacity = 0; $('cctvred').style.opacity = 0;
-    canvas.style.filter = ''; $('cross').style.display = 'block'; $('keys').style.display = 'block'; A.click();
+    canvas.style.filter = ''; $('cross').style.display = 'block'; refreshKeys(); A.click();
     fxT = 0;
     if (G.cctvShadow && !quiet) A.breath(1.45, 0.1);
     G.cctvShadow = false;
@@ -1603,10 +1732,15 @@
     }
   }
   function updateCCTV(dt) {
+    var alarm = G.min >= 213 && cctvForbidden();
+    var red = alarm && Math.sin(G.t * 9) > -0.3;
+    W.cctvAlarm.visible = red;
     if (!G.cctvOpen) return;
     G.cctvView += dt;
-    if (G.cctvView < 0.7 || G.cctvShadowTriggered || !(G.cctvHaunt || (G.cctvSecondary && G.cctvView >= 2.2))) return;
-    G.cctvShadowTriggered = true;
+    $('cctvred').style.opacity = G.cctvRed || red ? 1 : 0;
+    if (!G.cctvForbiddenView && cctvForbidden()) { G.cctvForbiddenView = true; G.cctvScareAt = G.t + 0.7; }
+    var taboo = G.cctvForbiddenView && G.t >= G.cctvScareAt && !G.flags.sawCctv;
+    if (G.cctvShadow || (!taboo && !(G.cctvSecondary && G.cctvView >= 2.2))) return;
     var dx = Math.sin(P.yaw), dz = Math.cos(P.yaw);
     var x = P.x + dx * 1.8, z = P.z + dz * 1.8;
     for (var offset = 1.8; offset >= 0.6; offset -= 0.2) {
@@ -1621,9 +1755,13 @@
     cctvFig.group.rotation.y = Math.atan2(P.x - x, P.z - z);
     G.cctvLate = G.cctvLate || G.cctvSecondary;
     G.cctvShadow = true;
-    if (G.cctvHaunt && !G.flags.sawCctv) {
+    if (taboo) {
+      cctvScareCamera.lookAt((x + P.x) / 2, 1.1, (z + P.z) / 2);
+      G.cctvScareUntil = G.t + 2;
+      selectCCTV(1);
       G.flags.sawCctv = true; G.notice++;
-      G.violations.push(clockStr() + '　' + S.incident.cctv); addDread(28);
+      G.violations.push(clockStr() + '　' + S.incident.cctv); addDread(38);
+      A.sting(); A.staticBurst(0.45); glitch(0.55); flash('rgba(140,0,0,0.4)', 300);
     }
   }
 
@@ -1661,9 +1799,8 @@
     [198, function () { unknownText(S.unknown.cctv); }],
     [207, phantomTyping],
     [211, function () { A.flicker(); }],
-    [213, function () { G.cctvHaunt = true; }],
-    [219, function () { G.cctvHaunt = false; }],
-    [220, function () { unknownText(S.unknown.identity); }],
+    [213, cctvBait],
+    [222, endCctvBait],
     [225, function () { showNote(2); unknownText(S.unknown.page); }],
     [232, function () { queueCustomer('normal'); }],
     [245, function () { rearAjar(); W.footprints.visible = true; unknownText(S.unknown.door); }],
@@ -1671,17 +1808,14 @@
     [270, phantomTyping],
     [275, function () { spawnOutside(); W.handprints.visible = true; }],
     [302, receiptPrint],
-    [335, blackout],
+    [335, function () { takeCheckpoint(); blackout(); }],
     [345, function () { if (G.notesRead === 3) unknownText(S.unknown.leave); }],
     [360, function () {
       phone('店长', S.boss.morning);
-      if (G.notesRead >= 3 && G.notice === 0) {
-        // 真结局：正门从外面被顶住，只能走小周说的后门
-        G.viaRear = true; G.doorOpen = false; A.slide();
-        addTask('leave', '把钥匙留在收银台，从后仓的后门离开', true);
-      } else {
-        addTask('leave', '锁门，下班');
-      }
+      if (G.cust) dismissCustomer();
+      G.viaRear = G.notesRead === 3 && G.notice <= 1;
+      if (G.viaRear) addTask('keyReturn', '把钥匙留在收银台', true);
+      addTask('leave', G.viaRear ? '处理完钥匙再离开' : '从正门出去交班');
     }]
   ];
   SCRIPT.sort(function (a, b) { return a[0] - b[0]; });   // 强制按时间排序：以后再往里插事件也不会乱序
@@ -1715,10 +1849,12 @@
   function leave(viaRear) {
     if (G.over) return;
     G.over = true;
-    A.setHeart(0); A.setPant(0); A.radioOff(); A.drone(7); A.setDread(0);
+    A.setHeart(0); A.setPant(0); A.radioOff(); W.radioDial.color.setHex(0x1a1a1a); A.drone(7); A.setDread(0);
+    if (G.waterNode) { G.waterNode.stop(); G.waterNode = null; }
+    showBreath(false); document.body.classList.remove('tired');
     removeWander();
     if (G.hunt) { scene.remove(G.hunt.h.group); G.hunt = null; }
-    if (G.hide) { $('slit').style.display = 'none'; G.hide = null; }
+    if (G.hide) leaveHide();
     TIMERS.length = 0;
     if (document.exitPointerLock) document.exitPointerLock();
     $('hud').style.opacity = 0;
@@ -1790,6 +1926,9 @@
   /* ================= 每帧更新 ================= */
   function updatePlayer(dt) {
     var f = 0, r = 0;
+    G.crouch = G.crouchToggle || !!(keys.ControlLeft || keys.ControlRight);
+    var eye = G.hide ? G.hide.y : (G.crouch ? CROUCH_EYE : EYE);
+    P.y = lerp(P.y, eye, dt ? Math.min(1, dt * 12) : 1);
     var free = !G.cctvOpen && !G.phoneOpen && !G.rulesOpen && !G.receiptOpen && !G.noteOpen && !G.hide && !(G.hunt && G.hunt.exec);
     if (free) {
       if (keys.KeyW || keys.ArrowUp) f += 1;
@@ -1801,7 +1940,7 @@
     }
     // 体力：跑得比它快，但只能跑几秒；跑动的脚步声会把它引过来。体力耗尽时视野跟着喘气一起一伏
     var moving = f || r;
-    var wantRun = free && moving && (keys.ShiftLeft || keys.ShiftRight);
+    var wantRun = free && moving && !G.crouch && (keys.ShiftLeft || keys.ShiftRight);
     if (wantRun && !G.exhausted) {
       G.stam -= dt / 5;
       if (G.stam <= 0) { G.stam = 0; G.exhausted = true; }
@@ -1810,20 +1949,22 @@
       if (G.exhausted && G.stam > 0.4) G.exhausted = false;
     }
     G.running = wantRun && !G.exhausted;
-    A.setPant(G.exhausted ? 1 : (G.stam < 0.35 ? 0.45 : 0));
+    A.setPant(G.hide && keys.Space ? 0 : (G.exhausted ? 1 : (G.stam < 0.35 ? 0.45 : 0)));
     document.body.classList.toggle('tired', G.exhausted);
-    var sp = G.running ? 3.7 : (G.exhausted ? 2.1 : 2.5), bob = 0;
+    var sp = G.crouch ? 1.35 : (G.running ? 3.7 : (G.exhausted ? 2.1 : 2.5)), bob = 0;
     if (f || r) {
       var len = Math.sqrt(f * f + r * r); f /= len; r /= len;
       var sy = Math.sin(P.yaw), cy = Math.cos(P.yaw);
       var dx = (-sy * f + cy * r) * sp * dt, dz = (-cy * f - sy * r) * sp * dt;
+      var oldX = P.x, oldZ = P.z;
       if (!collides(P.x + dx, P.z)) P.x += dx;
       if (!collides(P.x, P.z + dz)) P.z += dz;
-      P.step += sp * dt;
-      if (P.step > 1.55) { P.step = 0; A.step(); }
-      bob = Math.sin(P.step / 1.55 * Math.PI * 2) * 0.03;
+      var stride = G.crouch ? 1.7 : 1.55;
+      P.step += Math.hypot(P.x - oldX, P.z - oldZ);
+      if (P.step >= stride) { P.step %= stride; A.step(G.crouch ? 0.5 : 1); }
+      bob = Math.sin(P.step / stride * Math.PI * 2) * (G.crouch ? 0.012 : 0.03);
     }
-    camera.position.set(P.x, EYE + bob, P.z);
+    camera.position.set(P.x, P.y + bob, P.z);
     camera.rotation.set(P.pitch, P.yaw, 0);
     if (G.shake > 0) {
       G.shake -= dt;
@@ -1857,6 +1998,7 @@
     var cold = G.cold ? 1 : 0;
     var rear = (G.rearState === 'ajar' && !G.blackout) ? (Math.random() < 0.22 ? 0.2 : 1) : 1;
     var off = G.blackout || G.lightsOff || hunt;
+    NS.surf.setEnvStrength(off ? 0 : f);
     L.ceil.forEach(function (pl, i) {
       var dead = st >= 2 && G.dim && G.dim[i];      // Stage 2 起：卖场固定灭掉两盏，留一片暗区
       pl.intensity = (off || dead) ? 0 : pl.userData.base * f;
@@ -1876,9 +2018,16 @@
     // 猎杀时把环境光也染成暗红并跟着脉动：仓库那种没有应急灯直射的角落也能看清轮廓
     L.amb.color.setHex(hunt ? 0x8a2018 : 0x8fa3c4);
     L.amb.intensity = G.blackout ? 0.05 : (hunt ? 0.13 + 0.07 * Math.sin(G.t * 2.1) : 0.1);
-    L.flash.intensity = G.flashOn ? 2.6 : 0;
+    var hunter = hunt && G.hunt.h.group.position;
+    var interference = hunter ? clamp(1 - Math.hypot(hunter.x - P.x, hunter.z - P.z) / 7, 0, 1) : 0;
+    var flashFlicker = Math.sin(G.t * 52) * Math.sin(G.t * 17) > 0.45 ? 1 - interference * 0.92 : 1;
+    L.flash.intensity = G.flashOn ? 2.6 * flashFlicker : 0;
     L.flash.castShadow = G.flashOn && !G.cctvOpen;
-    W.regScreen.color.setScalar(powerOut() ? 0.018 : 1);
+    W.regScreen.color.setScalar(registerPowered() ? 1 : 0.018);
+    if (G.invHunt && registerPowered()) {
+      var blink = 0.72 + Math.sin(G.t * 9) * 0.23;
+      W.regScreen.color.setRGB(blink, 0.22 * blink, 0.12 * blink);
+    }
     // 仓库的灯：坏的两盏不亮，接触不良的那盏自己一明一灭；被第五具"掐掉"的那盏永远黑着
     var wf = (Math.sin(G.t * 13) > 0.2 && Math.sin(G.t * 2.3) > -0.6) ? 1 : 0.12, wi = 0;
     W.whFix.forEach(function (fx, i) {
@@ -1939,7 +2088,7 @@
     });
     // 储物柜 / 微波炉 / 锅盖
     W.lockers.forEach(function (lk) {
-      lk.a += ((lk.open ? lk.dir * 1.35 : 0) - lk.a) * Math.min(1, dt * 7);
+      lk.a += ((lk.open ? -lk.dir * 1.35 : 0) - lk.a) * Math.min(1, dt * 7);
       lk.pivot.rotation.y = lk.a;
     });
     // 寄存单贴在门上：门怎么转，交互点就跟着走
@@ -1968,25 +2117,30 @@
   }
   var lastPrompt = '';
   function updateInteract(dt) {
-    var cur = findTarget('E'), curF = findTarget('F');
+    var free = !G.hide && !G.cctvOpen && !G.phoneOpen && !G.rulesOpen && !G.receiptOpen && !G.noteOpen && !(G.hunt && G.hunt.exec);
+    var cur = free ? findTarget('E') : null, curF = free ? findTarget('F') : null;
     var txt = '';
     if (G.hide) txt = '<b>F</b> 出来';
-    else if (!G.cctvOpen && !G.phoneOpen && !G.rulesOpen && !G.receiptOpen && !G.noteOpen) {
+    else if (free) {
       if (cur) txt = cur.label();
-      if (curF && (!cur || cur.pos === curF.pos)) txt += (txt ? '　' : '') + curF.label();
+      if (curF) txt += (txt ? '　' : '') + curF.label();
     }
     if (txt !== lastPrompt) { $('prompt').innerHTML = txt; lastPrompt = txt; }
     $('prompt').style.opacity = txt ? 1 : 0;
     var hb = $('holdbar'), bar = hb.firstChild;
     var swing = G.swing; G.swing = 0;      // 这一帧里鼠标左右晃了多少（拖地时用来加快进度）
     if (cur && cur.hold && cur.hold() > 0 && keys.KeyE) {
-      if (holdTarget !== cur) { holdTarget = cur; holdT = 0; }
+      if (holdTarget !== cur) { holdTarget = cur; holdT = cur === registerInt ? G.invLocked : 0; }
       holdT += cur === spillInt ? dt * (1 + Math.min(1.6, swing * 3.2)) : dt;     // 拖地：晃鼠标擦得更快
       var p = Math.min(1, holdT / cur.hold());
       if (cur.tick) cur.tick(p);
       if (cur === spillInt && p >= 0.6 && !G.mopPrint) { G.mopPrint = true; spillFootprints(); }
       hb.style.opacity = 1; bar.style.width = (p * 100) + '%';
       if (p >= 1) { holdT = 0; holdTarget = null; cur.done(); }
+    } else if (holdTarget === registerInt) {
+      holdTarget = null; holdT = 0; hb.style.opacity = 0;
+      G.invProg = G.invLocked / INV_SECONDS;
+      if (registerPowered()) drawInventory();
     } else if (holdTarget) {
       var hd = holdTarget.hold ? holdTarget.hold() : 0;
       if (hd <= 0) { holdT = 0; holdTarget = null; hb.style.opacity = 0; }     // 条件已经不成立（hold 变成 0）：直接归零，别拿 0 当除数
@@ -1998,8 +2152,6 @@
         if (holdT <= 0) { holdTarget = null; hb.style.opacity = 0; }
       }
     } else hb.style.opacity = 0;
-    // 盘点做到哪一步，它就走到哪一步——合上电闸之后这段"逼近"才算数
-    if (G.invHunt) G.itPos = Math.min(STALK.length - 1, Math.floor(G.invProg * 6));
   }
   var holdT = 0, holdTarget = null;
 
@@ -2050,6 +2202,7 @@
       W.microGlow.color.setHex(Math.random() < 0.5 ? 0xffd98a : 0xe8b860);
       if (G.microT <= 0) {
         A.ding(); W.microGlow.color.setHex(0x0a0a0a);
+        lureHunter(W.poi.micro.x, W.poi.micro.z, 6);
         G.microState = pending('micro') ? 3 : 0;      // 给顾客热的那份：等玩家来取
       }
     }
@@ -2092,10 +2245,7 @@
       flash('rgba(0,0,0,0.85)', 500);
     }
     if (!G.over && P.z > 6.95 && G.min >= 360 && pending('leave')) {
-      if (G.viaRear) {   // 真结局：正门从外面被顶住，只能走小周说的后门
-        P.x = 0; P.z = 5.4; G.doorOpen = false; A.door(); A.thud();
-        sub(S.hint.rearExit);
-      } else leave(false);
+      leave(false);
     }
   }
   /* 镜子：倒影比你慢半拍；凑近看时，身后偶尔会多出一个影子 */
@@ -2171,7 +2321,7 @@
   function addDread(v) { G.dread = clamp(G.dread + v, 0, 100); }
   function calm(v) { G.dread = Math.max(dreadFloor(), G.dread - v); }
   function panOf(x, z) {   // 声源相对玩家朝向的左右声像（正前方 0，右手边 +1）
-    return clamp(-angDiff(Math.atan2(x - P.x, z - P.z), P.yaw + Math.PI) / (Math.PI / 2), -1, 1);
+    return Math.sin(P.yaw - Math.atan2(x - P.x, z - P.z) + Math.PI);
   }
   function rearPan() { return panOf(-5.5, -9); }   // 后仓方向
   function updateDread(dt) {
@@ -2180,12 +2330,12 @@
     if (pending('radio')) rate += 0.55;                                         // 收音机自己响了，一直没关
     if (G.rearState !== 'locked' && G.min > 150) rate += 0.4;                   // 后门开着
     if (G.cust && G.cust.faceless && !G.cust.violated && G.cust.stage !== 'out') rate += 0.22;   // 无脸顾客一直站在柜台前
-    if (G.fifth && !G.fifthCounted && inWarehouse(P.x, P.z)) {                  // 仓库里多出来的那一具离得很近
+    if (G.fifth && !G.fifth.spent && !G.fifthCounted && inWarehouse(P.x, P.z)) {   // 仓库里多出来的那一具离得很近
       var fp = G.fifth.h.group.position;
       if (Math.sqrt(Math.pow(fp.x - P.x, 2) + Math.pow(fp.z - P.z, 2)) < 5) rate += 0.6;
     }
     if (G.lightsOff && !G.blackout && G.min > 120) { G.darkT += dt; if (G.darkT > 20) rate += 0.25; } else G.darkT = 0;
-    G.dread += rate * dt;
+    G.dread += rate * curDiff().dread * dt;
     var fl = dreadFloor();
     if (G.dread < fl) G.dread = Math.min(fl, G.dread + dt * 0.5);               // 夜越深，底线越高
     G.dread = clamp(G.dread, 0, 100);
@@ -2198,6 +2348,28 @@
     var silent = G.over || G.dreadStage >= 3 || powerOut();
     A.setAmbLevel(silent ? 0.0001 : 1);
     A.setCompressor(!silent && !G.compStop);
+  }
+  function updateSpatialAudio(dt) {
+    G.audioT -= dt;
+    if (G.audioT > 0) return;
+    G.audioT = 0.1;
+    var warehouse = inWarehouse(P.x, P.z), washroom = P.x > -1.85 && P.z < -7.4;
+    var receiving = !warehouse && !washroom && P.z < -6.2;
+    var outside = P.z > 6;
+    var frontRain = clamp(1 - Math.hypot(P.x, P.z - 6) / 12, 0, 1) * (0.18 + W.frontDoor.a * 0.68);
+    var rearRain = G.rearState === 'ajar' ? clamp(1 - Math.hypot(P.x + 5, P.z + 11.7) / 9, 0, 1) * 0.8 : 0;
+    var store = outside ? 0.12 + W.frontDoor.a * 0.3 : warehouse ? 0.04 : washroom ? 0.06 : receiving ? (W.backDoor.open ? 0.4 : 0.13) : 1;
+    var washroomBuzz = G.restLight ? (washroom ? 1 : receiving && W.wcDoor.open ? 0.18 : 0) : 0;
+    A.setRoomAmbience(store, outside ? 1 : Math.max(0.05, frontRain, rearRain), warehouse ? 1 : receiving ? 0.3 : 0,
+      washroomBuzz);
+
+    if (A.radioPlaying()) {
+      var radio = W.poi.radio;
+      var dist = Math.hypot(P.x - radio.x, P.y - radio.y, P.z - radio.z);
+      var barrier = warehouse ? 0.12 : washroom ? 0.18 : receiving && !W.backDoor.open ? 0.36 : outside ? 0.24 + W.frontDoor.a * 0.45 : 1;
+      var danger = G.hunt ? 0.96 : (pending('radio') ? 0.82 : clamp((G.dread - 38) / 48, 0, 1));
+      A.updateRadio(panOf(radio.x, radio.z), barrier / (1 + (dist / 3.8) ** 2), danger);
+    }
   }
   function onStage(s, prev) {
     syncAmbience();
@@ -2227,7 +2399,7 @@
       W.micro.open = false; G.microState = 2; G.microT = 3; A.micro(3);
     }
     else if (k === 2) { W.swayStrips(3.2); A.rattle(); }
-    else if (k === 3) { var pw = pick(W.eyeSpots); A.tap(4, panOf(pw[0], pw[1])); G.shake = 0.2; }
+    else if (k === 3) { var pw = pick(W.eyeSpots); A.tap(4, panOf(pw[0], pw[2])); G.shake = 0.2; }
     else if (k === 4) { W.receipt.visible = true; A.paper(); A.beep(); }
     else if (k === 5) disturbShop();
     G.omenCD[k] = G.t + 50;
@@ -2300,9 +2472,8 @@
     if (G.hunt && !G.hunt.exec) {
       var hp = G.hunt.h.group.position, d = Math.sqrt(Math.pow(hp.x - P.x, 2) + Math.pow(hp.z - P.z, 2));
       lv = clamp(1.1 - d / 13, 0.3, 1);
-      if (G.hunt.state === 'search' && G.hunt.wait > 0) lv = 1;
-    } else if (G.it && G.it.mode === 'stalk' && G.invHunt) lv = Math.min(1, 0.25 + G.itPos * 0.15);
-    else if (G.wander) {
+      if (G.hunt.state === 'sniff' || G.hunt.state === 'drag') lv = 1;
+    } else if (G.wander) {
       var wp = G.wander.h.group.position;
       lv = clamp((7 - Math.sqrt(Math.pow(wp.x - P.x, 2) + Math.pow(wp.z - P.z, 2))) / 5, 0.15, 1);
     } else if (G.dreadStage === 3) lv = 0.55 + 0.3 * clamp((G.dread - 70) / 30, 0, 1);
@@ -2402,38 +2573,58 @@
     var H = G.hunt, saw = false;
     if (H && !H.exec) {
       var hp = H.h.group.position, d = Math.sqrt(Math.pow(hp.x - P.x, 2) + Math.pow(hp.z - P.z, 2));
-      saw = (H.state === 'chase' || G.flashOn) && d < (H.state === 'chase' ? 14 : 6) &&
+      saw = (H.state === 'chase' || G.flashOn) && d < (G.flashOn ? 6 : G.crouch ? 2.6 : 5) &&
         clearWalk(hp.x, hp.z, P.x, P.z, 0.04);
     }
-    G.hide = { kind: kind, idx: idx, fx: 0, fz: 0, yaw: kind === 'locker' ? Math.PI / 2 : Math.PI };
+    var spot;
     if (kind === 'locker') {
-      G.hide.fx = -2.95; G.hide.fz = idx ? -11.45 : -10.85;
+      spot = { x: -2.3, y: EYE, z: idx ? -11.45 : -10.85, fx: -2.95, fz: idx ? -11.45 : -10.85, yaw: Math.PI / 2, node: 'vl' };
       W.lockers[idx].open = false;
       W.lockers[idx].pivot.visible = false;           // 从里面看：门是关着的，只留一道缝
-      $('slit').className = 'layer locker';
-      P.x = -2.3; P.z = idx ? -11.45 : -10.85;
-    } else {
-      G.hide.fx = 0.7; G.hide.fz = -9.85;
+    } else if (kind === 'stall') {
+      spot = { x: 0.85, y: EYE, z: -10.95, fx: 0.7, fz: -9.85, yaw: Math.PI, node: 'w3' };
       W.stallDoor.open = false; G.stallLocked = true; G.stallUnlock = 1e9;
       W.stallDoor.pivot.visible = false;
-      $('slit').className = 'layer stall';
-      P.x = 0.85; P.z = -10.95;
-    }
-    P.yaw = G.hide.yaw; P.pitch = 0;
+    } else if (kind === 'counter') spot = W.hideSpots.counter;
+    else if (kind === 'rack') spot = W.hideSpots.racks[idx];
+    if (!spot) return;
+    G.hide = Object.assign({ kind: kind, idx: idx }, spot);
+    P.x = spot.x; P.y = spot.y; P.z = spot.z; P.yaw = spot.yaw; P.pitch = 0;
+    $('slit').className = 'layer ' + kind;
     $('slit').style.display = 'block';
     A.thump(); A.click();
     if (H) { H.sawHide = saw; if (saw) sub(S.hint.exposed); }
+    refreshKeys();
   }
   function leaveHide() {
     var h = G.hide; if (!h) return;
     G.hide = null; $('slit').style.display = 'none';
     P.x = h.fx; P.z = h.fz;
     if (h.kind === 'locker') { W.lockers[h.idx].pivot.visible = true; W.lockers[h.idx].open = true; A.thump(); }
-    else { G.stallLocked = false; W.stallDoor.pivot.visible = true; W.stallDoor.open = true; A.door(); }
+    else if (h.kind === 'stall') { G.stallLocked = false; W.stallDoor.pivot.visible = true; W.stallDoor.open = true; A.door(); }
     if (G.hunt) {
-      G.hunt.sawHide = false;
-      if (G.hunt.state === 'drag') { G.hunt.state = 'chase'; G.hunt.repath = 0; G.hunt.dragWait = 0; }
+      var H = G.hunt;
+      H.sawHide = false;
+      if (H.state === 'drag' || H.state === 'sniff') { H.state = 'chase'; H.repath = 0; H.lost = 0; }
     }
+    showBreath(false);
+    refreshKeys();
+  }
+  function showBreath(sniffing) {
+    var strain = G.hide && G.hunt ? Math.pow(1 - G.breath, 1.5) : 0;
+    $('breath-vignette').style.opacity = strain;
+    $('breath-prompt').classList.toggle('on', sniffing);
+    A.breathRing(strain);
+  }
+  function updateBreath(dt) {
+    if (!(G.hide && G.hunt && keys.Space)) {
+      G.breath = Math.min(1, G.breath + dt / 3);
+      G.breathSpent = false;
+      return;
+    }
+    if (G.breathSpent) return;
+    G.breath = Math.max(0, G.breath - dt / curDiff().breathSec);
+    if (G.breath === 0) { G.breathSpent = true; A.gasp(); }
   }
 
   /* ================= 红灯猎杀（THE HUNT） ================= */
@@ -2448,7 +2639,7 @@
     h0: [-8.9, -7.5], h1: [-10.5, -7.5], e0: [-9.85, -9.6], e1: [-9.85, -11.1], e2: [-9.85, -14.5], e3: [-9.85, -17.9], e4: [-9.85, -20.6],
     m1: [-16.5, -11.1], m2: [-16.5, -14.5], m3: [-16.5, -17.9],
     x1: [-23.1, -11.1], x2: [-23.1, -14.5], x3: [-23.1, -17.9],
-    d1: [-16.5, -21.7], d2: [-22.6, -21.9], d3: [-11.5, -21.7]
+    d1: [-16.5, -21.7], d2: [-22.6, -21.9], d3: [-11.5, -21.7], rackW: [-21.2, -14.5], rackN: [-14.8, -21.7]
   };
   var WE = [
     ['sDoor', 'sBack'], ['sBack', 'sN0'], ['sN0', 'sN1'], ['sN1', 'sN2'],
@@ -2459,8 +2650,8 @@
     ['sDoor', 'v1'], ['v1', 'v2'], ['v2', 'v3'], ['v2', 'v4'], ['v1', 'v5'], ['v3', 'w1'], ['w1', 'w2'], ['w2', 'w3'],
     ['v3', 'vl'], ['v4', 'vl'], ['v5', 'h0'], ['h0', 'h1'], ['h1', 'e0'],
     ['e0', 'e1'], ['e1', 'e2'], ['e2', 'e3'], ['e3', 'e4'],
-    ['e1', 'm1'], ['m1', 'x1'], ['e2', 'm2'], ['m2', 'x2'], ['e3', 'm3'], ['m3', 'x3'],
-    ['x1', 'x2'], ['x2', 'x3'], ['x3', 'd2'], ['d2', 'd1'], ['d1', 'd3'], ['d3', 'e4']
+    ['e1', 'm1'], ['m1', 'x1'], ['e2', 'm2'], ['m2', 'rackW'], ['rackW', 'x2'], ['e3', 'm3'], ['m3', 'x3'],
+    ['x1', 'x2'], ['x2', 'x3'], ['x3', 'd2'], ['d2', 'd1'], ['d1', 'rackN'], ['rackN', 'd3'], ['d3', 'e4']
   ];
   var WN = Object.keys(WP), WIDX = {}, WADJ = [];
   WN.forEach(function (k, i) { WIDX[k] = i; WADJ.push([]); });
@@ -2512,28 +2703,39 @@
     while (n !== from) { path.unshift(n); n = prev[n]; }
     return path;
   }
-  function startHunt() {
-    if (G.hunt || G.over || CS.on || G.blackout || G.invHunt) return false;
-    var h = NS.makeHuman(Object.assign({}, IT_LOOK, { height: 2.2, eyeColor: 0xff1a12, glow: 0x220c0c }));
+  /* 声东击西：猎杀期间主动打开收音机 / 烘手机 / 微波炉，把不在直视内的巡查者引过去 */
+  function lureHunter(x, z, dur) {
+    var H = G.hunt;
+    if (!H || H.exec || H.state === 'chase' || H.state === 'drag' || H.state === 'sniff') return;
+    H.lure = { x: x, z: z, until: G.t + (dur || 8) };
+    H.retreat = false; H.wait = 0; H.state = 'search';
+    planTo(H, x, z);
+  }
+  function startHunt(final) {
+    if (G.hunt || G.over || CS.on || G.blackout || (G.invHunt && !final)) return false;
+    var df = curDiff();
+    var h = NS.makeHunter(2.2);
     var sx = -16.5, sz = -14.5;
-    if (inWorld(P.x, P.z) && !inWarehouse(P.x, P.z)) { sx = -9.85; sz = -14.5; }     // 玩家在卖场：从仓库门口进来
+    if (final) { sx = WP.e2[0]; sz = WP.e2[1]; }
+    else if (inWorld(P.x, P.z) && !inWarehouse(P.x, P.z)) { sx = -9.85; sz = -14.5; }     // 玩家在卖场：从仓库门口进来
     else if (inWarehouse(P.x, P.z)) {                                               // 玩家在仓库：从离他最远的角落出发
       var cands = [[-16.5, -14.5], [-9.85, -20.6], [-23.1, -17.9], [-16.5, -21.7], [-23.1, -11.1]], far = -1;
       cands.forEach(function (c) { var d = Math.pow(c[0] - P.x, 2) + Math.pow(c[1] - P.z, 2); if (d > far) { far = d; sx = c[0]; sz = c[1]; } });
     }
     h.group.position.set(sx, 0, sz); scene.add(h.group);
-    if (h.mouth) { h.mouth.scale.set(0.5, 0.12, 1); h.mouth.visible = true; }
     G.hunt = {
       h: h, state: 'patrol', path: [], cur: nearestNode(sx, sz), wait: 0, repath: 0, lost: 0,
-      sawHide: false, exec: null, dur: 28 + Math.random() * 7, t: 0, step: 0, near: 0, cx: sx, cz: sz
+      sawHide: false, exec: null, dur: final ? Infinity : df.huntMin + Math.random() * df.huntVar, t: 0, step: 0,
+      final: !!final, warning: final ? 3 : df.warn, heardReg: 0, sniffT: 0, breathGap: 0, checkedHide: null,
+      lure: null, blinkT: 0.45, blinkOff: 0
     };
     removeWander(); G.wanderNext = 1e9;
     closePanels(true);
     G.doorOpen = false;
     G.hunt.radio = A.radioPlaying();
-    syncAmbience(); A.radioOff(); A.drone(9); A.setDread(0); A.breath(1.2); A.staticBurst(0.5);
-    flicker(1.6); G.shake = 0.8; glitch(0.9);
-    flash('rgba(120,0,0,0.55)', 700);
+    syncAmbience(); A.radioOff(); W.radioDial.color.setHex(0x1a1a1a); A.drone(9); A.setDread(0); A.breath(1.2); A.staticBurst(0.5);
+    if (final) { planNode(G.hunt, WIDX.reg); refreshKeys(); return true; }
+    flicker(0.75); G.shake = 0.3;
     sub(S.hint.hunt);
     schedule(2.2, function () { if (G.hunt) A.slam(1, rearPan()); });
     refreshKeys();
@@ -2542,12 +2744,13 @@
   function endHunt() {
     var H = G.hunt; if (!H || H.exec) return;
     scene.remove(H.h.group); G.hunt = null;
+    showBreath(false);
     G.dread = 25; G.dreadStage = 1;
     G.floorHold = G.min + 45; G.compStop = false; G.compT = 12;
     G.wanderNext = G.min + 20;
     if (G.blackoutPending) blackout();
     else { flicker(0.8); drawRegIdle(); }
-    if (H.radio) A.radioOn(G.cold ? 'eerie' : 'mellow');
+    if (H.radio && !A.radioPlaying()) { A.radioOn(G.cold ? 'eerie' : 'mellow'); W.radioDial.color.setHex(0xff5533); }
     syncAmbience(); A.setDread(0.3);
     refreshKeys();
   }
@@ -2598,84 +2801,135 @@
     }
     return false;
   }
+  var HIDE_NODES = ['reg', 'rackW', 'rackN', 'vl', 'w3'];
+  function inspectCover(H) {
+    var h = G.hide, p = H.h.group.position;
+    if (!h || H.checkedHide === h || h.node !== WN[H.cur] || Math.hypot(p.x - h.fx, p.z - h.fz) > 2.8) return false;
+    H.state = 'sniff'; H.sniffT = 0; H.breathGap = 0; H.checkedHide = h;
+    H.h.group.rotation.y = Math.atan2(h.fx - p.x, h.fz - p.z);
+    A.sniff(panOf(p.x, p.z));
+    G.shake = Math.max(G.shake, 0.15);
+    showBreath(true);
+    return true;
+  }
+  function dragFromCover(H) {
+    H.state = 'drag'; H.dragWait = 0; H.h.head.rotation.y = 0;
+    planNode(H, WIDX[G.hide.node]);
+    sub(S.hint.exposed);
+    var p = H.h.group.position;
+    A.slam(0.9, panOf(p.x, p.z)); G.shake = 0.5;
+    showBreath(false);
+  }
+  function retreatFromCover(H, inspected) {
+    H.state = 'patrol'; H.h.head.rotation.y = 0; H.wait = 0;
+    if (H.final) { H.retreat = true; planNode(H, inspected ? WIDX.sN1 : WIDX.sN0); }
+    else pickPatrol(H, true);
+  }
+  function chooseSearch(H) {
+    var p = H.lastSeen || H.h.group.position;
+    var options = HIDE_NODES.slice().sort(function (a, b) {
+      return Math.hypot(WP[a][0] - p.x, WP[a][1] - p.z) - Math.hypot(WP[b][0] - p.x, WP[b][1] - p.z);
+    });
+    if (H.checkedHide) options = options.filter(function (n) { return n !== H.checkedHide.node; });
+    planNode(H, WIDX[Math.random() < 0.72 ? options[0] : pick(options.slice(0, 3))]);
+  }
   function updateHunt(dt) {
     var H = G.hunt; if (!H) return;
     if (H.exec) { updateExec(H, dt); return; }
     H.t += dt;
-    var pos = H.h.group.position, d = Math.sqrt(Math.pow(pos.x - P.x, 2) + Math.pow(pos.z - P.z, 2));
-    // 靠近门时自己把门推开
+    var pos = H.h.group.position, d = Math.hypot(pos.x - P.x, pos.z - P.z);
+    var h = G.hide;
+    if (h) showBreath(H.state === 'sniff');
+    if (H.checkedHide && Math.hypot(pos.x - H.checkedHide.fx, pos.z - H.checkedHide.fz) > 4.8) H.checkedHide = null;
+    var df = curDiff(), spMul = df.speed;
+    if (H.t < H.warning) { H.h.group.visible = false; return; }
+    /* 恐鬼症式接触不良频闪 + 压迫歪头微抽搐 */
+    H.blinkT -= dt;
+    if (H.blinkOff > 0) {
+      H.blinkOff -= dt;
+      H.h.group.visible = H.blinkOff <= 0;
+    } else if (H.blinkT <= 0) {
+      H.blinkOff = 0.06 + Math.random() * 0.06;
+      H.blinkT = (H.state === 'chase' ? 0.35 : 0.65) + Math.random() * 0.45;
+      H.h.group.visible = false;
+    } else H.h.group.visible = true;
+    H.h.head.rotation.z = 0.34 + Math.sin(G.t * 17) * (H.state === 'chase' ? 0.09 : 0.03);
     openDoorsNear(H);
-    // 感知：手电开着 → 16 米；关着 → 5 米；玩家在跑 → 9 米；被直视 1.5 米
-    var hear = G.running ? 9 : (G.flashOn ? 16 : 5);
-    var sees = d < hear && !G.hide && clearWalk(pos.x, pos.z, P.x, P.z, 0.04);
+    var hear = G.flashOn ? df.flashHear : (G.running ? 9 : (G.crouch ? 2.6 : 5));
+    var visible = !h && d < hear && clearWalk(pos.x, pos.z, P.x, P.z, 0.04);
+    if (visible && d < (H.final ? 1.1 : 1.05)) { execute(); return; }
+    var sees = visible && (!H.retreat || G.flashOn || G.running);
     if (sees) {
-      H.lost = 0;
+      H.lastSeen = { x: P.x, z: P.z }; H.lost = 0; H.retreat = false; H.lure = null;
       if (H.state !== 'chase') { H.state = 'chase'; H.repath = 0; H.path = []; H.wait = 0; H.h.head.rotation.y = 0; A.slam(0.8, panOf(pos.x, pos.z)); }
-    }
-    else H.lost += dt;
-    // 被抓
-    if (!G.hide && d < 1.05 && clearWalk(pos.x, pos.z, P.x, P.z, 0.04)) { execute(); return; }
-    if (G.hide) {
-      var h = G.hide;
-      if (!H.sawHide && G.flashOn && Math.hypot(pos.x - h.fx, pos.z - h.fz) < 6 &&
-        clearWalk(pos.x, pos.z, h.fx, h.fz, 0.04)) H.sawHide = true;
-      if (H.sawHide && H.state !== 'drag') {
-        H.state = 'drag'; H.dragWait = 0;
-        H.h.head.rotation.y = 0;
-        planNode(H, h.kind === 'locker' ? WIDX.vl : WIDX.w3);
-        A.slam(0.9, panOf(pos.x, pos.z)); G.shake = 0.5;
+    } else H.lost += dt;
+    if (h) {
+      var nearCover = Math.hypot(pos.x - h.fx, pos.z - h.fz);
+      if (H.state !== 'drag' && (H.sawHide || (G.flashOn && nearCover < 2.8 && clearWalk(pos.x, pos.z, h.fx, h.fz, 0.04)))) dragFromCover(H);
+      if (H.state === 'sniff') {
+        NS.idleHuman(H.h, dt);
+        H.sniffT += dt;
+        H.h.head.rotation.y = Math.sin(G.t * 2) * 0.27;
+        if (H.sniffT > df.sniffGrace) H.breathGap = keys.Space ? 0 : H.breathGap + dt;
+        if (G.breathSpent || H.breathGap >= 0.18) dragFromCover(H);
+        else if (H.sniffT >= 3.5) { retreatFromCover(H, true); showBreath(false); }
+        return;
       }
       if (H.state === 'drag') {
-        var door = WP[WN[H.cur]];
-        if (moveAlong(H, 3.35, dt) &&
-          (h.kind !== 'locker' || huntStep(H, door[0], h.fz, 2.2, dt))) {
-          if (Math.hypot(pos.x - h.fx, pos.z - h.fz) < 0.7) {
-            if (!H.dragWait) A.slam(0.8, panOf(pos.x, pos.z));
-            H.dragWait += dt;
-            if (H.dragWait > 0.95) { execute(); return; }
-          }
+        var door = WP[h.node];
+        if (moveAlong(H, 3.35 * spMul, dt) && (h.kind !== 'locker' || huntStep(H, door[0], h.fz, 2.2 * spMul, dt))) {
+          if (!H.dragWait) A.slam(0.8, panOf(pos.x, pos.z));
+          H.dragWait += dt;
+          if (H.dragWait > 0.95) { execute(); return; }
         }
         if (H.t > H.dur + 12 && !H.dragWait) endHunt();
         return;
       }
     }
     if (H.state === 'chase') {
-      H.repath -= dt;
-      if (H.repath <= 0) {
-        H.repath = 0.35;
-        var to = G.hide ? (G.hide.kind === 'locker' ? WIDX.vl : WIDX.w3) : nearestNode(P.x, P.z);
-        if (!G.hide && clearWalk(pos.x, pos.z, P.x, P.z, 0.29)) H.path = [];
-        else if (!H.path.length || to !== H.cur) planNode(H, to);
-      }
-      if (H.path.length) moveAlong(H, 3.35, dt);
-      else if (!G.hide && d > 0.8 && clearWalk(pos.x, pos.z, P.x, P.z, 0.28)) huntStep(H, P.x, P.z, 3.35, dt);
-      else NS.idleHuman(H.h, dt);
-      if (!sees && H.lost > 5) { H.state = 'search'; H.wait = 0; H.path = []; }
-    } else if (H.state === 'search') {
-      // 跟丢了：去"它觉得你可能躲着"的地方（储物柜前 / 隔间门外）转一圈
-      if (H.wait > 0) {
-        NS.idleHuman(H.h, dt);
-        H.wait -= dt; H.h.head.rotation.y = Math.sin(G.t * 2.4) * 0.9;
-        if (H.wait <= 0) { H.h.head.rotation.y = 0; H.state = 'patrol'; pickPatrol(H, false); }
+      if (!sees && H.final && G.t < H.heardReg) {
+        H.state = 'patrol'; H.wait = 0; planNode(H, WIDX.reg);
+      } else if (!sees && H.lost > (H.final ? 1.1 : 3)) {
+        H.state = 'search'; H.wait = 0; chooseSearch(H);
       } else {
-        if (!H.path.length) {
-          var where = Math.random() < 0.6 ? (Math.random() < 0.5 ? 'vl' : 'w3') : pick(WN);
-          planNode(H, WIDX[where]);
+        var tx = H.lastSeen ? H.lastSeen.x : P.x, tz = H.lastSeen ? H.lastSeen.z : P.z;
+        H.repath -= dt;
+        if (H.repath <= 0) {
+          H.repath = 0.35;
+          if (clearWalk(pos.x, pos.z, tx, tz, 0.29)) H.path = [];
+          else {
+            var to = nearestNode(tx, tz);
+            if (!H.path.length || to !== H.cur) planNode(H, to);
+          }
         }
-        if (moveAlong(H, 2.5, dt)) {
-          H.wait = 2 + Math.random();
-          // 你就躲在它面前那道门后面：贴门呼吸声，心跳拉满
-          if (G.hide && Math.hypot(pos.x - G.hide.fx, pos.z - G.hide.fz) < 2) { A.breath(1.6, panOf(pos.x, pos.z)); G.shake = Math.max(G.shake, 0.1); }
-        }
+        if (H.path.length) moveAlong(H, 3.35 * spMul, dt);
+        else huntStep(H, tx, tz, 3.35 * spMul, dt);
       }
+    } else if (H.wait > 0) {
+      NS.idleHuman(H.h, dt); H.wait = Math.max(0, H.wait - dt);
+      H.h.head.rotation.y = Math.sin(G.t * 1.7) * 0.7;
     } else {
-      if (H.wait > 0) {
-        NS.idleHuman(H.h, dt);
-        H.wait -= dt; H.h.head.rotation.y = Math.sin(G.t * 1.7) * 0.7;
-        if (H.wait <= 0) { H.h.head.rotation.y = 0; pickPatrol(H, false); }
-      } else if (moveAlong(H, 2.1, dt)) {
-        if (Math.random() < 0.35) H.wait = 0.8 + Math.random() * 1.4;
-        else pickPatrol(H, false);
+      H.h.head.rotation.y = 0;
+      if (H.lure && G.t >= H.lure.until) H.lure = null;
+      if (!H.lure && H.final && !H.retreat && G.t < H.heardReg && H.cur !== WIDX.reg) { H.state = 'patrol'; planNode(H, WIDX.reg); }
+      if (moveAlong(H, (H.final ? 2.75 : H.state === 'search' ? 2.5 : 2.1) * spMul, dt)) {
+        if (inspectCover(H)) return;
+        if (H.lure) { H.lure = null; H.wait = 2.4; return; }
+        if (H.final) {
+          if (H.cur === WIDX.reg) retreatFromCover(H);
+          else {
+            H.retreat = false;
+            var acrossStore = H.cur === WIDX.sN0 || H.cur === WIDX.sN1;
+            planNode(H, acrossStore && G.t >= H.heardReg ? WIDX.a1s : WIDX.reg);
+            H.wait = 0.8;
+          }
+        } else if (H.state === 'search') {
+          H.state = 'patrol'; pickPatrol(H, false); H.wait = 1.5;
+        } else if (Math.random() < 0.45) {
+          H.state = 'search'; chooseSearch(H);
+        } else {
+          pickPatrol(H, false); H.wait = 0.8;
+        }
       }
     }
     if (H.t > H.dur && !sees) endHunt();
@@ -2686,41 +2940,38 @@
       var kind = G.hide.kind;
       leaveHide();
       if (kind === 'locker') P.x += 0.22;
-      else P.z -= 0.28;
+      else if (kind === 'stall') P.z -= 0.28;
       H.state = 'drag';
     }
     var pos = H.h.group.position, dx = pos.x - P.x, dz = pos.z - P.z;
     var dir = Math.hypot(dx, dz) > 0.01 ? Math.atan2(-dx, -dz) : P.yaw;
-    var tx = P.x - Math.sin(dir) * 0.48, tz = P.z - Math.cos(dir) * 0.48;
-    if (!clearWalk(pos.x, pos.z, tx, tz, 0.21)) { tx = pos.x; tz = pos.z; }
-    H.exec = { t: 0, fx: false, x: tx, z: tz, yaw: dir };
+    H.h.group.visible = true;
+    H.exec = { t: 0, punched: false, yaw: dir };
     closePanels(true);
-    A.scream(); G.shake = 1.6; glitch(1.2);
-    flash('rgba(120,0,0,0.5)', 300);
+    G.flashOn = false;
+    A.thump(); A.breath(1.05, panOf(pos.x, pos.z)); A.staticBurst(0.65);
     $('prompt').style.opacity = 0;
+    $('static').style.opacity = 0.42;
+    $('grab-hands').classList.add('on');
+    $('fade').style.opacity = 1;
   }
   function updateExec(H, dt) {
-    var e = H.exec, pos = H.h.group.position;
+    var e = H.exec;
     e.t += dt;
-    pos.x += (e.x - pos.x) * Math.min(1, dt * 9); pos.z += (e.z - pos.z) * Math.min(1, dt * 9);
     NS.idleHuman(H.h, dt);
     H.h.group.rotation.y = e.yaw;
-    H.h.head.rotation.z = Math.sin(e.t * 38) * 0.28;
-    if (H.h.mouth) { H.h.mouth.scale.y = 1 + e.t * 16; H.h.mouth.scale.x = 1 + e.t * 3; }
-    // 镜头被拧过去，直直对着它的脸
-    var dx = pos.x - P.x, dz = pos.z - P.z, dd = Math.sqrt(dx * dx + dz * dz) || 1;
-    P.yaw += angDiff(e.yaw, P.yaw) * Math.min(1, dt * 14);
-    H.h.head.getWorldPosition(_v);
-    var wp = Math.atan2(_v.y - EYE, dd);
-    P.pitch += (clamp(wp, -0.6, 0.9) - P.pitch) * Math.min(1, dt * 14);
-    G.shake = Math.max(G.shake, 0.45);
-    if (e.t > 0.55 && !e.fx) { e.fx = true; A.staticBurst(0.9); flash('rgba(150,0,0,0.8)', 900); $('static').style.opacity = 0.8; }
-    if (e.t > 1.4) die();
+    H.h.armR.rotation.x = -Math.min(1.5, e.t * 4);
+    P.pitch += (-0.7 - P.pitch) * Math.min(1, dt * 5);
+    if (e.t >= 1.25 && !e.punched) { e.punched = true; A.punchCard(); }
+    if (e.t >= 1.85) die();
   }
   function cpClock(min) { var h = Math.floor(min / 60), m = Math.floor(min % 60); return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m; }
   function die() {
     G.over = true;
-    A.setHeart(0); A.setPant(0); A.setAmbLevel(0.0001);
+    A.setHeart(0); A.setPant(0); A.radioOff(); W.radioDial.color.setHex(0x1a1a1a); A.setAmbLevel(0.0001); showBreath(false);
+    if (G.waterNode) { G.waterNode.stop(); G.waterNode = null; }
+    document.body.classList.remove('tired');
+    $('grab-hands').classList.remove('on'); $('static').style.opacity = 0;
     if (document.exitPointerLock) document.exitPointerLock();
     $('hud').style.opacity = 0;
     $('dead-time').textContent = clockStr() + '　·　' + (G.cp ? '从 ' + cpClock(G.cp.min) + ' 的存档点重新开始' : '重新开始这一段夜班');
@@ -2730,12 +2981,14 @@
   /* ================= 检查点：每个整点存一次，被抓后从最近一次重来 ================= */
   function snapshot() {
     return {
-      v: 3, t: G.t, min: G.min, si: G.si, notice: G.notice, violations: G.violations.slice(),
+      v: 3, timeline: 2, t: G.t, min: G.min, si: G.si, notice: G.notice, violations: G.violations.slice(),
       routineDone: G.routineDone, sales: G.sales, notesRead: G.notesRead, noteSeen: G.noteSeen.slice(), flags: JSON.parse(JSON.stringify(G.flags)),
       rearState: G.rearState, carrying: G.carrying, hasMop: G.hasMop, lightsOff: G.lightsOff,
       restLight: G.restLight, doorOpen: G.doorOpen, flashOn: G.flashOn,
-      cctvRed: G.cctvRed, cctvHaunt: G.cctvHaunt, cctvLate: G.cctvLate, fifthCounted: !!G.fifthCounted,
-      countStarted: G.countStarted, counted: counted, cold: G.cold, gate: G.gate, fifthSeen: G.fifthSeen, viaRear: G.viaRear,
+      cctvRed: G.cctvRed, cctvLate: G.cctvLate, cams: W.camHeads.map(function (ch) { return ch.i; }),
+      crouch: G.crouchToggle, fifthCounted: !!G.fifthCounted,
+      countStarted: G.countStarted, counted: counted, cold: G.cold, gate: G.gate, fifthSeen: G.fifthSeen,
+      viaRear: G.viaRear, keyPlaced: G.keyPlaced,
       whDead: JSON.parse(JSON.stringify(G.whDead)), slipRead: !!G.slipRead, chatN: G.chatN || 0, fakeDone: G.fakeDone,
       tasks: tasks.filter(function (t) { return !t.fake; }).map(function (t) { return { id: t.id, text: t.text, done: t.done, warn: t.warn }; }),
       msgs: msgs.map(function (m) { return { from: m.from, text: m.text, time: m.time, sys: m.sys, unknown: m.unknown }; }),
@@ -2749,7 +3002,7 @@
       mann: MANN.filter(function (m) { return !m.fifth; }).map(function (m) {
         return { x: m.h.group.position.x, z: m.h.group.position.z, counted: m.counted, i: m.i };
       }),
-      fifth: G.fifth ? { x: G.fifth.ipos.x, z: G.fifth.ipos.z, step: G.fifth.step } : null
+      fifth: G.fifth ? { x: G.fifth.ipos.x, z: G.fifth.ipos.z, step: G.fifth.step, spent: !!G.fifth.spent } : null
     };
   }
   function takeCheckpoint() {
@@ -2772,9 +3025,9 @@
     });
     if (G.fifth) {
       delInt(G.fifth.interaction);
-      W.colliders.splice(W.colliders.indexOf(G.fifth.col), 1);
-      MANN_COLS.splice(MANN_COLS.indexOf(G.fifth.col), 1);
-      MANN.splice(MANN.indexOf(G.fifth), 1);
+      var ci = W.colliders.indexOf(G.fifth.col); if (ci >= 0) W.colliders.splice(ci, 1);
+      var mci = MANN_COLS.indexOf(G.fifth.col); if (mci >= 0) MANN_COLS.splice(mci, 1);
+      var mi = MANN.indexOf(G.fifth); if (mi >= 0) MANN.splice(mi, 1);
     }
     peek = null; cctvFig.group.visible = false;
     if (G.waterNode) G.waterNode.stop();
@@ -2786,11 +3039,12 @@
     CS.on = false; CS.onDone = null; keys = {}; holdTarget = null; holdT = 0;
     ['bars', 'cs-skip', 'start', 'pause', 'dead', 'ending', 'slit'].forEach(function (id) { $(id).style.display = 'none'; });
     ['static', 'flash', 'prompt', 'sub', 'fade', 'cs-sub'].forEach(function (id) { $(id).style.opacity = 0; });
+    $('grab-hands').classList.remove('on');
     $('hud').style.opacity = 1; $('toasts').replaceChildren();
     flickT = fxT = 0;
     A.radioOff(); A.setHeart(0); A.setPant(0); A.setDread(0);
     G.t = c.t; G.min = c.min; G.si = c.si;
-    if (c.v < 3) {
+    if (c.timeline !== 2) {
       G.si = 0;
       while (G.si < SCRIPT.length && SCRIPT[G.si][0] <= c.min) G.si++;
     }
@@ -2802,8 +3056,13 @@
     W.mirror.watch = W.mirror.holdUntil = 0;
     G.rearState = c.rearState; G.carrying = c.carrying; G.hasMop = c.hasMop; G.lightsOff = c.lightsOff;
     G.restLight = c.restLight; G.doorOpen = c.doorOpen; G.flashOn = c.flashOn;
-    G.cctvRed = c.cctvRed; G.cctvHaunt = c.cctvHaunt; G.cctvLate = c.cctvLate; G.fifthCounted = c.fifthCounted;
+    G.cctvRed = c.cctvRed; G.cctvLate = c.cctvLate; G.fifthCounted = c.fifthCounted;
+    W.cctvAlarm.visible = false;
+    W.camHeads.forEach(function (ch, i) { W.setCam(i, c.cams && c.cams[i] === 1 ? 1 : 0); });
+    G.crouchToggle = !!c.crouch; showBreath(false);
     G.countStarted = c.countStarted; counted = c.counted; G.cold = c.cold; G.gate = c.gate; G.fifthSeen = c.fifthSeen; G.viaRear = c.viaRear;
+    G.keyPlaced = c.keyPlaced === undefined ? !!c.viaRear : !!c.keyPlaced;
+    shiftKey.visible = frontWatcher.group.visible = G.keyPlaced;
     G.whDead = Object.assign({}, c.whDead); G.slipRead = c.slipRead; G.chatN = c.chatN; G.fakeDone = c.fakeDone;
     tasks.length = 0; c.tasks.forEach(function (t) { tasks.push(Object.assign({}, t)); });
     msgs.length = 0; c.msgs.forEach(function (m) { msgs.push(Object.assign({}, m)); });
@@ -2840,7 +3099,7 @@
     });
     if (c.fifth) {
       G.fifth = addMannequin([[c.fifth.x, c.fifth.z]], false, true);
-      G.fifth.born = G.t; G.fifth.step = c.fifth.step; poseFifth(G.fifth);
+      G.fifth.born = G.t; G.fifth.step = c.fifth.step; G.fifth.spent = !!c.fifth.spent; poseFifth(G.fifth);
     }
     W.radioDial.color.setHex(0x1a1a1a);
     if (c.W.radio) { A.radioOn(c.cold ? 'eerie' : 'mellow'); W.radioDial.color.setHex(0xff5533); }
@@ -2916,6 +3175,12 @@
     updateFifth(dt);
     updateEyes(dt);
     updateOutside(dt);
+    if (frontWatcher.group.visible) {
+      NS.idleHuman(frontWatcher, dt);
+      var fp = frontWatcher.group.position;
+      var fRel = angDiff(Math.atan2(P.x - fp.x, P.z - fp.z), frontWatcher.group.rotation.y);
+      frontWatcher.head.rotation.y += (clamp(fRel, -0.75, 0.75) - frontWatcher.head.rotation.y) * Math.min(1, dt * 2.5);
+    }
     updateDoors(dt);
     updateLights(dt);
     updateProps(dt);
@@ -2924,27 +3189,31 @@
     updateInteract(dt);
     updateCCTV(dt);
     updateCat(dt);
+    updateBreath(dt);
     updateHunt(dt);
     updateHeart();
+    updateSpatialAudio(dt);
   }
 
   function render() {
     renderer.getSize(renderSize);
     var w = renderSize.x, h = renderSize.y;
     if (G.cctvOpen) {
-      var hw = Math.floor(w / 2), hh = Math.floor(h / 2);
+      var hw = Math.floor(w / 2), hh = Math.floor(h / 2), channel = G.cctvChannel;
       renderer.setScissorTest(true);
       renderer.autoClear = false;
       renderer.setViewport(0, 0, w, h); renderer.setScissor(0, 0, w, h); renderer.clear();
       var heads = W.camHeads || [];                 // 探头自己的模型不能挡在镜头前
       for (var j = 0; j < heads.length; j++) heads[j].g.visible = false;
-      for (var i = 0; i < 4; i++) {
-        var x = (i % 2) * hw, y = i < 2 ? hh : 0;
-        var c = W.cams[i];
-        c.aspect = hw / hh; c.updateProjectionMatrix();
-        renderer.setViewport(x, y, hw, hh); renderer.setScissor(x, y, hw, hh);
+      for (var i = channel ? channel - 1 : 0; i < (channel || 4); i++) {
+        var x = channel ? 0 : (i % 2) * hw, y = channel || i >= 2 ? 0 : hh;
+        var vw = channel ? w : (x ? w - hw : hw), vh = channel ? h : (y ? h - hh : hh);
+        var scare = i === 0 && G.t < G.cctvScareUntil;
+        var c = scare ? cctvScareCamera : W.cams[i];
+        if (c.aspect !== vw / vh) { c.aspect = vw / vh; c.updateProjectionMatrix(); }
+        renderer.setViewport(x, y, vw, vh); renderer.setScissor(x, y, vw, vh);
         cctvPlayer.group.visible = i === 0;
-        cctvFig.group.visible = i === 0 && G.cctvShadow;
+        cctvFig.group.visible = i === 0 && (scare || (G.cctvShadow && !G.cctvForbiddenView));
         renderer.render(scene, c);
       }
       cctvPlayer.group.visible = cctvFig.group.visible = false;
@@ -2958,12 +3227,21 @@
   }
 
   var renderSize = new THREE.Vector2();
-  var last = performance.now(), SPEED = 1;
+  var last = performance.now(), SPEED = 1, menuT = 0;
+  var steadyMenu = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function updateMenu(dt) {
+    if (!steadyMenu) menuT += dt;
+    camera.position.set(-6.6 + Math.sin(menuT * 0.24) * 0.18, 2.0, 12.9);
+    camera.lookAt(-7.0 + Math.sin(menuT * 0.19) * 0.12, 2.05, 6);
+    camera.updateMatrixWorld();
+  }
   function loop(now) {
     requestAnimationFrame(loop);
     var raw = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
     if (CS.on) updateCutscene(raw);
-    else if (G.started && !G.paused && !G.over) update(raw * SPEED);
+    else if (!G.started) updateMenu(raw);
+    else if (!G.paused && !G.over) update(raw * SPEED);
+    W.updateWeather(steadyMenu && !G.started ? 0 : raw, !powerOut() && !G.lightsOff);
     render();
   }
 
@@ -2974,6 +3252,7 @@
   }
   function pauseGame(on) {
     G.paused = on; $('pause').style.display = on ? 'flex' : 'none';
+    if (on) { A.breathRing(0); $('resumebtn').focus({ preventScroll: true }); }
     keys = {}; dragging = false; refreshKeys();
   }
   function onKey(code) {
@@ -2983,8 +3262,13 @@
     }
     if (!G.started || G.over) return;
     if (code === 'F11') {
-      if (document.fullscreenElement) document.exitFullscreen();
-      else { try { document.documentElement.requestFullscreen(); } catch (e) { } }
+      if (window.NS_DESKTOP && window.NS_DESKTOP.toggleFullscreen) {
+        window.NS_DESKTOP.toggleFullscreen();
+      } else if (document.fullscreenElement) {
+        document.exitFullscreen();
+      } else {
+        try { document.documentElement.requestFullscreen(); } catch (e) { }
+      }
       return;
     }
     if (code === 'KeyM') { A.toggleMute(); return; }
@@ -3000,13 +3284,23 @@
       if (!G.flashOn) peekMsg('fl');
       return;
     }
-    if (G.hide) { if (code === 'KeyF' || code === 'KeyE' || code === 'Space') leaveHide(); return; }
+    if (G.hide) { if (code === 'KeyF') leaveHide(); return; }
     if (G.receiptOpen) { if (code === 'KeyE' || code === 'KeyF' || code === 'Space') closeReceipt(); return; }
     if (G.noteOpen) { if (code === 'KeyE' || code === 'KeyF' || code === 'Space') { closeNote(); A.paper(); } return; }
+    if (G.cctvOpen) {
+      if (code === 'KeyE') closeCCTV();
+      else if (/^(Digit|Numpad)[0-4]$/.test(code)) selectCCTV(Number(code.slice(-1)));
+      else if (G.cctvChannel && (code === 'KeyA' || code === 'KeyD' || code === 'KeyR')) {
+        var ch = W.camHeads[G.cctvChannel - 1];
+        G.cctvScareUntil = 0;
+        W.setCam(ch.idx, (ch.i + 1) % 2); A.servo();
+      }
+      return;
+    }
     if (code === 'KeyH') { toggleRules(); return; }
     if (code === 'KeyQ') { togglePhone(); return; }
-    if (G.cctvOpen) { if (code === 'KeyE' || code === 'Escape') closeCCTV(); return; }
     if (G.phoneOpen || G.rulesOpen) return;
+    if (code === 'KeyC') { G.crouchToggle = !G.crouchToggle; return; }
     if (code === 'KeyE') {
       var t = findTarget('E');
       if (t && !(t.hold && t.hold() > 0)) t.act();
@@ -3016,7 +3310,11 @@
     }
   }
   window.addEventListener('keydown', function (e) {
-    if (e.code === 'Tab' || e.code === 'Space' || e.code.indexOf('Arrow') === 0) e.preventDefault();
+    var playing = G.started && !G.paused && !G.over;
+    if (CS.on && /^(KeyE|Space|Enter|Escape)$/.test(e.code)) e.preventDefault();
+    if (!playing && !CS.on && e.code !== 'Escape') return;
+    if (playing && (e.code === 'Tab' || e.code === 'Space' || e.code.indexOf('Arrow') === 0 ||
+      (e.ctrlKey && /^(Key[WASD]|Control)/.test(e.code)))) e.preventDefault();
     var first = !keys[e.code];
     keys[e.code] = true;
     if (first) onKey(e.code);
@@ -3072,7 +3370,16 @@
     if (closePanels(false)) return;
     if (hadLock && G.started && !G.over && !CS.on) pauseGame(true);
   });
-  $('pause').addEventListener('click', function () { pauseGame(false); lock(); });
+  $('resumebtn').addEventListener('click', function () { pauseGame(false); lock(); });
+  if (window.NS_DESKTOP && window.NS_DESKTOP.isExe) {
+    document.body.classList.add('desktop-app');
+    Array.prototype.forEach.call(document.querySelectorAll('.desktop-fs-btn'), function (btn) {
+      btn.addEventListener('click', function () { window.NS_DESKTOP.toggleFullscreen(); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.desktop-exit-btn'), function (btn) {
+      btn.addEventListener('click', function () { window.NS_DESKTOP.exit(); });
+    });
+  }
   bindSettings();
   fit();
   window.addEventListener('resize', fit);
@@ -3098,7 +3405,10 @@
     window.focus(); lock();
     if (APP) { try { document.documentElement.requestFullscreen(); } catch (e) { } }
     if (!restoreSavedRun()) {
-      cutscene(INTRO, function () { $('hud').style.opacity = 1; G.cp = snapshot(); });
+      cutscene(INTRO, function () {
+        P.yaw = Math.atan2(-4, -4.1); P.pitch = -0.045;
+        $('hud').style.opacity = 1; G.cp = snapshot();
+      });
     }
   });
   function restartShift() { location.assign(location.href.split(/[?#]/)[0] + location.hash); }
@@ -3137,12 +3447,13 @@
   })();
 
   renderTasks();
+  $('fade').style.opacity = 0;
   if (cpParam === '1' && restoreSavedRun()) {
     function resumeSavedAudio() {
       window.removeEventListener('keydown', resumeSavedAudio, true);
       window.removeEventListener('pointerdown', resumeSavedAudio, true);
-      A.init(); syncAmbience();
-      if (G.cp.W.radio) A.radioOn(G.cold ? 'eerie' : 'mellow');
+      A.init(); A.resume(); syncAmbience();
+      if (G.cp && G.cp.W && G.cp.W.radio) { A.radioOn(G.cold ? 'eerie' : 'mellow'); W.radioDial.color.setHex(0xff5533); }
       if (G.waterOn && !G.waterNode) G.waterNode = A.waterOn();
     }
     window.addEventListener('keydown', resumeSavedAudio, true);
@@ -3150,7 +3461,7 @@
   } else if (cpParam && cpParam !== '1') $('gobtn').textContent = '继续这一段夜班';
   /* 调试用：?shot=x,z,yaw,pitch 跳过开场直接站到指定位置（截图 / 检查画面用）
      可选：&t=分钟 跳到指定时间，&dread=0~100 设定恶意度，&hunt=1 直接触发猎杀，
-     &fake=1 插一条伪造待办，&hide=locker|stall 躲起来，&need=oden|micro 放一位有需求的顾客，
+     &fake=1 插一条伪造待办，&hide=locker|stall|counter|rack|rack2 躲起来，&need=oden|micro 放一位有需求的顾客，
      &cp=JSON 从存档点恢复，&gate=n 卡在第 n 道软节点，&fifth=1 / &fifthat=x,z / &count=1 / &noenv=1 / &tex=名称 / &pause=1 */
   (function () {
     var m = /[?&]shot=([-\d.,]+)/.exec(location.search);
@@ -3179,9 +3490,11 @@
     var fa = /[?&]fifthat=([-\d.,]+)/.exec(location.search);   // 调试：把第五具直接钉在某个位置
     if (fa) { var fv = fa[1].split(',').map(Number); G.fifth = addMannequin([fv], false, true); G.fifth.born = G.t; }
     if (/[?&]count=1/.test(location.search)) { addTask('count', '清点仓库的假人（0 / 4）'); schedule(0.8, function () { countMannequin(MANN[0]); }); }
+    var dfp = /[?&]diff=(easy|normal|hard)/.exec(location.search);
+    if (dfp) setDiff(dfp[1]);
     if (/[?&]hunt=1/.test(location.search)) startHunt();
     var hd = /[?&]hide=(\w+)/.exec(location.search);
-    if (hd) hideIn(hd[1] === 'stall' ? 'stall' : 'locker', 0);
+    if (hd) hideIn(hd[1] === 'rack2' ? 'rack' : hd[1], hd[1] === 'rack2' ? 1 : 0);
     if (/[?&]noenv=1/.test(location.search)) {   // 调试：关掉地砖的环境反射
       var fm = scene.getObjectByName('batch:floor');
       if (fm && fm.material) { fm.material.envMap = null; fm.material.needsUpdate = true; }
@@ -3203,10 +3516,10 @@
     CS: function () { return CS; }, cutscene: cutscene, MANN: MANN,
     collides: collides, inWorld: inWorld, inWarehouse: inWarehouse,
     SCRIPT: SCRIPT, GATES: GATES,
-    setDread: function (v) { G.dread = v; }, addDread: addDread,
+    setDread: function (v) { G.dread = v; }, addDread: addDread, setDiff: setDiff, lureHunter: lureHunter,
     startHunt: startHunt, endHunt: endHunt, execute: function () { if (G.hunt) execute(); },
     hideIn: hideIn, leaveHide: leaveHide, snapshot: snapshot, applyCheckpoint: applyCheckpoint,
-    schedule: schedule, WP: WP, WE: WE, graphBad: GRAPH_BAD, clearWalk: clearWalk,
+    schedule: schedule, WP: WP, WE: WE, graphBad: function () { return GRAPH_BAD.slice(); }, clearWalk: clearWalk,
     fakeHit: fakeHit, addFake: addFake, peek: peekMsg, omen: omen, TIMERS: TIMERS,
     update: update, render: render, press: function (c) { onKey(c); }, keys: function () { return keys; }, updateCutscene: updateCutscene,
     countMannequin: countMannequin, spawnFifth: spawnFifth, findPath: findPath, nearestNode: nearestNode,

@@ -346,8 +346,10 @@
     return T(c, { repeat: true, aniso: 4 });
   };
 
-  /* 商品包装图集：4×4 共 16 种包装，每个盒子随机取一格 */
+  /* 商品包装图集：4×4 共 16 种包装，共享单例贴图，实拍接管后卖场与独立掉落盒同步生效 */
+  var sharedProdTex = null;
   TEX.prod = function () {
+    if (sharedProdTex) return sharedProdTex;
     var w = 512, h = 512, c = mk(w, h), g = c.getContext('2d'), r = RNG(77), n = 4, s = w / n, i, k;
     var P = [
       ['#d9412f', '#f2e9d0', '#7a1f16'], ['#f2b01e', '#7a1f16', '#ffffff'], ['#2e8b57', '#f4f1de', '#1c4a30'], ['#e87a1e', '#2b2d42', '#fff3d6'],
@@ -371,7 +373,8 @@
       gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.18)'); gr.addColorStop(0.55, 'rgba(255,255,255,0)');
       g.fillStyle = gr; g.fillRect(x, y, s, s);
     }
-    return T(c, { aniso: 4 });
+    sharedProdTex = T(c, { aniso: 4 });
+    return sharedProdTex;
   };
   function cellRect(i) {
     var n = 4, s = 1 / n, cx = (i % n) * s, cy = Math.floor(i / n) * s, e = 2 / 512;
@@ -772,10 +775,12 @@
       case 'tile': m = phong({ map: t(), vertexColors: true, specular: 0x4a4a4a, shininess: 50 }, 0.08); break;
       case 'bathFloor': m = phong({ map: t(), vertexColors: true, specular: 0x3a3a3a, shininess: 40 }, 0.12); break;
       case 'metal': m = phong({ map: t(), vertexColors: true, specular: 0x6a6a6a, shininess: 46 }, 0.1); break;
+      case 'paintMetal': m = phong({ map: TEX.metal(), vertexColors: true, specular: 0x24282e, shininess: 22 }); break;
       case 'dark': m = phong({ map: t(), vertexColors: true, specular: 0x222222, shininess: 22 }); break;
       case 'lam': m = phong({ map: t(), vertexColors: true, specular: 0x1c1c1c, shininess: 18 }); break;
       case 'prod': m = phong({ map: t(), vertexColors: true, specular: 0x303030, shininess: 30 }, 0.06); break;
-      case 'card': m = phong({ map: t(), vertexColors: true }); break;
+      case 'card': case 'card1': case 'card2': case 'card3':
+        m = phong({ map: TEX.card(), vertexColors: true }); break;
       case 'tag': m = phong({ map: t(), vertexColors: true }); break;
       case 'asphalt': m = phong({ map: t(), vertexColors: true, specular: 0x0c0c0c, shininess: 8 }); break;
       case 'mat': m = phong({ map: t(), vertexColors: true }); break;
@@ -793,26 +798,35 @@
     if (BUMP[tag]) { m.bumpMap = m.map; m.bumpScale = BUMP[tag]; }
     var isWh = WHM.indexOf(m) >= 0;
     if (solo && m.vertexColors) { m = m.clone(); m.vertexColors = false; if (m.userData.env) ENV.push(m); if (isWh) WHM.push(m); }
+    if (NS.applyPhoto) NS.applyPhoto(tag, m);
+    if (tag === 'prod' && !solo && NS.patchRealProds) NS.patchRealProds(m.map);
     MATS[key] = m;
     return m;
   }
   NS.surf = {
     tex: TEX, mat: mat, cellRect: cellRect, envTex: null, whMats: WHM,
+    setEnvStrength: function (k) {
+      ENV.forEach(function (m) { m.reflectivity = m.userData.env * k; });
+    },
     /* 场景搭好之后，用场景本身渲染一张立方体环境图，给地砖/陶瓷这些光滑表面做反射 */
+    _envRT: null,
     bakeEnv: function (renderer, scene, x, y, z) {
       if (!renderer) return null;
       try {
+        var prevRT = NS.surf._envRT;
         var rt = new THREE.WebGLCubeRenderTarget(128);
         var cc = new THREE.CubeCamera(0.1, 60, rt);
         cc.position.set(x, y, z);
         scene.add(cc);
         cc.update(renderer, scene);
         scene.remove(cc);
+        NS.surf._envRT = rt;
         NS.surf.envTex = rt.texture;
         ENV.forEach(function (m) {
           m.envMap = rt.texture; m.combine = THREE.MixOperation;
           m.reflectivity = m.userData.env; m.needsUpdate = true;
         });
+        if (prevRT) prevRT.dispose();
         return rt.texture;
       } catch (e) { return null; }
     },
@@ -834,9 +848,10 @@
     wall: [1 / 8, 1 / 3.2], conc: [1 / 4, 1 / 3.2], floor: [1 / 2.4, 1 / 2.4], ceil: [1 / 2.4, 1 / 2.4],
     concFloor: [1 / 3, 1 / 3], tile: [1 / 1.2, 1 / 1.2], bathFloor: [1 / 1.2, 1 / 1.2], asphalt: [1 / 4, 1 / 4],
     metal: [1, 1], dark: [1, 1], lam: [1, 1], plain: [1, 1], gloss: [1, 1],
-    block: [1 / 2.4, 1 / 2.4], corr: [1 / 1.2, 1 / 2.4], rackB: [1 / 0.5, 1 / 2.4], rackO: [1 / 0.5, 1 / 2.4],
+    block: [1 / 1.5, 1 / 1.5], corr: [1 / 1.2, 1 / 2.4], rackB: [1 / 0.5, 1 / 2.4], rackO: [1 / 0.5, 1 / 2.4],
     rust: [1 / 0.6, 1 / 0.6], steel: [1, 1], shutter: [1 / 1.2, 1 / 1.2], pallet: [1 / 1.2, 1 / 1.2], wrap: [1 / 1.2, 1 / 1.2],
-    hazard: [1 / 0.4, 1 / 0.4], mesh: [1 / 0.5, 1 / 0.5], drum: [1, 1]
+    hazard: [1 / 0.4, 1 / 0.4], mesh: [1 / 0.5, 1 / 0.5], drum: [1, 1],
+    card1: [1, 1], card2: [1, 1], card3: [1, 1]
   };
   var FACE = [
     [[1, 0, 0], [1, -1, 1], [1, -1, -1], [1, 1, -1], [1, 1, 1]],
@@ -859,7 +874,10 @@
     var G = this.grp(tag), col = color.isColor ? color : new THREE.Color(color);
     var hx = w / 2, hy = h / 2, hz = d / 2, sc = UVS[tag] || UVS.plain, rect = null;
     if (tag === 'prod' && !uv) rect = cellRect((this.rnd() * 16) | 0);
-    else if (tag === 'card' && !uv) rect = [0, 0, 1, 1];
+    else if (tag === 'card' && !uv) {
+      tag = 'card' + (1 + ((this.rnd() * 3) | 0));
+      G = this.grp(tag); sc = UVS[tag] || UVS.plain; rect = [0, 0, 1, 1];
+    }
     else if (uv === 'fit') rect = [0, 0, 1, 1];
     else if (uv && uv.length === 4) rect = uv;
     for (var f = 0; f < 6; f++) {
