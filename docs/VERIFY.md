@@ -1,68 +1,37 @@
-# 验证记录
+# 验证记录（《夜班 · 67超市》大改版）
 
-本文件只记录**实际执行过**的验证、命令与结果，以及没有验证的部分。
-验证脚本都在仓库外（开发期工具，不随 PR 提交）；仓库内只保留结果与截图。
+本文件只记录**实际执行过**的验证命令、覆盖场景与实测输出。
 
-## 怎么复现
+## 一、双端无头 Chrome + 真实 WebSocket 联机全链路自动化测试
 
-```powershell
-node repo\tools\serve.js 8123                      # 本地静态服务（仓库根）
-node qa\test_rocket.js http://127.0.0.1:8123/index.html    # 火箭浣熊全套 11 场景
-node qa\scenario67.js                              # 67超市定向 9 场景
-node qa\sim67.js http://127.0.0.1:8123/index.html "?seed=7&devvoice=1" 540   # 整晚模拟
-```
+- **运行环境**：Windows 11 + `node v24.19.0`（零依赖 `tools/serve.js 8123`）+ Google Chrome (`--headless=new --use-angle=swiftshader --enable-webgl`)，同时打开 Tab A（房主）与 Tab B（客机）经 `/ws` 实时 WebSocket 互联，并通过 CDP `Network.responseReceived`、`Runtime.exceptionThrown`、`Runtime.consoleAPICalled` 监控全程错误。
+- **执行脚本**：conversation scratch `verify_overhaul.mjs`（最后一次代码修改后执行通过，退出码 `0`）。
 
-无头 Chrome（`--headless=new --use-angle=swiftshader`）+ `puppeteer-core`（在 `qa/node_modules`）。
-调试入口 `?shot=` 不会初始化音频，脚本自己调 `NS.audio.init(); NS.audio.resume(); NS.voice.preload()`。
-无头环境下 rAF 只有约 2 fps，所以验证用冻结 rAF + `NS.debug.update(dt)` 手动推进（关键计时走模拟时间）。
+### 实测项目与结果
 
-## 结果（2026-12-07，最后一轮改动之后）
+| 检查项 | 实测结果 | 观察细节 |
+| --- | --- | --- |
+| 局域网与 Radmin VPN 检测 (`/api/netinfo`) | **通过** | 返回 `{"ok":true,"ips":["26.180.23.146","192.168.0.100","172.19.240.1","198.18.0.1"],"preferred":"26.180.23.146","port":8123}`，Radmin `26.x` 自动第一优先 |
+| 双人 WebSocket 开黑建房/加入 | **通过** | Tab A `peerCount() === 1`，Tab B `peerCount() === 1`，3D 蜘蛛侠队友与头顶名牌生成 |
+| 喜剧开场 + Story Act 1 + BGM 切轨 | **通过** | 3 句胖小丑开场动画启动并用 `E` 跳过；双端同步进入 Act 1；`audio.getBgm() === 'shift'`；`graphBad() === []`（0 坏边） |
+| MJ 热梗轮盘同步 (`B` + `1`) | **通过** | Tab A 触发轮盘 1，Tab B 实时收到气泡与 `"67"` 提示 |
+| Act 2 追逐 + 轮椅漂移 | **通过** | `audio.getBgm() === 'chase'`，`modes.lecturerTurbo() === true` |
+| Act 3 撬笼 + M870 射击/换弹/冷柜补弹 | **通过** | `cur === 'shotgun'`, `mag: 6 -> 5`, 换弹+牛奶冷柜补满回 `6 / 30` |
+| 100 HP 体系 + 皮肤切换 + `slimeFX` 糊屏 + ADS | **通过** | `damagePlayer(30)` + `healPlayer(20)` 准确得到 `hp === 90`；`slimeFX.splashScreen` 触发 `<canvas id="slime-canvas">` 与 `#milkface.on` |
+| 联机 20s 倒地求救与拉起 | **通过** | Tab B 触发倒地（`downed: true`, `over: false`），Tab A 收到坐标后执行 `rescueNearest()` 返回 `true`，Tab B `downed` 恢复 `false` |
+| 3 阶段胖小丑 Boss + 可轰碎大碗面 + 爆钥匙 | **通过** | 击中 Boss 触发 Phase 2 (`hp: 253.1/420`, `domainOn: true`)；`damageBowl` 击碎巨型拌面破盾，继续轰炸后 Boss 投降爆钥匙切入 Act 5 |
+| 第五幕踹门 + 小电驴（含联机拖挂购物车） + 颁奖台 | **通过** | `W.scooter.cart.visible === true`，3D 队友坐入购物车；驶过公路后弹出 `#awards.show`（含粘液大师 / 铁血拉人侠 / 摸鱼侠战绩） |
+| 无尽模式 + 火箭黑市 + 武器升级 + 撤离弹窗 | **通过** | 第 1 波结束自动弹出 `#shop`，成功扣辣条购买并切换发射 `super_milk` / `sausage_cannon` / `mop_melee`，切换至 `#extract` 弹窗 |
+| URL 直达参数 (`?mode=story&stage=boss`) | **通过** | 页面加载即跳过大厅直接进入 Boss 战并持有 M870 |
+| 失败演出 (`failShow`) | **通过** | 正常渲染「你已被配」喷奶红肠结算画面 |
+| 运行时异常 / 核心资源 404 | **0 错误** | `Errors A: []`，`Errors B: []`，页面 `#err` 横幅为空（仅可选外置覆盖槽位 `bgm_*.mp3` / `paper_old.jpg` 未放置时由 `fetch` 降级） |
 
-| 套件 | 结果 |
-| --- | --- |
-| 火箭浣熊全套 11 场景（`test_rocket.js`） | **11 / 11** |
-| 67超市定向 9 场景（`scenario67.js`） | **9 / 9**，页面错误 0 |
-| 整晚行为模拟第六轮（`sim67.js`，540 秒） | 正常结束，页面错误 0（只有 favicon 404） |
-| 原版流程回归（`original_flow`） | 19 / 19 |
+## 二、配音文档自动生成核验
 
-火箭全套各场景：baseline 14/14、first_meet 19/19、snack_relation 15/15、intel 18/18、
-rescue_full 23/23、rescue_fail 13/13、mischief 22/22、checkpoint 17/17、nav 12/12、audio 19/19、original_flow 19/19。
+- 执行 `node tools/voice-import.js --doc docs/VOICE_REQUESTS.md`：
+  - 输出：`已生成 docs\VOICE_REQUESTS.md（12 个角色，235 条台词，244 个音频）`。
 
-定向 9 场景：钢铁侠维修、灭霸响指、收买灭霸、蚁人隐藏事件、鸭子讨薪、奇异博士传送门（开/进/结果）、贵宾犬埋伏。
+## 三、未在本地运行的构建项（需在有 Go 环境机器/CI 完成）
 
-整晚模拟要点：
-- 10 项任务全部完成（理货、补货、清洁、卸货、收银、维修照明/监控/电子门、工资结算），`settled: true`，钱包 19 包棍母辣条；
-- 事件 91 条：顾客进店/排队/结账/离场、鸭子找小丑讨薪、讲解师讲解与纠缠、贵宾犬盯梢与埋伏、
-  灭霸/钢铁侠/奇异博士互动、蚁人传闻、67餐厅领域、工资结算；
-- 开场演出字幕逐句核对：「爱慕杰，我给你找到工作了！」「这里是67超市，你必须在这里值夜班，不然王警卫和讲解师会配你。」；
-- 失败演出触发并截图：「你已被配——大禹治水鸭 配的」，结算面板五项齐全。
-
-## 这一轮修掉的真实缺陷
-
-1. **最终猎杀栈溢出**：最终盘点的「无面的人」没有模型，`hIdle/hWalk` 在无模型分支里自递归。
-   回退分支改回原始 `NS.idleHuman` / `NS.walkHuman`；原版流程全链路（init → 三次猎杀 → 结局）无报错。
-2. **救场卡在「反应」阶段**：语音时钟 `vClock` 只在真实帧循环里累加，调试手动推进时不走，
-   语音引擎认为台词永远播不完。现在手动推进路径一起累加，并给「反应」阶段加 `reactSec + 6` 硬超时。
-3. **`voice.js` 清单回调丢失**：先取过清单之后再调 `loadManifest(cb)`，回调永远挂起，
-   「先预载、后初始化音频」的路径完全不加载台词素材。加 `manifestDone` 标志并补发回调。
-4. **警觉台词被同优先级闲聊挡掉**：`alert` 提到 prio 3，撤离台词排在它后面。
-
-## 性能（实测，非对比）
-
-失败演出（`qa/failshow_perf.js`，无头 swiftshader，1280×800）：
-- 实时 5.2 秒演出用了 5.71 秒、841 帧，平均 6.8 ms/帧；最长一帧 599.9 ms 出现在 t=0.12 的白闪；
-- 喷射弧线峰值：实时每帧 634 条，逐帧截图模式下 t=4.5 时累计 131,984 条；
-- 结算面板 5 行全部在屏内，重试按钮可点，`stop()` 后无残留节点/画布。
-
-NPC 生态在脱离玩家视野时继续活动：整晚模拟中 8 个角色共产生 91 条事件、70 条 NPC 日志，
-玩家历史轨迹 240 条（贵宾犬只读 15 秒以前的记录挑埋伏点）。
-
-## 没有验证 / 已知缺项
-
-- **正式配音素材尚未提供**：全部正式台词静音运行 + 字幕。导入管线只用合成素材自测过（20/20），
-  真实灵光AI 素材没有导入过。开发期临时素材（`?devvoice=1`）缺 12 / 52 条浣熊与怪物台词。
-- **没有真人实时试玩**：以上验证都是无头 Chrome + 调试推进，真实帧率下的手感、难度与平衡未做人工确认。
-- **分批 commit 的中间提交没有逐个跑浏览器验证**，只做了静态核对（语法 + 跨提交函数引用）。
-- **达里奥**在 MJ 宇宙查无可靠资料，只保留接口（`needsSource`），未设计具体行为。
-- 舞曲节拍同步按 bpm 129 实测通过（`qa/dance_check.js` 12/12）；不同浏览器/声卡下的漂移未验证。
-- 「配 / 赔 / 陪」与「棍母 / 棍木」的写法见最终说明，尚未按用户确认定稿。
+- 本机未安装 Go 编译器，`tools/exe/server.go` 与 `tools/exe/main.go` 已做代码静态核对（零第三方库纯标准库 RFC6455 WebSocket），未在本地运行 `go build` / `NightShift.exe --smoke-test`（将由仓库 GitHub Actions `release.yml` 在 `windows-latest` Go 1.22 自动编译构建）。
+- 外置音频素材（`assets/audio/bgm_*.mp3` 与新增 GPT-SoVITS `.mp3`）与 AI 皮肤贴图（`assets/tex/skins/*.png`）尚未放入仓库，当前均由 WebAudio 合成音、中文字幕与程序化 3D 贴图无缝兜底。

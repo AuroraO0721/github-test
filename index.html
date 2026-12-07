@@ -177,8 +177,8 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
 .screen{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;
   background:radial-gradient(ellipse at center,#10131a 0%,#050608 75%);z-index:20}
 .menu-screen{justify-content:flex-start;overflow:auto;overscroll-behavior:contain;color-scheme:dark}
-.menu-content{width:min(100%,420px);margin-block:auto}
-#start{align-items:flex-start;padding:clamp(24px,6vw,92px);
+.menu-content{width:min(100%,480px);margin-block:auto}
+#start{align-items:flex-start;padding:clamp(14px,3vh,36px) clamp(24px,5vw,76px);
   background:linear-gradient(90deg,rgba(4,7,9,.98),rgba(4,7,9,.78) 35%,rgba(4,7,9,.16) 73%,rgba(4,7,9,.04)),
   linear-gradient(0deg,rgba(2,4,6,.8),transparent 28%)}
 .shift-label{display:flex;align-items:center;gap:9px;color:#b3beba;letter-spacing:.15em;font-size:12px}
@@ -257,6 +257,86 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
 #ending .stats .bad{color:#ff6a5e}
 #err{position:fixed;left:10px;bottom:10px;color:#ff6a5e;font:12px monospace;z-index:99;white-space:pre-wrap}
 #ph-typing{min-height:1.4em;padding:5px 14px;color:#9bafaa;font-size:12px}
+
+/* 67超市大改版：武器 / Boss / 联机 / 无尽黑市 / 糊脸 / 颁奖台 HUD */
+#milkface{position:fixed;inset:0;z-index:26;pointer-events:none;opacity:0;transition:opacity .18s ease-out;background:radial-gradient(circle at 28% 34%,rgba(255,253,242,.95) 0 18%,transparent 34%),radial-gradient(circle at 72% 28%,rgba(255,252,238,.92) 0 21%,transparent 39%),radial-gradient(circle at 50% 62%,rgba(252,248,228,.96) 0 26%,transparent 48%),rgba(255,250,235,.52)}
+#milkface.show,#milkface.on{opacity:1}
+#slime-canvas{position:fixed;inset:0;z-index:27;pointer-events:none}
+#hitmarker{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%) scale(.75);font-size:26px;font-weight:900;color:#ff453a;text-shadow:0 0 8px rgba(0,0,0,.85);opacity:0;pointer-events:none;z-index:16;transition:opacity .08s,transform .08s}
+#hitmarker.on{opacity:1;transform:translate(-50%,-50%) scale(1.15)}
+#hitpop{position:fixed;top:43%;left:50%;transform:translateX(-50%);font-size:17px;font-weight:800;color:#ffd54f;text-shadow:0 2px 6px rgba(0,0,0,.9);opacity:0;pointer-events:none;z-index:16;transition:opacity .15s,top .25s}
+#hitpop.on{opacity:1;top:39%}
+#hp-hud{display:none;position:fixed;left:22px;bottom:48px;width:210px;background:rgba(10,16,20,.82);border:1px solid rgba(110,224,154,.45);border-radius:10px;padding:8px 12px;pointer-events:none}
+#hp-hud.show{display:block}
+#hp-txt{font-size:12px;font-weight:700;color:#aef5cc;margin-bottom:4px}
+#hp-bar{height:8px;background:rgba(255,255,255,.12);border-radius:5px;overflow:hidden}
+#hp-fill{height:100%;width:100%;background:linear-gradient(90deg,#30d158,#7aff9d);transition:width .15s}
+#key-nav{display:none;position:fixed;top:56px;left:50%;transform:translateX(-50%);background:rgba(255,213,79,.92);color:#111;padding:6px 14px;border-radius:999px;font-size:13px;font-weight:800;z-index:14;pointer-events:none;box-shadow:0 4px 16px rgba(0,0,0,.4)}
+#key-nav.show{display:block}
+#ammo-hud{display:none;position:fixed;right:24px;bottom:48px;background:rgba(10,16,20,.82);border:1px solid rgba(255,213,79,.38);border-radius:10px;padding:10px 14px;color:#edf0ec;text-align:right;pointer-events:none;backdrop-filter:blur(4px);min-width:170px}
+#ammo-hud.show{display:block}
+#ammo-name{font-size:12px;color:#ffd54f;letter-spacing:1px;margin-bottom:4px}
+#ammo-cnt{font-size:24px;font-weight:700;font-family:Consolas,"Courier New",monospace}
+#ammo-res{font-size:12px;color:#9eb3ad}
+#ammo-switch{font-size:11px;color:#b8c5c0;margin-top:4px}
+
+#boss-hud{display:none;position:fixed;top:18px;left:50%;transform:translateX(-50%);width:min(460px,calc(100% - 40px));background:rgba(16,10,12,.84);border:1px solid rgba(255,90,42,.5);border-radius:10px;padding:10px 14px;z-index:12;pointer-events:none}
+#boss-hud.show{display:block}
+#boss-phase-txt{font-size:13px;font-weight:700;color:#ffb49a;margin-bottom:6px;text-align:center}
+.bar-wrap{height:10px;background:rgba(255,255,255,.12);border-radius:6px;overflow:hidden;margin-bottom:5px}
+#boss-hp-fill{height:100%;width:100%;background:linear-gradient(90deg,#ff3b30,#ff8a2a);transition:width .12s}
+.bar-wrap.slime{height:6px;margin-bottom:0}
+#boss-slime-fill{height:100%;width:0;background:linear-gradient(90deg,#fff7cc,#ffe066);transition:width .12s}
+
+#wave-hud,#scooter-hud,#rescue-hud{display:none;position:fixed;left:50%;transform:translateX(-50%);padding:7px 16px;border-radius:999px;font-size:13px;font-weight:700;z-index:13;pointer-events:none}
+#wave-hud{top:16px;background:rgba(12,24,28,.84);border:1px solid rgba(110,224,194,.45);color:#aef5e1}
+#wave-hud.show{display:block}
+#boss-hud.show ~ #wave-hud{top:78px}
+#scooter-hud{top:68px;width:min(360px,calc(100% - 40px));background:rgba(14,22,16,.86);border:1px solid #ffd54f;color:#fff4c2;text-align:center;border-radius:10px}
+#scooter-hud.show{display:block}
+#scooter-bar{height:8px;background:rgba(255,255,255,.15);border-radius:4px;overflow:hidden;margin-top:5px}
+#scooter-fill{height:100%;width:0;background:#6ee07a}
+#rescue-hud{top:114px;background:rgba(180,30,30,.9);border:1px solid #ff9a9a;color:#fff;animation:pulseRed 1s infinite}
+#rescue-hud.show{display:block}
+@keyframes pulseRed{0%,100%{transform:translateX(-50%) scale(1)}50%{transform:translateX(-50%) scale(1.04)}}
+
+#affix-card{display:none;position:fixed;top:24%;left:50%;transform:translate(-50%,-50%);background:rgba(18,16,28,.94);border:2px solid #ffd54f;border-radius:12px;padding:18px 28px;text-align:center;z-index:22;pointer-events:none;box-shadow:0 12px 40px rgba(0,0,0,.6)}
+#affix-card.show{display:block}
+#affix-name{font-size:22px;font-weight:700;color:#ffd54f;margin-bottom:6px}
+#affix-desc{font-size:14px;color:#e8ecea}
+
+#memewheel{display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(10,16,22,.9);border:1px solid rgba(255,213,79,.45);border-radius:14px;padding:14px 18px;z-index:23;min-width:290px;color:#edf0ec}
+#memewheel.show{display:block}
+#memewheel h3{font-size:13px;color:#ffd54f;margin-bottom:8px;text-align:center;letter-spacing:1px}
+.mw-item{padding:7px 10px;border-radius:8px;background:rgba(255,255,255,.06);margin:5px 0;font-size:13px;cursor:pointer;display:flex;justify-content:space-between;gap:10px}
+.mw-item:hover{background:rgba(255,213,79,.22)}
+
+#shop,#extract,#awards{display:none;position:fixed;inset:0;z-index:35;background:rgba(5,9,12,.84);backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:20px}
+#shop.show,#extract.show,#awards.show{display:flex}
+.modal-card{width:min(680px,100%);max-height:88vh;overflow-y:auto;background:#10191e;border:1px solid #355054;border-radius:14px;padding:22px 24px;color:#edf0ec}
+.modal-card h2{font-size:24px;color:#ffd54f;margin-bottom:6px}
+.shop-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;font-size:14px;color:#b8c5c0}
+.shop-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;margin-bottom:16px}
+.shop-item{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.shop-desc{font-size:12px;color:#9eb3ad;margin-top:3px}
+.awards-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:18px 0}
+.award-card{background:rgba(255,213,79,.08);border:1px solid rgba(255,213,79,.35);border-radius:12px;padding:14px;text-align:center}
+.award-rank{font-size:12px;color:#ffd54f;font-weight:700;margin-bottom:6px}
+.award-name{font-size:18px;font-weight:700;margin-bottom:4px}
+.award-val{font-size:12px;color:#c9d5ce}
+
+.mode-group{display:flex;gap:8px;margin-bottom:10px}
+.mode-btn{flex:1;padding:9px 10px;border:1px solid #425954;background:#132022;color:#b8c5c0;border-radius:8px;cursor:pointer;font:inherit;font-weight:700}
+.mode-btn.on{background:#ed907f;color:#111;border-color:#ed907f}
+.shop-buy{white-space:nowrap;padding:8px 12px;font-size:13px;flex-shrink:0;border-radius:8px;min-width:84px}
+.lan-box{background:rgba(16,28,32,.78);border:1px solid #2c4347;border-radius:10px;padding:9px 11px;margin:6px 0;font-size:12px}
+.lan-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:5px}
+.lan-row input,.lan-row select{padding:4px 7px;border:1px solid #48615c;background:#0f181a;color:#edf0ec;border-radius:6px;font:inherit}
+#start h1{font-size:clamp(36px,5vw,56px);margin-bottom:6px}
+#start .intro{margin-bottom:10px;font-size:13px;line-height:1.5}
+.lan-btn{padding:6px 10px;border:1px solid #5c7a74;background:#1a2b2e;color:#edf0ec;border-radius:6px;cursor:pointer;font:inherit}
+.lan-btn:hover{border-color:#ffd54f;color:#ffd54f}
+.peer-chip{display:inline-block;padding:3px 8px;margin:4px 4px 0 0;border-radius:999px;background:rgba(110,224,194,.14);border:1px solid rgba(110,224,194,.35);font-size:12px;color:#b6f7e3}
 </style>
 </head>
 <body>
@@ -271,20 +351,80 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
 <div id="slit" class="layer"></div>
 <div id="breath-vignette" class="layer"></div>
 <div id="grab-hands" class="layer"></div>
+<div id="milkface" class="layer"></div>
+<canvas id="slime-canvas"></canvas>
 
 <div id="hud" class="layer">
   <div id="clock">00:00</div>
-  <div id="clocksub">夜班 00:00 — 06:00</div>
-  <div id="tasks"><div class="hd">待办</div><div id="tasklist"></div></div>
+  <div id="clocksub">67超市 · 夜班暴走</div>
+  <div id="tasks"><div class="hd">当前目标</div><div id="tasklist"></div></div>
+  <div id="boss-hud">
+    <div id="boss-phase-txt">胖小丑老板 420/420</div>
+    <div class="bar-wrap"><div id="boss-hp-fill"></div></div>
+    <div class="bar-wrap slime"><div id="boss-slime-fill"></div></div>
+  </div>
+  <div id="key-nav"></div>
+  <div id="wave-hud"><span id="wave-txt">第 1 波</span></div>
+  <div id="scooter-hud"><div>小电驴极速跑路中（W加速 · A/D转向 · V切视角 · 空格喇叭）</div><div id="scooter-bar"><div id="scooter-fill"></div></div></div>
+  <div id="rescue-hud"><span id="rescue-txt">倒地救援倒计时 20s</span></div>
   <div id="cross"></div>
+  <div id="hitmarker">✕</div>
+  <div id="hitpop"></div>
+  <div id="hp-hud"><div id="hp-txt">心态 / HP 100/100</div><div id="hp-bar"><div id="hp-fill"></div></div></div>
   <div id="prompt"></div>
   <div id="holdbar"><i></i></div>
   <div id="sub"></div>
   <div id="snack"></div>
   <div id="breath-prompt">按住 <b>空格</b> 屏住呼吸</div>
   <div id="toasts"></div>
+  <div id="ammo-hud">
+    <div id="ammo-name">M870 过期牛奶喷</div>
+    <div><span id="ammo-cnt">6/6</span> <span id="ammo-res">备弹 18</span></div>
+    <div id="ammo-switch">V 切换 · R 换弹 · U 牛奶陷阱</div>
+  </div>
   <div id="keys">
-    <b>WASD</b>移动 &nbsp; <b>Shift</b>跑 &nbsp; <b>鼠标</b>视角 &nbsp; <b>C / Ctrl</b>下蹲 &nbsp; <b>E</b>互动 &nbsp; <b>F</b>躲藏 &nbsp; <b>空格</b>屏息 &nbsp; <b>Q</b>手机 &nbsp; <b>H</b>清单 &nbsp; <b>T</b>手电 &nbsp; <b>M</b>静音 &nbsp; <b>[ ]</b>灵敏度
+    <b>WASD</b>移动 &nbsp; <b>Shift</b>跑 &nbsp; <b>左键</b>开火 &nbsp; <b>R</b>换弹 &nbsp; <b>V</b>切武器 &nbsp; <b>E</b>互动/救人 &nbsp; <b>F</b>躲藏 &nbsp; <b>G</b>火箭救场 &nbsp; <b>B</b>表情轮盘 &nbsp; <b>T</b>手电 &nbsp; <b>Esc</b>暂停
+  </div>
+</div>
+
+<div id="affix-card"><div id="affix-name"></div><div id="affix-desc"></div></div>
+<div id="memewheel">
+  <h3>MJ 蜘蛛侠热梗轮盘（按 1–4 喊话，B 关闭）</h3>
+  <div class="mw-item" data-idx="0"><span>1. 67牛逼！</span><span>(1)</span></div>
+  <div class="mw-item" data-idx="1"><span>2. 我叫MJ（正宗蜘蛛侠）</span><span>(2)</span></div>
+  <div class="mw-item" data-idx="2"><span>3. 救命啊冲我来了！</span><span>(3)</span></div>
+  <div class="mw-item" data-idx="3"><span>4. 自己人别开枪！</span><span>(4)</span></div>
+</div>
+
+<div id="shop">
+  <div class="modal-card">
+    <h2>火箭黑市军火铺（波间休整）</h2>
+    <div class="shop-top"><span id="shop-snacks">当前棍母辣条：0 包</span><span id="shop-timer">20s 后关闭黑市</span></div>
+    <div class="shop-grid" id="shop-items"></div>
+    <button class="btn" id="shop-skip" type="button">立刻准备就绪</button>
+  </div>
+</div>
+
+<div id="extract">
+  <div class="modal-card" style="max-width:460px;text-align:center">
+    <h2>火箭浣熊：走还是留？</h2>
+    <p style="margin:12px 0 18px;color:#c9d5ce">黑市整备完毕！第 3 波起每三波出现胖小丑老板，你也可以现在直接踹门骑小电驴跑路结算！</p>
+    <div style="display:flex;gap:12px;justify-content:center">
+      <button class="btn" id="extract-stay" type="button">继续死磕下一波</button>
+      <button class="btn" id="extract-go" type="button" style="background:#ffd54f;color:#111">立即踢门骑电驴撤离！</button>
+    </div>
+  </div>
+</div>
+
+<div id="awards">
+  <div class="modal-card">
+    <h2>全员逃脱！67超市大胜利！</h2>
+    <p id="awards-sub" style="color:#c9d5ce;margin-top:4px"></p>
+    <div class="awards-grid" id="awards-list"></div>
+    <div style="display:flex;gap:12px;justify-content:center;margin-top:12px">
+      <button class="btn" id="awards-replay" type="button">再疯一把</button>
+      <button class="btn btn-muted" id="awards-menu" type="button">返回大厅切换模式</button>
+    </div>
   </div>
 </div>
 
@@ -326,7 +466,33 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
     <h1>夜班</h1>
     <p class="intro" id="start-intro"></p>
     <div class="menu-actions">
-      <button class="menu-action" id="gobtn" type="button">打卡上班</button>
+      <div class="mode-group">
+        <button class="mode-btn on" data-mode="story" type="button">故事大乱斗（5幕）</button>
+        <button class="mode-btn" data-mode="endless" type="button">无尽黑市波次</button>
+      </div>
+      <button class="menu-action" id="gobtn" type="button">打卡发车（开玩！）</button>
+      <div class="lan-box">
+        <div><b>局域网 / Radmin VPN 联机（最多 4 人）</b> · 本机地址：<code id="lan-ip">检测中...</code> <button class="lan-btn" id="btn-lan-copy" type="button">复制地址</button></div>
+        <div class="lan-row">
+          <input id="lan-name" type="text" value="MJ" maxlength="12" placeholder="昵称" style="width:76px">
+          <select id="lan-skin">
+            <option value="mj_classic">🔴 爱慕杰（经典红蓝MJ蜘蛛侠+黄围裙）</option>
+            <option value="mj_dark">⚫ 黑化共生体 MJ（毒液暗黑战衣+红围裙）</option>
+            <option value="intern_67">🔵 67超市金牌实习生（工服+荧光背心）</option>
+            <option value="milk_ranger">🥛 奶娃冲锋手（乳白卫衣+奶牛手套）</option>
+            <option value="warehouse_king">🟡 后仓搬砖战神（安全帽+战术背心）</option>
+          </select>
+          <label style="display:flex;align-items:center;gap:4px;cursor:pointer"><input id="opt-ff-milk" type="checkbox" checked>友军牛奶糊脸</label>
+        </div>
+        <div class="lan-row">
+          <button class="lan-btn" id="btn-lan-create" type="button">创建房间（当房主）</button>
+          <input id="lan-join-ip" type="text" placeholder="输入房主 Radmin IP:端口 (如 26.x.x.x:24819)" style="flex:1;min-width:170px">
+          <button class="lan-btn" id="btn-lan-join" type="button">加入房间</button>
+          <button class="lan-btn" id="btn-lan-leave" type="button">断开</button>
+        </div>
+        <div id="lan-status" style="color:#ffd54f;margin-top:6px">单人模式（未开启联机）</div>
+        <div id="lan-peers"></div>
+      </div>
       <div class="diff-row">
         <span>班次难度</span>
         <div class="diff-group">
@@ -412,8 +578,10 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
 <script src="js/textures.js"></script>
 <script src="js/surface.js"></script>
 <script src="js/world.js"></script>
+<script src="js/player-skins.js"></script>
+<script src="js/weapons.js"></script>
 <script src="js/entities.js"></script>
-<!-- 67超市：地图数据 → 语音注册表 → 角色模型 → 语音引擎 → NPC 框架 → 新翼几何体 → 失败演出 → 经营与开场 -->
+<!-- 67超市：地图数据 → 语音注册表 → 角色模型 → 语音引擎 → NPC 框架 → 新翼几何体 → 失败演出 → 经营/模式/联机 → 主循环 -->
 <script src="js/market-data.js"></script>
 <script src="js/voice-data.js"></script>
 <script src="js/rocket-data.js"></script>
@@ -426,6 +594,8 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
 <script src="js/market-world.js"></script>
 <script src="js/failshow.js"></script>
 <script src="js/market.js"></script>
+<script src="js/modes.js"></script>
+<script src="js/net.js"></script>
 <script src="js/opening.js"></script>
 <script src="js/rocket.js"></script>
 <script src="js/game.js"></script>
