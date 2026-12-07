@@ -166,24 +166,25 @@
     var body = NS.lam({ color: 0x537078, specular: 0x4b5c66, shininess: 42 });
     var lamp = new THREE.MeshBasicMaterial({ color: 0x74848b });
     var round = new THREE.SphereGeometry(1, 14, 8), up = new THREE.Vector3(0, 1, 0);
-    function shape(geometry, material, x, y, z) {
+    function shape(geometry, material, x, y, z, parent) {
       var mesh = new THREE.Mesh(geometry, material);
-      mesh.position.set(x, y, z); group.add(mesh);
+      mesh.position.set(x, y, z); (parent || group).add(mesh);
       return mesh;
     }
-    function oval(material, x, y, z, w, h, d) {
-      var mesh = shape(round, material, x, y, z);
+    function oval(material, x, y, z, w, h, d, parent) {
+      var mesh = shape(round, material, x, y, z, parent);
       mesh.scale.set(w, h, d);
       return mesh;
     }
-    function rod(from, to, radius, material) {
+    function rod(from, to, radius, material, parent) {
       var start = new THREE.Vector3().fromArray(from), end = new THREE.Vector3().fromArray(to);
       var delta = end.clone().sub(start), center = start.addScaledVector(delta, 0.5);
-      var mesh = shape(new THREE.CylinderGeometry(radius, radius, delta.length(), 8), material, center.x, center.y, center.z);
+      var mesh = shape(new THREE.CylinderGeometry(radius, radius, delta.length(), 8), material, center.x, center.y, center.z, parent);
       mesh.quaternion.setFromUnitVectors(up, delta.normalize());
     }
+    var wheelR = shape(new THREE.CylinderGeometry(0.23, 0.23, 0.109, 20), rubber, -0.62, 0.23, 0); wheelR.rotation.x = Math.PI / 2;
+    var wheelF = shape(new THREE.CylinderGeometry(0.23, 0.23, 0.109, 20), rubber, 0.62, 0.23, 0); wheelF.rotation.x = Math.PI / 2;
     [-0.62, 0.62].forEach(function (x) {
-      shape(new THREE.CylinderGeometry(0.23, 0.23, 0.109, 20), rubber, x, 0.23, 0).rotation.x = Math.PI / 2;
       shape(new THREE.CylinderGeometry(0.134, 0.134, 0.121, 14), metal, x, 0.23, 0).rotation.x = Math.PI / 2;
       oval(body, x, 0.47, 0, 0.26, 0.078, 0.11);
     });
@@ -191,20 +192,51 @@
     oval(rubber, -0.34, 0.75, 0, 0.38, 0.079, 0.178);
     oval(body, 0.075, 0.34, 0, 0.46, 0.062, 0.159);
     oval(body, 0.42, 0.60, 0, 0.146, 0.28, 0.18).rotation.z = -0.24;
-    oval(rubber, 0.47, 0.87, 0, 0.12, 0.092, 0.145);
-    oval(lamp, 0.572, 0.873, 0, 0.03, 0.068, 0.09);
+    var handleGroup = new THREE.Group();
+    handleGroup.position.set(0.34, 0.96, 0);
+    group.add(handleGroup);
+    oval(rubber, 0.13, -0.09, 0, 0.12, 0.092, 0.145, handleGroup);
+    oval(lamp, 0.232, -0.087, 0, 0.03, 0.068, 0.09, handleGroup);
     oval(new THREE.MeshBasicMaterial({ color: 0x692922 }), -0.747, 0.59, 0, 0.032, 0.04, 0.098);
     [-0.07, 0.07].forEach(function (z) { rod([0.62, 0.23, z], [0.43, 0.85, z], 0.024, metal); });
     rod([0.43, 0.85, 0], [0.34, 1.01, 0], 0.036, metal);
-    rod([0.34, 1.01, -0.25], [0.34, 1.01, 0.25], 0.019, metal);
+    rod([0, 0.05, -0.25], [0, 0.05, 0.25], 0.019, metal, handleGroup);
     [-1, 1].forEach(function (side) {
-      rod([0.34, 1.01, side * 0.19], [0.34, 1.01, side * 0.31], 0.031, rubber);
+      rod([0, 0.05, side * 0.19], [0, 0.05, side * 0.31], 0.031, rubber, handleGroup);
     });
     rod([-0.30, 0.30, 0.08], [-0.42, 0.012, 0.24], 0.018, metal);
+
+    var headLight = new THREE.SpotLight(0xfff4d6, 0, 26, 0.52, 0.5, 1);
+    headLight.position.set(0.58, 0.88, 0);
+    headLight.target.position.set(6.0, 0.2, 0);
+    group.add(headLight); group.add(headLight.target);
+
+    /* 联机逃亡拖挂的超市手推车（平时隐藏，多人上车时出现） */
+    var cartGroup = new THREE.Group();
+    cartGroup.position.set(-1.55, 0, 0);
+    cartGroup.visible = false;
+    shape(new THREE.BoxGeometry(0.86, 0.42, 0.54), NS.lam({ color: 0x9aa0a6, wireframe: false }), 0, 0.56, 0, cartGroup);
+    shape(new THREE.BoxGeometry(0.82, 0.04, 0.50), metal, 0, 0.36, 0, cartGroup);
+    shape(new THREE.BoxGeometry(0.04, 0.04, 0.56), NS.lam({ color: 0xc5281c }), -0.45, 0.92, 0, cartGroup);
+    rod([-0.42, 0.77, -0.24], [-0.45, 0.92, -0.24], 0.02, metal, cartGroup);
+    rod([-0.42, 0.77, 0.24], [-0.45, 0.92, 0.24], 0.02, metal, cartGroup);
+    rod([0.42, 0.42, 0], [0.85, 0.48, 0], 0.018, metal, cartGroup); // 挂钩连杆
+    [[-0.34, -0.22], [0.34, -0.22], [-0.34, 0.22], [0.34, 0.22]].forEach(function (w) {
+      shape(new THREE.CylinderGeometry(0.08, 0.08, 0.04, 12), rubber, w[0], 0.08, w[1], cartGroup).rotation.x = Math.PI / 2;
+      shape(new THREE.BoxGeometry(0.03, 0.28, 0.03), metal, w[0], 0.22, w[1], cartGroup);
+    });
+    group.add(cartGroup);
+
     scene.add(group);
-    NS.surf.shadow(scene, group.position.x, group.position.z, 1.94, 0.68, 0.54, 0.064);
-    W.colliders.push([-3.25, 7.02, -1.47, 7.78]);
+    var shadowMesh = NS.surf.shadow(scene, group.position.x, group.position.z, 1.94, 0.68, 0.54, 0.064);
+    var scooterCol = [-3.25, 7.02, -1.47, 7.78];
+    W.colliders.push(scooterCol);
     W.scooterLight = lamp;
+    W.scooter = {
+      group: group, home: { x: -2.35, y: 0.06, z: 7.35, yaw: -0.1 },
+      lamp: lamp, headLight: headLight, wheelF: wheelF, wheelR: wheelR,
+      handle: handleGroup, cart: cartGroup, shadow: shadowMesh, col: scooterCol
+    };
   }
 
   /* ================================================================== */
@@ -230,7 +262,36 @@
     b.quad(-5, 3.2, -9, 6, 6, 'y-', 0xb8b8b8, 'concFloor');
     b.quad(-0.2, 0.002, -9.7, 3.2, 4.2, 'y+', WHITE, 'bathFloor');
     b.quad(-0.2, 2.9, -9.7, 3.2, 4.2, 'y-', WHITE, 'ceil');
-    b.quad(0, -0.02, 22, 90, 56, 'y+', WHITE, 'asphalt');       // 店外停车场
+    b.quad(0, -0.02, 27, 90, 68, 'y+', WHITE, 'asphalt');       // 店外停车场及 45m 逃亡高速路
+
+    // 逃亡公路中线虚线与「67超市出口」霓虹拱门（z = 38m）
+    for (var lz = 10; lz <= 42; lz += 3.6) {
+      b.quad(0, 0.005, lz, 0.22, 1.8, 'y+', 0xf4c430);
+    }
+    [-5.5, 5.5].forEach(function (px) {
+      [14, 24, 34].forEach(function (pz) {
+        b.box(px, 2.4, pz, 0.14, 4.8, 0.14, 0x3b4048, 'steel');
+        b.box(px > 0 ? px - 0.5 : px + 0.5, 4.75, pz, 1.1, 0.1, 0.16, 0x3b4048, 'steel');
+        var sl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.18), new THREE.MeshBasicMaterial({ color: 0xffd166 }));
+        sl.position.set(px > 0 ? px - 0.85 : px + 0.85, 4.68, pz);
+        scene.add(sl);
+      });
+    });
+    (function buildExitArch() {
+      var az = 38;
+      b.box(-4.8, 2.3, az, 0.34, 4.6, 0.34, 0x222831, 'steel');
+      b.box(4.8, 2.3, az, 0.34, 4.6, 0.34, 0x222831, 'steel');
+      b.box(0, 4.75, az, 10.2, 0.65, 0.42, 0x161a22, 'dark');
+      var archSign = plane(6.4, 0.9, ctex(768, 128, function (g, w, h) {
+        g.fillStyle = '#0e131a'; g.fillRect(0, 0, w, h);
+        g.strokeStyle = '#ffd54f'; g.lineWidth = 8; g.strokeRect(8, 8, w - 16, h - 16);
+        g.fillStyle = '#ffd54f'; g.font = '700 62px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText('67超市出口 · 狂飙自由大道', w / 2, h / 2 + 2);
+      }), { lit: false });
+      archSign.position.set(0, 4.75, az - 0.24);
+      archSign.rotation.y = Math.PI;
+      scene.add(archSign);
+    })();
 
     /* ---------- 墙体 ---------- */
     b.box(-8.1, 1.6, 0, 0.2, 3.2, 12.4, WHITE, 'wall');
@@ -922,36 +983,91 @@
     }), { lit: true, transparent: true });
     stencil.rotation.x = -Math.PI / 2; stencil.position.set(-16.5, 0.007, -22.75); scene.add(stencil);
 
-    /* 东北角：贵重品钢丝网围笼 */
+    /* 东北角：贵重品钢丝网围笼（可撬锁开门，内部藏着镇店神兵 M870 霰弹枪与白色粘液弹药箱） */
     var CX0 = -12.4, CX1 = -8.3, CZ0 = -25.9, CZ1 = -22.4, CH = 2.6;
+    var CGX0 = -11.4, CGX1 = -9.8; // 围笼南侧 1.6m 铁门开口
     function meshQuad(x0, z0, x1, z1) {
       var len = Math.sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0)), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
       if (Math.abs(x1 - x0) < 0.01) b.quad(cx, CH / 2, cz, len, CH, 'x+', WHITE, 'mesh', [0, 0, len / 0.5, CH / 0.5]);
       else b.quad(cx, CH / 2, cz, len, CH, 'z+', WHITE, 'mesh', [0, 0, len / 0.5, CH / 0.5]);
     }
     meshQuad(CX0, CZ0, CX0, CZ1);                                                // 西面
-    meshQuad(CX0, CZ1, CX1, CZ1);                                                // 南面
-    [[CX0, CZ0], [CX0, CZ1], [CX1, CZ1], [CX0, -24.15], [CX0 + 1.38, CZ1], [CX0 + 2.75, CZ1]].forEach(function (p) {
+    meshQuad(CX0, CZ1, CGX0, CZ1);                                               // 南面西段
+    meshQuad(CGX1, CZ1, CX1, CZ1);                                               // 南面东段
+    [[CX0, CZ0], [CX0, CZ1], [CX1, CZ1], [CX0, -24.15], [CGX0, CZ1], [CGX1, CZ1]].forEach(function (p) {
       b.box(p[0], CH / 2, p[1], 0.06, CH, 0.06, STEEL, 'steel');                 // 立柱
     });
     b.box(CX0, CH, (CZ0 + CZ1) / 2, 0.06, 0.06, CZ1 - CZ0, STEEL, 'steel');       // 顶框
     b.box((CX0 + CX1) / 2, CH, CZ1, CX1 - CX0, 0.06, 0.06, STEEL, 'steel');
     b.box(CX0, 1.3, (CZ0 + CZ1) / 2, 0.05, 0.05, CZ1 - CZ0, STEEL, 'steel');      // 中横档
-    b.box((CX0 + CX1) / 2, 1.3, CZ1, CX1 - CX0, 0.05, 0.05, STEEL, 'steel');
-    b.box(-11.0, 1.25, CZ1 + 0.05, 0.07, 0.11, 0.05, 0xb89a3a, 'paintMetal');     // 挂锁
+    b.box((CX0 + CGX0) / 2, 1.3, CZ1, CGX0 - CX0, 0.05, 0.05, STEEL, 'steel');
+    b.box((CGX1 + CX1) / 2, 1.3, CZ1, CX1 - CGX1, 0.05, 0.05, STEEL, 'steel');
+
+    // 可开启铁丝网围笼门
+    var cagePivot = new THREE.Group();
+    cagePivot.position.set(CGX0, 0, CZ1);
+    var gateMesh = new THREE.Mesh(new THREE.PlaneGeometry(CGX1 - CGX0, CH), NS.surf.mat('mesh', true));
+    gateMesh.material.side = THREE.DoubleSide;
+    gateMesh.position.set((CGX1 - CGX0) / 2, CH / 2, 0);
+    cagePivot.add(gateMesh);
+    var gateFrameT = new THREE.Mesh(new THREE.BoxGeometry(CGX1 - CGX0, 0.05, 0.05), NS.surf.mat('steel', true));
+    gateFrameT.position.set((CGX1 - CGX0) / 2, CH - 0.025, 0); cagePivot.add(gateFrameT);
+    var gateFrameM = gateFrameT.clone(); gateFrameM.position.y = 1.3; cagePivot.add(gateFrameM);
+    var gateLock = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.15, 0.08), new THREE.MeshBasicMaterial({ color: 0xffd166 }));
+    gateLock.position.set(CGX1 - CGX0 - 0.14, 1.25, 0.05); cagePivot.add(gateLock);
+    scene.add(cagePivot);
+    var cageDoorCol = [CGX0, CZ1 - 0.08, CGX1, CZ1 + 0.08];
+    W.colliders.push([CX0 - 0.06, CZ0, CX0 + 0.06, CZ1], [CX0, CZ1 - 0.06, CGX0, CZ1 + 0.06], [CGX1, CZ1 - 0.06, CX1, CZ1 + 0.06], cageDoorCol);
+    W.cageDoor = { pivot: cagePivot, lock: gateLock, open: false, a: 0, col: cageDoorCol, pos: new THREE.Vector3((CGX0 + CGX1) / 2, 1.25, CZ1) };
+
     [0.5, 1.1, 1.7].forEach(function (y) {                                       // 里面的货架
       b.box(-10.4, y, -25.55, 3.6, 0.04, 0.5, 0x5a6068, 'dark');
       for (var x = -12.0; x < -8.9; x += 0.42) b.box(x + 0.18, y + 0.15, -25.55, 0.3, 0.26, 0.34, tint(), 'prod');
     });
-    b.box(-10.2, 0.3, -23.4, 0.6, 0.6, 0.5, tint(), 'card');
-    b.box(-9.5, 0.22, -23.5, 0.5, 0.44, 0.45, tint(), 'card');
-    var cageSign = plane(0.7, 0.22, ctex(280, 88, function (g, w, h) {
+    // 围笼内武器台 + M870 镇店霰弹枪拾取模型 + 白色粘液弹药箱
+    b.box(-10.6, 0.45, -24.1, 1.2, 0.9, 0.65, 0x2b3038, 'dark');
+    b.box(-10.6, 0.92, -24.1, 1.26, 0.04, 0.70, 0xffd166, 'paintMetal');
+    W.colliders.push([-11.2, -24.45, -10.0, -23.75]);
+    var gunPickup = new THREE.Group();
+    gunPickup.position.set(-10.6, 0.98, -24.1);
+    var gmBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.65, 10), NS.lam({ color: 0x22262c }));
+    gmBarrel.rotation.z = Math.PI / 2; gmBarrel.position.set(0.08, 0.05, 0); gunPickup.add(gmBarrel);
+    var gmTube = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.45, 10), NS.lam({ color: 0x333840 }));
+    gmTube.rotation.z = Math.PI / 2; gmTube.position.set(0.02, 0.02, 0); gunPickup.add(gmTube);
+    var gmBody = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.075, 0.048), NS.lam({ color: 0x1b1e24 }));
+    gmBody.position.set(-0.1, 0.035, 0); gunPickup.add(gmBody);
+    var gmPump = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.045), NS.lam({ color: 0x7c4a26 }));
+    gmPump.position.set(0.08, 0.015, 0); gunPickup.add(gmPump);
+    var gmStock = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.09, 0.042), NS.lam({ color: 0x6a3c1e }));
+    gmStock.position.set(-0.34, 0.01, 0); gmStock.rotation.z = 0.14; gunPickup.add(gmStock);
+    var gunGlow = new THREE.PointLight(0x78f0ff, 1.35, 6.5, 1.4);
+    gunGlow.position.set(0, 0.55, 0); gunPickup.add(gunGlow);
+    scene.add(gunPickup);
+    W.gunPickup = gunPickup;
+    W.shotgunPickup = { group: gunPickup, taken: false, pos: [-10.6, 1.15, -24.1] };
+
+    var ammoCrate = new THREE.Group();
+    ammoCrate.position.set(-9.4, 0, -24.6);
+    var acBox = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.46, 0.46), NS.lam({ color: 0xf4f1e6 }));
+    acBox.position.y = 0.23; ammoCrate.add(acBox);
+    var acBand = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.1, 0.48), NS.lam({ color: 0x1e6fd9 }));
+    acBand.position.y = 0.24; ammoCrate.add(acBand);
+    scene.add(ammoCrate);
+    W.warehouseAmmo = { group: ammoCrate, pos: [-9.4, 0.7, -24.6] };
+    W.colliders.push([-9.72, -24.85, -9.08, -24.35]);
+
+    var cageSign = plane(1.35, 0.28, ctex(480, 104, function (g, w, h) {
       g.fillStyle = '#c9a227'; g.fillRect(0, 0, w, h);
-      g.fillStyle = '#16181a'; g.font = '700 40px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText('贵重物品 · 上锁', w / 2, h / 2 + 2);
+      g.fillStyle = '#16181a'; g.font = '700 34px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('后仓重器 · 镇店霰弹枪（上锁）', w / 2, h / 2 + 2);
     }), { lit: true });
-    cageSign.position.set(-10.3, 1.95, CZ1 + 0.04); scene.add(cageSign);
-    W.colliders.push([CX0 - 0.06, CZ0, CX0 + 0.06, CZ1], [CX0, CZ1 - 0.06, CX1, CZ1 + 0.06]);
+    cageSign.position.set(-10.6, 2.25, CZ1 + 0.04); scene.add(cageSign);
+    W.milkSupplySpots = [
+      new THREE.Vector3(-9.4, 0.5, -24.6),   // 后仓弹药箱
+      new THREE.Vector3(14.2, 1.0, 3.6),     // 生鲜区牛奶岛台
+      new THREE.Vector3(3.9, 1.1, -5.2)      // 卖场冷藏饮料奶柜
+    ];
+    W.cageGunPos = new THREE.Vector3(-10.6, 1.0, -24.1);
 
     /* 油桶、空托盘堆、地牛、手推车、人字梯 */
     var drumGeo = new THREE.CylinderGeometry(0.29, 0.29, 0.88, 14), drumMat = NS.surf.mat('drum', true);

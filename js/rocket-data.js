@@ -57,8 +57,8 @@
       investigate: 9           // 怪物循声调查的持续时间
     },
     snack: {
-      maxCarry: 6,
-      taskRewards: { restock: 1, count: 1 }   // 第一次完成这些工作时各得 1 包
+      maxCarry: 99,
+      taskRewards: { restock: 2, count: 1, unload: 3, boss: 5 }   // 完成工作奖励棍母辣条（无尽黑市通用）
     },
     move: {
       walk: 1.15, run: 2.6, radius: 0.22,

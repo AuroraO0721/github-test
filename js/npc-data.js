@@ -19,13 +19,20 @@
     if (!g || !a.path || Math.abs(g.x - x) + Math.abs(g.z - z) > 0.6) { N.go(a, x, z); a.d.g = { x: x, z: z }; }
     return N.step(a, speed, dt);
   }
-  /* 追「最后看见玩家的位置」；看不见时不更新记录；没有记录返回 null */
+  /* 追「最后看见玩家的位置」（支持多人联机目标）；看不见时不更新记录；没有记录返回 null */
   function seenMove(a, w, speed, dt) {
-    if (N.seesPlayer(a, w)) N.remember(a, 'mj', w.P.x, w.P.z);
+    if (N.seesPlayer(a, w)) {
+      var tp = a.targetPos || w.P;
+      N.remember(a, 'mj', tp.x, tp.z);
+    }
     var m = N.lastSeen(a, 'mj', 4);
     return m ? moveTo(a, m.x, m.z, speed, dt) : null;
   }
-  function canGrab(a, w, r) { return N.seesPlayer(a, w) && N.dist(a, w.P.x, w.P.z) < r; }
+  function canGrab(a, w, r) {
+    if (!N.seesPlayer(a, w)) return false;
+    var tp = a.targetPos || w.P;
+    return N.dist(a, tp.x, tp.z) < r;
+  }
   function idleAct(score, sec) {
     return {
       id: 'idle', quiet: true, score: function () { return score; },
@@ -81,11 +88,14 @@
   }
   function revokePay(a) { if (a.payInt) { N.delInt(a, a.payInt); a.payInt = null; } }
 
-  /* ================= 讲解师：声音与纠缠型 ================= */
+  /* ================= 讲解师：声音纠缠 + 轮椅涡轮飘移疯咬型 ================= */
   var LECT = { fr_milk: 4, fr_sausage: 5, fz_dumpling: 6, fr_apple: 7, fr_egg: 8, fz_ice: 9, un_box: 10, un_can: 11 };
   var lecture = {
     id: 'lecture', cd: 5, stick: 0.2,
-    score: function (a, w) { return w.hunt ? 0 : (a.anger < 40 ? 0.5 : 0.2); },
+    score: function (a, w) {
+      if (NS.modes && NS.modes.lecturerTurbo && NS.modes.lecturerTurbo()) return 0;
+      return w.hunt ? 0 : (a.anger < 40 ? 0.5 : 0.2);
+    },
     start: function (a) { a.d.s = N.pick(M.shelves || []); a.d.said = 0; },
     tick: function (a, w, dt) {
       var s = a.d.s; if (!s) return true;
@@ -95,6 +105,42 @@
       a.yaw = s.yaw; a.pose = 'talk';
       if (!a.d.said) { a.d.said = 1; N.say(a, 'lecturer_item_' + (LECT[s.id] || 1), { prio: 1 }); N.wait(a, 7); return; }
       return !N.waiting(a);
+    }
+  };
+  var turboDrift = {
+    id: 'turboDrift', cd: 2, commit: 3, stick: 0.5,
+    score: function (a, w) {
+      if (!NS.modes || !NS.modes.lecturerTurbo || !NS.modes.lecturerTurbo()) return 0;
+      return w.hidden ? 0 : 1.15;
+    },
+    start: function (a) {
+      a.alert = true; a.d.driftCd = 0; a.d.biteCd = 0; a.pose = 'drift';
+      if (NS.audio && NS.audio.tireScreech) NS.audio.tireScreech(0);
+      N.say(a, 'lecturer_drift', { prio: 2, force: true });
+    },
+    tick: function (a, w, dt) {
+      if (!NS.modes || !NS.modes.lecturerTurbo || !NS.modes.lecturerTurbo()) { a.driftTilt = 0; return true; }
+      var t = N.targetNear ? N.targetNear(a.x, a.z) : { id: 'mj', x: w.P.x, z: w.P.z };
+      if (!t) return true;
+      a.targetId = t.id; a.targetPos = t;
+      var r = moveTo(a, t.x, t.z, 4.45, dt);
+      var d = Math.hypot(t.x - a.x, t.z - a.z);
+      a.d.driftCd -= dt; a.d.biteCd -= dt;
+      if (a.d.driftCd <= 0 && d < 7 && d > 2.2) {
+        a.d.driftCd = 3.2;
+        if (NS.audio && NS.audio.tireScreech) NS.audio.tireScreech(0);
+      }
+      a.driftTilt = Math.sin(w.time * 7) * 0.22;
+      a.pose = d < 2.2 ? 'bite' : 'drift';
+      if (d < 1.35 && a.d.biteCd <= 0) {
+        a.d.biteCd = 2.0;
+        if (NS.audio && NS.audio.lecturerBite) NS.audio.lecturerBite();
+        N.say(a, 'lecturer_bite', { prio: 2, force: true });
+        if (NS.modes && NS.modes.onLecturerBite) NS.modes.onLecturerBite(a, t);
+        else N.catchPlayer(a);
+        return true;
+      }
+      if (r === 'blocked') return true;
     }
   };
   var entangle = {
@@ -110,17 +156,21 @@
       }
       var r = seenMove(a, w, a.def.speed.run, dt);
       if (!r) return true;
-      a.pose = 'push'; a.alert = true;
+      a.pose = 'drift'; a.alert = true; a.driftTilt = 0.14;
       if (canGrab(a, w, 1.7)) {
+        a.pose = 'bite';
         N.slowPlayer(0.45, 1.0);                             // 纠缠：贴身时玩家走不快
         a.d.held += dt;
-        if (a.d.held >= 1.4) { N.catchPlayer(a); return true; }
+        if (a.d.held >= 1.4) {
+          if (NS.audio && NS.audio.lecturerBite) NS.audio.lecturerBite();
+          N.catchPlayer(a); return true;
+        }
       } else a.d.held = Math.max(0, a.d.held - dt * 0.5);
-      if (a.actT > 22 || r === 'blocked') return true;
+      if (a.actT > 22 || r === 'blocked') { a.driftTilt = 0; return true; }
     }
   };
   var lectHold = {
-    id: 'hold', quiet: true, score: function (a, w) { return w.hunt ? 0.7 : 0; },
+    id: 'hold', quiet: true, score: function (a, w) { return w.hunt && !(NS.modes && NS.modes.lecturerTurbo && NS.modes.lecturerTurbo()) ? 0.7 : 0; },
     start: function (a) { N.say(a, 'lecturer_anomaly_1', { prio: 1 }); N.wait(a, 6); },
     tick: function (a, w, dt) {
       if (!w.hunt) return true;
@@ -130,9 +180,9 @@
   };
   D.chars.lecturer = {
     name: '讲解师', model: 'lecturer', voice: true,
-    sense: { sight: 7.5, fov: 2.4, wallMul: 0.55, minHear: 2, crouchMul: 0.6 },
-    think: 0.4, loco: 'walk', speed: { walk: 1.25, run: 1.9 }, calm: 1.2,
-    actions: [entangle, lectHold, lecture, roamAct('roam', ['fb0', 'fb1', 'fb2', 'fa0', 'fa1', 'fa2', 'fz0', 'fz1', 'fz2', 'ar0', 'a2s', 'sN0'], { score: 0.28 }), idleAct(0.05, [2, 5])],
+    sense: { sight: 8.5, fov: 2.6, wallMul: 0.55, minHear: 2.5, crouchMul: 0.6 },
+    think: 0.35, loco: 'walk', speed: { walk: 1.35, run: 2.4 }, calm: 1.2,
+    actions: [turboDrift, entangle, lectHold, lecture, roamAct('roam', ['fb0', 'fb1', 'fb2', 'fa0', 'fa1', 'fa2', 'fz0', 'fz1', 'fz2', 'ar0', 'a2s', 'sN0'], { score: 0.28 }), idleAct(0.05, [2, 5])],
     onSpawn: function (a) { a.st.stage = a.st.stage || 'in'; },
     onEvent: function (a, ev, d) {
       if (ev === 'item:broken' && N.dist(a, d.x, d.z) < 9) N.say(a, 'lecturer_anomaly_2', { prio: 1 });
@@ -485,6 +535,21 @@
           N.say(a, 'iron_offer', { prio: 1 });
         }
       });
+      N.addInt(a, {
+        key: 'E', posY: 1.45, prio: 1,
+        near: function () { return a.active && N.dist(a, w.P.x, w.P.z) < 2.4; },
+        enabled: function () { return a.active && a.st.stage !== 'out' && !a.conv && !N.onCd(a, 'flash') && (!w.market || !w.market.firstBroken()); },
+        label: function () { return '<b>E</b> 买发高爆闪光弹震慑追兵（2 包棍母辣条）'; },
+        act: function () {
+          if (!N.pay(2, 'flash')) { N.say(a, 'iron_jarvis_no', { prio: 1 }); return; }
+          N.cd(a, 'flash', 25);
+          N.say(a, 'iron_repair', { prio: 2, force: true });
+          if (NS.audio && NS.audio.bossShockwave) NS.audio.bossShockwave();
+          if (NS.npc && NS.npc.stunNearby) NS.npc.stunNearby(w.P.x, w.P.z, 14, 4.5);
+          if (NS.modes && NS.modes.stunEnemies) NS.modes.stunEnemies(4.5);
+          w.emit('iron:flash', { x: w.P.x, z: w.P.z });
+        }
+      });
     }
   };
 
@@ -608,9 +673,13 @@
   var ROUND = ['b0', 'c3', 'c5', 'c6', 'sv2', 'sv1', 'sv0', 'fz0', 'fz1', 'fo0', 'fb1', 'ar0', 'a2s', 'sN0', 'stf2', 'sDoor', 'h0', 'e2', 'w0', 'c0', 'c1', 'c2', 'c3', 'b0'];
   var desk = {
     id: 'desk', quiet: true, stick: 0.3,
-    score: function (a, w) { return w.market && w.market.domainOn() ? 0 : 0.5; },
+    score: function (a, w) {
+      if (NS.modes && NS.modes.clownControlled && NS.modes.clownControlled()) return 0;
+      return w.market && w.market.domainOn() ? 0 : 0.5;
+    },
     start: function (a) { N.wait(a, N.rr(8, 16)); },
     tick: function (a, w, dt) {
+      if (NS.modes && NS.modes.clownControlled && NS.modes.clownControlled()) return true;
       if (Math.hypot(a.x - S.bossDesk[0], a.z - S.bossDesk[1]) > 0.5) { moveTo(a, S.bossDesk[0], S.bossDesk[1], a.def.speed.walk, dt); return; }
       a.yaw += N.angDiff(0, a.yaw) * Math.min(1, dt * 3);                 // 面朝办公室门口
       return !N.waiting(a);
@@ -618,9 +687,13 @@
   };
   var round = {
     id: 'round', quiet: true, cd: 170,
-    score: function (a, w) { return w.time < 140 || w.hunt || N.onCd(a, 'round') || (w.market && w.market.domainOn()) ? 0 : 0.6; },
+    score: function (a, w) {
+      if (NS.modes && NS.modes.clownControlled && NS.modes.clownControlled()) return 0;
+      return w.time < 140 || w.hunt || N.onCd(a, 'round') || (w.market && w.market.domainOn()) ? 0 : 0.6;
+    },
     start: function (a) { a.d.i = 0; a.d.said = 0; a.d.hi = 0; },
     tick: function (a, w, dt) {
+      if (NS.modes && NS.modes.clownControlled && NS.modes.clownControlled()) return true;
       if (a.d.i >= ROUND.length) return true;
       var name = ROUND[a.d.i], p = w.node(name);
       if (!p) { a.d.i++; return; }
@@ -634,12 +707,19 @@
   };
   var bossAct = {
     id: 'boss', commit: 2,
-    score: function (a, w) { return w.market && w.market.domainOn() ? 1 : 0; },
+    score: function (a, w) {
+      if (NS.modes && NS.modes.clownControlled && NS.modes.clownControlled()) return 1.5;
+      return w.market && w.market.domainOn() ? 1 : 0;
+    },
     start: function (a) {
+      if (NS.modes && NS.modes.clownControlled && NS.modes.clownControlled()) return;
       if (Math.hypot(a.x - S.bossStand[0], a.z - S.bossStand[1]) > 12) { a.x = S.bossStand[0]; a.z = S.bossStand[1]; a.path = null; }   // 老板直接出现在卖场
       N.say(a, 'clown_boss_taunt_1', { prio: 3, force: true });
     },
     tick: function (a, w, dt) {
+      if (NS.modes && NS.modes.clownControlled && NS.modes.clownControlled()) {
+        return NS.modes.tickClown(a, w, dt, moveTo, N);
+      }
       if (!w.market || !w.market.domainOn()) return true;
       if (Math.hypot(a.x - S.bossStand[0], a.z - S.bossStand[1]) > 0.6) { moveTo(a, S.bossStand[0], S.bossStand[1], a.def.speed.run, dt); return; }
       N.face(a, S.food[0], S.food[1], Math.min(1, dt * 4));

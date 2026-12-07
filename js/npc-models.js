@@ -301,16 +301,51 @@
     J.head.rotation.set(p.headX, p.headY + look * 0.7, p.headZ);
   }
 
-  /* 组装成对外的 model */
+  /* 组装成对外的 model（含通用白色粘液糊身图层） */
+  function attachSlime(J) {
+    var slimeMat = new THREE.MeshPhongMaterial({ color: 0xfbf8ef, specular: 0xffffff, shininess: 90, emissive: 0x201f1b });
+    var blobs = [];
+    function blob(parent, r, x, y, z, sx, sy, sz) {
+      var m = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), slimeMat);
+      m.position.set(x, y, z); m.scale.set(sx || 1, sy || 1, sz || 1);
+      m.visible = false; parent.add(m);
+      blobs.push({ mesh: m, sx: sx || 1, sy: sy || 1, sz: sz || 1 });
+    }
+    if (J.head) {
+      blob(J.head, 0.08, 0.04, 0.06, 0.09, 1.1, 0.7, 0.6);
+      blob(J.head, 0.065, -0.05, 0.02, 0.1, 1.0, 1.2, 0.5);
+    }
+    if (J.torso) {
+      blob(J.torso, 0.13, 0.06, 0.34, 0.14, 1.2, 0.9, 0.6);
+      blob(J.torso, 0.11, -0.09, 0.22, 0.13, 1.0, 1.1, 0.6);
+      blob(J.torso, 0.09, 0.18, 0.5, 0.04, 1.0, 0.6, 1.0);
+      blob(J.torso, 0.09, -0.18, 0.5, 0.04, 1.0, 0.6, 1.0);
+    }
+    return function setSlime(lv) {
+      lv = clamp(lv || 0, 0, 1);
+      var count = Math.ceil(lv * blobs.length);
+      var k = 0.65 + lv * 0.55;
+      for (var i = 0; i < blobs.length; i++) {
+        var b = blobs[i];
+        b.mesh.visible = i < count;
+        if (b.mesh.visible) b.mesh.scale.set(b.sx * k, b.sy * k, b.sz * k);
+      }
+    };
+  }
   function model(J, o) {
     if (o.scale) J.group.scale.setScalar(o.scale);
     blobShadow(J.group, o.blob || o.radius * 1.15);
+    var setSlime = attachSlime(J);
     finish(J.group);
     var A = animator(o.keys || HKEYS, o.base, o.pose, o.apply);
     A.step(0, { pose: 'idle' });                             /* 构造时先摆好待机姿势 */
     return {
       group: J.group, height: o.height, radius: o.radius, placeholder: !!o.placeholder,
-      parts: o.parts, animate: function (dt, st) { A.step(dt, st); }
+      parts: o.parts, setSlime: setSlime,
+      animate: function (dt, st) {
+        if (st && st.slime !== undefined) setSlime(st.slime);
+        A.step(dt, st);
+      }
     };
   }
 
@@ -501,6 +536,18 @@
         p.armLz = -0.22; p.armRz = 0.22;
         p.elbowL = -0.4 + sn * 0.15; p.elbowR = -0.4 - sn * 0.15;
         p.headX = -0.1; p.wheel = 1;
+      } else if (name === 'drift') {
+        /* 涡轮漂移模式：身体前压甩尾，车轮疯狂空转 */
+        p.lean = 0.32; p.wheel = 2.6;
+        p.armL = -0.7; p.elbowL = -0.9; p.armLz = -0.25;
+        p.armR = -1.6; p.elbowR = -0.15; p.armRz = 0.12;
+        p.headX = -0.18; p.headZ = (s.driftTilt || 0.25);
+      } else if (name === 'bite') {
+        /* 疯狂啃咬：头和上身猛往前探 */
+        var ch = Math.sin(t * 18);
+        p.lean = 0.45 + ch * 0.18; p.wheel = 0.4;
+        p.armL = -1.2; p.elbowL = -0.4; p.armR = -1.2; p.elbowR = -0.4;
+        p.headX = 0.2 + ch * 0.25; p.jaw = 0.5 + ch * 0.5;
       } else if (name === 'chase') {
         p.lean = 0.12; p.wheel = 1;
         p.armL = -0.5; p.elbowL = -0.8; p.armLz = -0.15;
@@ -541,7 +588,8 @@
         J.armL.rotation.set(p.armL, 0, p.armLz); J.armR.rotation.set(p.armR, 0, p.armRz);
         J.elbowL.rotation.x = p.elbowL; J.elbowR.rotation.x = p.elbowR;
         J.head.rotation.set(p.headX, p.headY + look * 0.7, p.headZ);
-        var spin = dt * Math.max(0, s.speed || 0) / 0.3 * p.wheel;
+        chair.rotation.z = (s.pose === 'drift') ? (s.driftTilt || 0) * 0.35 : 0;
+        var spin = dt * Math.max(0.2, s.speed || 0) / 0.3 * p.wheel;
         wheelL.rotation.x += spin; wheelR.rotation.x += spin;
       }
     });
@@ -1105,14 +1153,27 @@
     var base = { armL: -0.5, elbowL: -1.7 };                       /* 左手举着大喇叭 */
     var pose = humanPose(cfg, {
       special: function (name, p, s, ph, t) {
-        if (name !== 'eat') return false;
-        /* 端着一碗面 */
-        var ch = Math.sin(t * 6.5);
-        p.armR = -0.95; p.elbowR = -1.3; p.armRz = -0.15;       /* 碗端到嘴边 */
-        p.armL += 0.2; p.elbowL += 0.3;
-        p.lean += 0.14 + ch * 0.02; p.headX += 0.28 + ch * 0.08; p.headY = -0.1;
-        p.jaw = 0.4 + ch * 0.4;
-        return true;
+        if (name === 'eat') {
+          var ch = Math.sin(t * 6.5);
+          p.armR = -0.95; p.elbowR = -1.3; p.armRz = -0.15;
+          p.armL += 0.2; p.elbowL += 0.3;
+          p.lean += 0.14 + ch * 0.02; p.headX += 0.28 + ch * 0.08; p.headY = -0.1;
+          p.jaw = 0.4 + ch * 0.4;
+          return true;
+        }
+        if (name === 'shockwave') {
+          p.armL = -2.2; p.elbowL = -0.4; p.armR = -1.6; p.elbowR = -0.5;
+          p.lean = -0.12; p.headX = -0.25; p.jaw = 0.9;
+          return true;
+        }
+        if (name === 'slip') {
+          /* 糊满白奶滑倒跪地求饶 */
+          p.bodyY = -0.52; p.lean = 0.95; p.legL = -1.4; p.legR = -1.4; p.kneeL = 1.8; p.kneeR = 1.8;
+          p.armL = -1.1; p.armR = -1.1; p.elbowL = -0.8; p.elbowR = -0.8;
+          p.headX = -0.4; p.headZ = Math.sin(t * 9) * 0.14; p.jaw = 0.6;
+          return true;
+        }
+        return false;
       },
       talk: function (p, s, t) { p.armL += -0.25; p.elbowL += -0.1; }
     });
@@ -1248,6 +1309,105 @@
     };
   }
 
+  /* ==================== MJ 蜘蛛侠（玩家联机外观：不同配色头套 + 67超市围裙 + 可持枪） ==================== */
+  var PLAYER_SKINS = {
+    classic:        { name: '经典红蓝 MJ',       suit: 0xb8241e, accent: 0x1a3d7a, apron: 0xf4c430, eye: 0xf4f6f8 },
+    mj_classic:     { name: '爱慕杰 MJ',         suit: 0xc82328, accent: 0x1d4ea0, apron: 0xf4c430, eye: 0xf4f6f8 },
+    stealth:        { name: '暗夜黑金 MJ',       suit: 0x171a21, accent: 0xd4a438, apron: 0x2a2f38, eye: 0xffe48f },
+    mj_dark:        { name: '黑化共生体 MJ',     suit: 0x16181e, accent: 0xf1f3f5, apron: 0xd93829, eye: 0xffffff },
+    intern_67:      { name: '67超市金牌实习生',  suit: 0x2b6ec7, accent: 0x1f252e, apron: 0xc8eb38, eye: 0x111111 },
+    milk_ranger:    { name: '奶娃冲锋手',        suit: 0xf4f0e4, accent: 0x2d323a, apron: 0x1e6fd9, eye: 0x1b2b3a },
+    warehouse_king: { name: '后仓搬砖战神',      suit: 0x45583a, accent: 0x272a24, apron: 0xe8a317, eye: 0x151515 },
+    goblin:         { name: '狂暴绿紫 MJ',       suit: 0x2e6f3a, accent: 0x5d2e7a, apron: 0x723494, eye: 0xb9ff7a },
+    meme:           { name: '粉红草莓 MJ',       suit: 0xd45b8c, accent: 0xf2e9ee, apron: 0xe688ad, eye: 0xffffff }
+  };
+  function buildPlayer(skinId) {
+    var sk = PLAYER_SKINS[skinId] || PLAYER_SKINS.classic;
+    var M = {
+      suit: mat({ color: sk.suit, map: grainTex(101) }),
+      accent: mat({ color: sk.accent, map: grainTex(102) }),
+      apron: mat({ color: sk.apron, map: grainTex(103) }),
+      eye: new THREE.MeshBasicMaterial({ color: sk.eye }),
+      dark: mat({ color: 0x111317 }),
+      gunMetal: mat({ color: 0x262a30 }),
+      gunWood: mat({ color: 0x6f4322 })
+    };
+    var J = skeleton({ hipY: 0.9, hipW: 0.095, thigh: 0.44, shin: 0.42, shoulderW: 0.27, shoulderY: 0.54, upper: 0.29, fore: 0.26, headY: 0.72 });
+    var T = J.torso, H = J.head;
+    box(T, 0.34, 0.18, 0.2, M.accent, 0, 0.06, 0);
+    box(T, 0.38, 0.24, 0.22, M.suit, 0, 0.25, 0);
+    box(T, 0.44, 0.24, 0.24, M.suit, 0, 0.42, 0);
+    box(T, 0.52, 0.09, 0.21, M.accent, 0, 0.53, 0);
+    // 67 超市围裙（正面护胸 + 挂带）
+    var apronM = box(T, 0.33, 0.52, 0.025, M.apron, 0, 0.21, 0.128);
+    apronM.userData.isApron = true;
+    box(T, 0.14, 0.12, 0.032, mat({ color: 0xf4f1e6 }), 0, 0.33, 0.13);
+    cyl(T, 0.055, 0.07, 0.08, 8, M.suit, 0, 0.62, 0);
+
+    // 蜘蛛侠头套 + 经典白眼罩
+    var skull = sph(H, 0.122, M.suit, 0, 0, 0, 12, 9); skull.scale.set(0.95, 1.08, 1.0);
+    [-1, 1].forEach(function (sd) {
+      var eyeRim = box(H, 0.058, 0.042, 0.02, M.dark, sd * 0.048, 0.028, 0.112);
+      eyeRim.rotation.z = sd * 0.24;
+      var eyeWhite = box(H, 0.044, 0.028, 0.024, M.eye, sd * 0.048, 0.028, 0.116);
+      eyeWhite.rotation.z = sd * 0.24;
+    });
+
+    [-1, 1].forEach(function (sd) {
+      var s = sd < 0 ? 'L' : 'R';
+      seg(J['leg' + s], 0.075, 0.058, 0.44, M.accent, 8);
+      seg(J['knee' + s], 0.058, 0.044, 0.42, M.suit, 8);
+      box(J['foot' + s], 0.1, 0.06, 0.24, M.suit, 0, -0.03, 0.045);
+      sph(J['arm' + s], 0.072, M.suit, 0, 0, 0, 8, 6);
+      seg(J['arm' + s], 0.056, 0.046, 0.29, M.suit, 8);
+      seg(J['elbow' + s], 0.048, 0.04, 0.26, M.accent, 8);
+      box(J['hand' + s], 0.068, 0.085, 0.048, M.suit, 0, -0.042, 0);
+    });
+
+    // 第三人称可见霰弹枪模型（挂右手）
+    var gun = new THREE.Group(); gun.position.set(0, -0.04, 0.04); gun.visible = false;
+    var gb = box(gun, 0.045, 0.065, 0.56, M.gunMetal, 0, 0, 0.22); gb.rotation.x = Math.PI / 2;
+    box(gun, 0.04, 0.045, 0.24, M.gunWood, 0, -0.02, 0.06);
+    box(gun, 0.045, 0.045, 0.18, M.gunWood, 0, -0.02, 0.28);
+    J.handR.add(gun);
+
+    var parts = joints(J); parts.gun = gun;
+    var cfg = {
+      thigh: 0.44, shin: 0.42,
+      walk: { ref: 1.8, amp: 0.45, knee: 0.75, bob: 0.025, lean: 0.05, twist: 0.09, swing: 0.45, elbow: 0.25 },
+      run: { ref: 3.4, amp: 0.65, knee: 1.15, bob: 0.045, lean: 0.18, twist: 0.14, swing: 0.7, elbow: 0.55 }
+    };
+    var pose = humanPose(cfg, {
+      special: function (name, p, s, ph, t) {
+        if (name === 'downed') {
+          p.bodyY = -0.62; p.lean = 1.25; p.legL = -1.2; p.legR = -1.3; p.kneeL = 1.6; p.kneeR = 1.6;
+          p.armL = -0.8; p.armR = -1.6 + Math.sin(t * 7) * 0.25; p.headX = -0.5;
+          return true;
+        }
+        if (name === 'ride') {
+          p.legL = -1.3; p.legR = -1.3; p.kneeL = 1.4; p.kneeR = 1.4;
+          p.armL = -1.0; p.armR = -1.1; p.elbowL = -0.4; p.elbowR = -0.4;
+          return true;
+        }
+        if (name === 'shoot') {
+          if ((s.speed || 0) > 0.15) gait(p, s, ph, (s.speed || 0) > 2.6 ? cfg.run : cfg.walk);
+          p.armR = -1.45; p.elbowR = -0.15; p.armL = -1.15; p.elbowL = -0.65;
+          return true;
+        }
+        return false;
+      }
+    });
+    var mdl = model(J, {
+      height: 1.75, radius: 0.32, parts: parts, pose: pose,
+      apply: function (p, s) {
+        applyHuman(J, p, s);
+        gun.visible = !!s.hasGun;
+      }
+    });
+    mdl.setWeapon = function (has) { gun.visible = !!has; };
+    return mdl;
+  }
+
   /* ==================== 对外接口 ==================== */
   NS.npcModels = {
     guard: function () { return buildGuard(); },
@@ -1260,6 +1420,8 @@
     clown: function () { return buildClown(); },
     antman: function () { return buildAntman(); },
     dario: function () { return buildDario(); },
-    faceless: function () { return buildFaceless(); }
+    faceless: function () { return buildFaceless(); },
+    player: function (skin) { return buildPlayer(skin); },
+    skins: PLAYER_SKINS
   };
 })();

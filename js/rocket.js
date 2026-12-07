@@ -599,6 +599,28 @@
     S.snacks = Math.min(CFG.snack.maxCarry, S.snacks + n); R.hudDirty = true;
     host.phone('火箭浣熊', '活儿干得不错。这包棍母辣条算我的，收银台底下拿的。');
   }
+  function giveSnacks(n, why) {
+    S.snacks = Math.min(CFG.snack.maxCarry, (S.snacks || 0) + (n || 1));
+    R.hudDirty = true;
+    paintHud();
+    return S.snacks;
+  }
+  function rocketService(tierIdx) {
+    var cost = tierIdx === 3 ? 3 : (tierIdx === 2 ? 2 : 1);
+    if ((S.snacks || 0) < cost) { host.sub('棍母辣条不够（需要 ' + cost + ' 包）！', false, 2000); return false; }
+    S.snacks -= cost; R.hudDirty = true; paintHud();
+    if (tierIdx === 1) {
+      if (NS.npc && NS.npc.stunNearby) NS.npc.stunNearby(host.P.x, host.P.z, 18, 5);
+      if (NS.modes && NS.modes.stunEnemies) NS.modes.stunEnemies(4.0);
+      host.sub('火箭大喊：“来打我呀笨蛋！” 追兵被成功引开 10 秒！', false, 3000);
+    } else if (tierIdx === 2) {
+      if (NS.weapons) NS.weapons.supply('火箭军火补给（+12发）');
+    } else if (tierIdx === 3) {
+      if (NS.weapons && NS.weapons.overclock) NS.weapons.overclock(30);
+    }
+    return true;
+  }
+
   function registerInteractions() {
     var pos = new THREE.Vector3();
     function near() { return distP() < 2.5 && !host.playerHidden(); }
@@ -615,6 +637,13 @@
     INT.f = host.addInt({ key: 'F', pos: pos, near: near, enabled: function () { return S.snacks > 0; }, label: labelF, act: giveSnack });
     INT.g = host.addInt({ key: 'G', pos: pos, near: near, enabled: function () { return true; }, label: labelG, act: function () { requestRescue('player'); } });
     INT.x = host.addInt({ key: 'X', pos: pos, near: near, enabled: function () { return true; }, label: labelX, act: askQuiet });
+    INT.svc = host.addInt({
+      key: 'E', pos: pos, prio: 4,
+      near: function () { return distP() < 2.6 && !host.playerHidden() && !!(NS.weapons && NS.weapons.state && NS.weapons.state().unlocked); },
+      enabled: function () { return !!(NS.weapons && NS.weapons.state && NS.weapons.state().unlocked) && (S.snacks || 0) >= 2; },
+      label: function () { return (S.snacks || 0) >= 3 ? '<b>E</b> 3包辣条：超频霰弹枪30秒（或F喂1包）' : '<b>E</b> 2包辣条：补满粘液奶弹'; },
+      act: function () { rocketService((S.snacks || 0) >= 3 ? 3 : 2); }
+    });
     INT.pos = pos;
     MAP.snacks.forEach(function (s) {
       var v = new THREE.Vector3(s.x, s.y + 0.05, s.z);
@@ -815,7 +844,7 @@
     runtime: function () { return R; },
     model: function () { return model; },
     map: function () { return MAP; },
-    gate: rescueGate, requestRescue: requestRescue, talk: talk, giveSnack: giveSnack, askQuiet: askQuiet,
+    gate: rescueGate, requestRescue: requestRescue, talk: talk, giveSnack: giveSnack, giveSnacks: giveSnacks, rocketService: rocketService, askQuiet: askQuiet,
     startMischief: startMischief, setMode: setMode, flee: flee, wander: wander,
     tier: tier, intel: function () { return S.intel; }, items: function () { return items; },
     audio: function () { return audio; }
