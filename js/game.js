@@ -37,6 +37,10 @@
     camera.aspect = w / h; camera.updateProjectionMatrix();
   }
   var W = NS.buildWorld(scene, renderer), L = W.lights;
+  /* 67超市新翼（js/market-data.js）：可行走矩形、路点、门。门的碰撞体在这里并入 W.colliders。 */
+  var MKT = NS.marketData || { walk: [], nodes: {}, edges: [], zones: [] };
+  var MKT_WALK = MKT.walk || [], MKT_DOORS = W.marketDoors || [], MKT_DOOR_COLS = MKT_DOORS.map(function (d) { return d.col; });
+  MKT_DOORS.forEach(function (d) { if (W.colliders.indexOf(d.col) < 0) W.colliders.push(d.col); });
   camera.add(L.flash); camera.add(L.flash.target);
   // 记下每盏灯的原始颜色（恶意度升高时要往上面染红 / 染冷）
   Object.keys(L).forEach(function (k) {
@@ -382,6 +386,10 @@
     if (x >= -7.7 && x <= 7.7 && z >= -11.7 && z <= 8.4) return true;      // 卖场 + 收货间 + 卫生间
     if (x >= -23.7 && x <= -8.5 && z >= -25.7 && z <= -6.5) return true;    // 仓库
     if (x > -8.5 && x < -7.7 && z >= -8.5 && z <= -6.5) return true;        // 收货间通往仓库的门洞
+    for (var i = 0; i < MKT_WALK.length; i++) {                             // 67超市新翼
+      var r = MKT_WALK[i];
+      if (x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3]) return true;
+    }
     return false;
   }
   function inWarehouse(x, z) { return x < -8.2 && z < -6.2; }
@@ -395,6 +403,11 @@
       if (c === W.wcDoor.col && W.wcDoor.open) continue;
       if (c === W.stallDoor.col && W.stallDoor.open) continue;
       if (c === W.frontDoor.col && (W.frontDoor.open || W.frontDoor.a > 0.45)) continue;
+      var mdi = MKT_DOOR_COLS.indexOf(c);
+      if (mdi >= 0) {                                         // 新翼的门：开着不挡；合上时别把人夹死在门洞里
+        if (MKT_DOORS[mdi].open && MKT_DOORS[mdi].a > 0.45) continue;
+        if (overlapsPlayer(c)) continue;
+      }
       // 门在人站的地方合上时，别把人夹死在门洞里
       if ((c === W.backDoor.col || c === W.wcDoor.col || c === W.stallDoor.col || c === W.frontDoor.col) && overlapsPlayer(c)) continue;
       if (x + RAD > c[0] && x - RAD < c[2] && z + RAD > c[1] && z - RAD < c[3]) return true;
@@ -2121,6 +2134,15 @@
       s.a += s.v * dt;
       s.m.rotation.x = s.a + Math.sin(G.t * 1.1 + s.ph) * 0.015;
     }
+    // 67超市新翼的门：有人走近就开；人走远、门洞里没人时自己关上（关着才挡视线和声音）
+    openDoorsAt(P.x, P.z);
+    if (G.hunt) openDoorsNear(G.hunt);
+    for (var mi = 0; mi < MKT_DOORS.length; mi++) {
+      var md = MKT_DOORS[mi];
+      md.a += ((md.open ? 1 : 0) - md.a) * Math.min(1, dt * 6);
+      md.pivot.rotation.y = md.dir * md.a * 1.5;
+      if (md.open && G.t >= (md.until || 0) && !doorwayBusy(md)) { md.open = false; A.door(); }
+    }
   }
   var lastPrompt = '';
   function updateInteract(dt) {
@@ -2662,6 +2684,9 @@
     ['e1', 'm1'], ['m1', 'x1'], ['e2', 'm2'], ['m2', 'rackW'], ['rackW', 'x2'], ['e3', 'm3'], ['m3', 'x3'],
     ['x1', 'x2'], ['x2', 'x3'], ['x3', 'd2'], ['d2', 'd1'], ['d1', 'rackN'], ['rackN', 'd3'], ['d3', 'e4']
   ];
+  /* 67超市新翼的路点并入同一张图（节点名与现有路点不重复） */
+  Object.keys(MKT.nodes || {}).forEach(function (k) { if (!WP[k]) WP[k] = MKT.nodes[k]; });
+  (MKT.edges || []).forEach(function (e) { if (WP[e[0]] && WP[e[1]]) WE.push(e); });
   var WN = Object.keys(WP), WIDX = {}, WADJ = [];
   WN.forEach(function (k, i) { WIDX[k] = i; WADJ.push([]); });
   WE.forEach(function (e) { var a = WIDX[e[0]], b = WIDX[e[1]]; WADJ[a].push(b); WADJ[b].push(a); });
@@ -2675,6 +2700,9 @@
       if (c === W.wcDoor.col && (doorsOpen || (W.wcDoor.open && W.wcDoor.a >= 0.85))) continue;
       if (c === W.backDoor.openCol && !doorsOpen && !W.backDoor.open) continue;
       if (c === W.stallDoor.col && W.stallDoor.open && W.stallDoor.a >= 0.85) continue;
+      if (c === W.frontDoor.col && (doorsOpen || W.frontDoor.open || W.frontDoor.a > 0.45)) continue;   // 店门：NPC 进出卖场
+      var mdi = MKT_DOOR_COLS.indexOf(c);
+      if (mdi >= 0 && (doorsOpen || (MKT_DOORS[mdi].open && MKT_DOORS[mdi].a >= 0.85))) continue;
       if (x + r > c[0] && x - r < c[2] && z + r > c[1] && z - r < c[3]) return true;
     }
     return false;
@@ -2779,11 +2807,21 @@
     }
     planNode(H, 0);
   }
-  function openDoorsNear(H) {
-    var p = H.h.group.position;
-    if (!W.backDoor.open && Math.hypot(p.x + 5.5, p.z + 6.1) < 1.6) { W.backDoor.open = true; A.door(); }
-    if (!W.wcDoor.open && Math.hypot(p.x + 1.9, p.z + 8.95) < 1.6) { W.wcDoor.open = true; A.door(); }
+  function openDoorsAt(x, z) {
+    if (!W.backDoor.open && Math.hypot(x + 5.5, z + 6.1) < 1.6) { W.backDoor.open = true; A.door(); }
+    if (!W.wcDoor.open && Math.hypot(x + 1.9, z + 8.95) < 1.6) { W.wcDoor.open = true; A.door(); }
+    for (var i = 0; i < MKT_DOORS.length; i++) {
+      var d = MKT_DOORS[i];
+      if (!d.open && !d.locked && Math.hypot(x - d.x, z - d.z) < 1.5) { d.open = true; d.until = G.t + 3.5; A.door(); }
+    }
   }
+  /* 门洞里有没有人：有人时门不关，免得把人夹住 */
+  function doorwayBusy(d) {
+    if (Math.abs(P.x - d.x) < 1.25 && Math.abs(P.z - d.z) < 1.25) return true;
+    if (G.hunt) { var hp = G.hunt.h.group.position; if (Math.abs(hp.x - d.x) < 1.25 && Math.abs(hp.z - d.z) < 1.25) return true; }
+    return !!(NS.npc && NS.npc.anyNear && NS.npc.anyNear(d.x, d.z, 1.3));
+  }
+  function openDoorsNear(H) { var p = H.h.group.position; openDoorsAt(p.x, p.z); }
   function moveAlong(H, speed, dt) {
     while (H.path.length) {
       var t = WP[WN[H.path[0]]];
