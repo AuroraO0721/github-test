@@ -33,6 +33,6 @@ var server = http.createServer(function (req, res) {
 });
 
 server.listen(PORT, '127.0.0.1', function () {
-  console.log('夜班 · 24H 便利店 已启动：http://localhost:' + PORT + '/');
+  console.log('夜班 · 67超市 已启动：http://localhost:' + PORT + '/');
   console.log('游玩期间请不要关闭这个黑窗口，关掉窗口即可退出服务。');
 });

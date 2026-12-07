@@ -418,11 +418,12 @@
     document.body.appendChild(f);
     requestAnimationFrame(function () { f.style.opacity = 1; });
     setTimeout(function () {
+      f.style.opacity = 0;
+      setTimeout(function () { if (f.parentNode) f.parentNode.removeChild(f); }, 300);
+      if (!host || host.G.over || (host.G.hunt && host.G.hunt.exec) || host.G.caughtBy) return;
       P.x = p.tx; P.z = p.tz;
       if (o.onUse) o.onUse();
       emit('portal:use', { by: p.by, x: p.tx, z: p.tz });
-      f.style.opacity = 0;
-      setTimeout(function () { if (f.parentNode) f.parentNode.removeChild(f); }, 300);
     }, 240);
     closePortal(p);
   }

@@ -1,4 +1,4 @@
-// Pure-Go packager for 《夜班 · 24H 便利店》 standalone Windows EXE.
+// Pure-Go packager for 《夜班 · 67超市》 standalone Windows EXE.
 // 1. Packs runtime game files into tools/exe/assets.zip (skipping unused AI product drafts).
 // 2. Generates a crisp multi-resolution custom icon (nightshift.ico).
 // 3. Writes tools/exe/rsrc_windows_amd64.syso containing the icon and PerMonitorV2 DPI manifest.
@@ -123,14 +123,18 @@ func buildAssetsZip(rootDir, outPath string) (int, int64, error) {
 			if walkErr != nil {
 				return walkErr
 			}
-			if d.IsDir() {
-				return nil
-			}
 			relFromRoot, err := filepath.Rel(rootDir, p)
 			if err != nil {
 				return err
 			}
 			rel := filepath.ToSlash(relFromRoot)
+			if d.IsDir() {
+				// Skip dev-only TTS directory (only used locally with ?devvoice=1)
+				if rel == "assets/voice_dev" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
 			base := d.Name()
 			// Skip unused AI product drafts in assets/tex/
 			if filepath.ToSlash(filepath.Dir(rel)) == "assets/tex" && skipAIProd.MatchString(base) {
@@ -441,7 +445,7 @@ func maxInt(a, b int) int {
 const appManifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity version="1.0.0.0" processorArchitecture="amd64" name="NightShift.ConvenienceStore" type="win32"/>
-  <description>夜班 · 24H 便利店</description>
+  <description>夜班 · 67超市</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

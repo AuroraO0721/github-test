@@ -2143,7 +2143,8 @@
       s.m.rotation.x = s.a + Math.sin(G.t * 1.1 + s.ph) * 0.015;
     }
     // 67超市新翼的门：有人走近就开；人走远、门洞里没人时自己关上（关着才挡视线和声音）
-    openDoorsAt(P.x, P.z);
+    // 原版收货间门 / 卫生间门保留给玩家按 E 手动开关，不自动顶开
+    openMktDoorsAt(P.x, P.z);
     if (G.hunt) openDoorsNear(G.hunt);
     for (var mi = 0; mi < MKT_DOORS.length; mi++) {
       var md = MKT_DOORS[mi];
@@ -2852,13 +2853,16 @@
     }
     planNode(H, 0);
   }
-  function openDoorsAt(x, z) {
-    if (!W.backDoor.open && Math.hypot(x + 5.5, z + 6.1) < 1.6) { W.backDoor.open = true; A.door(); }
-    if (!W.wcDoor.open && Math.hypot(x + 1.9, z + 8.95) < 1.6) { W.wcDoor.open = true; A.door(); }
+  function openMktDoorsAt(x, z) {
     for (var i = 0; i < MKT_DOORS.length; i++) {
       var d = MKT_DOORS[i];
       if (!d.open && !d.locked && Math.hypot(x - d.x, z - d.z) < 1.5) { d.open = true; d.until = G.t + 3.5; A.door(); }
     }
+  }
+  function openDoorsAt(x, z) {
+    if (!W.backDoor.open && Math.hypot(x + 5.5, z + 6.1) < 1.6) { W.backDoor.open = true; A.door(); }
+    if (!W.wcDoor.open && Math.hypot(x + 1.9, z + 8.95) < 1.6) { W.wcDoor.open = true; A.door(); }
+    openMktDoorsAt(x, z);
   }
   /* 门洞里有没有人：有人时门不关，免得把人夹住 */
   function doorwayBusy(d) {
@@ -3567,7 +3571,7 @@
     else if (!G.paused && !G.over) update(raw * SPEED);
     W.updateWeather(steadyMenu && !G.started ? 0 : raw, !powerOut() && !G.lightsOff);
     if (NS.opening && NS.opening.active()) NS.opening.update(raw);
-    if (NS.failShow && NS.failShow.active()) NS.failShow.update(raw);
+    if (NS.failShow && NS.failShow.active()) { NS.failShow.update(raw); if (G.over && NS.voice) NS.voice.update(raw); }
     render();
   }
 

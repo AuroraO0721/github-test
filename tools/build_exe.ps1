@@ -1,6 +1,6 @@
 ﻿$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-try { $Host.UI.RawUI.WindowTitle = '打包《夜班 · 24H 便利店》桌面版 EXE' } catch {}
+try { $Host.UI.RawUI.WindowTitle = '打包《夜班 · 67超市》桌面版 EXE' } catch {}
 
 $Root = Split-Path -Parent $PSScriptRoot
 $ExeDir = Join-Path $PSScriptRoot 'exe'
