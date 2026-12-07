@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>夜班 · 24H 便利店</title>
+<title>夜班 · 67超市</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -57,6 +57,7 @@ canvas#c.psx{image-rendering:pixelated}
 #keys{position:absolute;left:20px;bottom:14px;font-size:11px;color:#9aa0a8;letter-spacing:1px;line-height:1.9;
   background:rgba(6,8,12,.62);padding:6px 12px 7px;border-radius:4px;transition:opacity 1.4s}
 #keys b{color:#d5d8dc;font-weight:400;border:1px solid #555a61;padding:0 4px;border-radius:2px;margin-right:3px}
+#snack{position:absolute;right:20px;bottom:16px;font-size:12px;color:#f0dcae;letter-spacing:1px;text-shadow:0 1px 2px #000;opacity:.92;text-align:right}
 
 /* ---------- 弹层 ---------- */
 .overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none}
@@ -279,6 +280,7 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
   <div id="prompt"></div>
   <div id="holdbar"><i></i></div>
   <div id="sub"></div>
+  <div id="snack"></div>
   <div id="breath-prompt">按住 <b>空格</b> 屏住呼吸</div>
   <div id="toasts"></div>
   <div id="keys">
@@ -307,7 +309,7 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
 
 <div id="rules">
   <h2>夜班工作清单</h2>
-  <div class="rsub">鲸鱼便利 24H</div>
+  <div class="rsub">67超市 24H</div>
   <ol></ol>
   <div class="rclose">按 H 收起</div>
 </div>
@@ -320,7 +322,7 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
 
 <div id="start" class="screen menu-screen">
   <div class="menu-content">
-    <div class="shift-label"><i aria-hidden="true"></i>鲸鱼便利 24H <time>00:00</time></div>
+    <div class="shift-label"><i aria-hidden="true"></i>67超市 24H <time>00:00</time></div>
     <h1>夜班</h1>
     <p class="intro" id="start-intro"></p>
     <div class="menu-actions">
@@ -411,6 +413,21 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
 <script src="js/surface.js"></script>
 <script src="js/world.js"></script>
 <script src="js/entities.js"></script>
+<!-- 67超市：地图数据 → 语音注册表 → 角色模型 → 语音引擎 → NPC 框架 → 新翼几何体 → 失败演出 → 经营与开场 -->
+<script src="js/market-data.js"></script>
+<script src="js/voice-data.js"></script>
+<script src="js/rocket-data.js"></script>
+<script src="js/rocket-model.js"></script>
+<script src="js/npc-models.js"></script>
+<script src="js/voice.js"></script>
+<script src="js/rocket-audio.js"></script>
+<script src="js/npc-core.js"></script>
+<script src="js/npc-data.js"></script>
+<script src="js/market-world.js"></script>
+<script src="js/failshow.js"></script>
+<script src="js/market.js"></script>
+<script src="js/opening.js"></script>
+<script src="js/rocket.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>

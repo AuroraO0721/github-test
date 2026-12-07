@@ -234,20 +234,25 @@
 
     /* ---------- 墙体 ---------- */
     b.box(-8.1, 1.6, 0, 0.2, 3.2, 12.4, WHITE, 'wall');
-    b.box(8.1, 1.6, 0, 0.2, 3.2, 12.4, WHITE, 'wall');
+    b.box(8.1, 1.6, -2.6, 0.2, 3.2, 7.2, WHITE, 'wall');            // 东墙北段（拱门以北）
+    b.box(8.1, 1.6, 4.5, 0.2, 3.2, 3.4, WHITE, 'wall');             // 东墙南段（拱门以南）
+    b.box(8.1, 2.8, 1.9, 0.2, 0.8, 1.8, WHITE, 'wall');             // 拱门过梁（门洞 z∈[1.0,2.8]，高 2.4m）
     b.box(-7.025, 1.6, -6.1, 1.95, 3.2, 0.2, WHITE, 'wall');           // 后墙左段（后仓门左侧）
     b.box(1.625, 1.6, -6.1, 13.15, 3.2, 0.2, WHITE, 'wall');           // 后墙右段
     b.box(-5.5, 2.65, -6.1, 1.1, 1.1, 0.2, WHITE, 'wall');             // 门楣
     // 墙面腰线
     b.box(-7.99, 1.05, 0, 0.02, 0.16, 12, 0x1e6fd9);
     b.box(-7.99, 0.93, 0, 0.02, 0.05, 12, 0xff8a1f);
-    b.box(7.99, 1.05, 0, 0.02, 0.16, 12, 0x1e6fd9);
-    b.box(7.99, 0.93, 0, 0.02, 0.05, 12, 0xff8a1f);
+    b.box(7.99, 1.05, -2.5, 0.02, 0.16, 7.0, 0x1e6fd9);
+    b.box(7.99, 1.05, 4.4, 0.02, 0.16, 3.2, 0x1e6fd9);
+    b.box(7.99, 0.93, -2.5, 0.02, 0.05, 7.0, 0xff8a1f);
+    b.box(7.99, 0.93, 4.4, 0.02, 0.05, 3.2, 0xff8a1f);
     b.box(1.6, 1.05, -5.99, 13.0, 0.16, 0.02, 0x1e6fd9);
     b.box(1.6, 0.93, -5.99, 13.0, 0.05, 0.02, 0xff8a1f);
     // 踢脚线
     b.box(-7.985, 0.05, 0, 0.03, 0.1, 12, DARK, 'dark');
-    b.box(7.985, 0.05, 0, 0.03, 0.1, 12, DARK, 'dark');
+    b.box(7.985, 0.05, -2.5, 0.03, 0.1, 7.0, DARK, 'dark');
+    b.box(7.985, 0.05, 4.4, 0.03, 0.1, 3.2, DARK, 'dark');
     b.box(-7.025, 0.05, -5.985, 1.95, 0.1, 0.03, DARK, 'dark');
     b.box(1.525, 0.05, -5.985, 12.95, 0.1, 0.03, DARK, 'dark');
     // 后仓
@@ -282,7 +287,7 @@
     }
     socket(-8, 0.35, -1.2, 'x', 1);
     socket(-8, 0.35, 0.2, 'x', 1);
-    socket(8, 0.35, 2.4, 'x', -1);
+    socket(8, 0.35, 4.8, 'x', -1);
     socket(8, 0.35, -5.3, 'x', -1);
     socket(-2.4, 0.35, -6, 'z', 1);
     socket(-3.8, 1.25, -6, 'z', 1);
@@ -749,16 +754,19 @@
     whWall(-24.1, wcz, 0.2, wd + 0.4);                                  // 西墙
     whWall(wcx, -26.1, ww + 0.4, 0.2);                                  // 北墙
     whWall(wcx, -6.1, ww + 0.4, 0.2);                                   // 南墙
-    whWall(-8.1, -19.15, 0.2, 14.1);                                    // 东墙北段（收货间以北）
+    whWall(-8.1, -20.2, 0.2, 12.0);                                     // 东墙北段：门洞以北
+    whWall(-8.1, -12.65, 0.2, 1.1);                                     // 东墙北段：门洞以南
+    b.box(-8.1, 2.4, -13.7, 0.2, 0.4, 1.0, WHITE, 'block');            // 门洞过梁（门洞 z∈[-14.2,-13.2]，高 2.2m）
     b.box(-8.1, 4.1, -9.05, 0.2, 1.8, 6.1, 0xc8d0d6, 'corr');           // 收货间顶棚以上的东墙
     // 墙脚的防潮台
     b.box(-23.97, 0.14, wcz, 0.06, 0.28, wd, 0x8a8880, 'block');
     b.box(wcx, 0.14, -25.97, ww, 0.28, 0.06, 0x8a8880, 'block');
     b.box(wcx, 0.14, -6.23, ww, 0.28, 0.06, 0x8a8880, 'block');
-    b.box(-8.23, 0.14, -19.15, 0.06, 0.28, 14.1, 0x8a8880, 'block');
+    b.box(-8.23, 0.14, -20.2, 0.06, 0.28, 12.0, 0x8a8880, 'block');
+    b.box(-8.23, 0.14, -12.65, 0.06, 0.28, 1.1, 0x8a8880, 'block');
     W.colliders.push(
       [-24.4, -26.4, -24.0, -6.0], [-24.4, -26.4, -8.0, -26.0], [-24.4, -6.2, -8.0, -6.0],
-      [-8.4, -26.4, -8.0, -12.1]
+      [-8.4, -26.4, -8.0, -14.2], [-8.4, -13.2, -8.0, -12.1]
     );
 
     /* 门洞：钢框、门槛、防撞柱、PVC 软门帘 */
@@ -1089,7 +1097,7 @@
 
     /* ---------- 碰撞体 ---------- */
     W.colliders.push(
-      [-8.4, -6.3, -8.0, 6.3], [8.0, -6.3, 8.4, 6.3],
+      [-8.4, -6.3, -8.0, 6.3], [8.0, -6.3, 8.4, 1.0], [8.0, 2.8, 8.4, 6.3],
       [-8.4, -6.3, -6.05, -5.9], [-4.95, -6.3, 8.4, -5.9],
       [-8.4, -12.3, -8.0, -8.8], [-8.4, -6.2, -8.0, -5.9],
       [-8.4, -12.3, -5.6, -12.0], [-4.4, -12.3, -1.8, -12.0],
@@ -1160,7 +1168,7 @@
       g.fillText('24H', w / 2, 90);
       g.shadowColor = '#3d8bff'; g.shadowBlur = 18;
       g.fillStyle = '#8fc0ff'; g.font = '700 54px ' + FONT;
-      g.fillText('鲸鱼便利', w / 2, 200);
+      g.fillText('67超市', w / 2, 200);
     });
     // 招牌挂在玻璃内侧，内外两面的字都朝向读者。
     b.box(-4.6, 2.30, 6.03, 1.8, 0.015, 0.02, 0x20232a, 'paintMetal');
@@ -1198,7 +1206,7 @@
     var posterA = plane(0.5, 0.66, hiring.tex, { lit: true });
     posterA.position.set(-7.985, 1.72, -3.6); posterA.rotation.y = Math.PI / 2; scene.add(posterA);
     var posterB = plane(0.5, 0.66, food.tex, { lit: true });
-    posterB.position.set(7.985, 2.3, 1.7); posterB.rotation.y = -Math.PI / 2; scene.add(posterB);
+    posterB.position.set(7.985, 2.3, 5.0); posterB.rotation.y = -Math.PI / 2; scene.add(posterB);
 
     /* ---------- 湿脚印 / 玻璃上的手印（事件触发后才出现） ---------- */
     var prints = new THREE.Group();
@@ -1248,7 +1256,7 @@
       g.fillStyle = '#2e3c36'; g.font = '700 54px ' + FONT; g.textAlign = 'center';
       g.fillText('夜班工作清单', w / 2, 92);
       g.fillStyle = '#6b6252'; g.font = '22px ' + FONT;
-      g.fillText('鲸鱼便利 24H', w / 2, 134);
+      g.fillText('67超市 24H', w / 2, 134);
       g.textAlign = 'left'; g.fillStyle = '#2a2620'; g.strokeStyle = '#2a2620'; g.lineWidth = 2; g.font = '26px ' + FONT;
       NS.story.checklist.forEach(function (t, i) {
         var y = 215 + i * 62;
@@ -1300,7 +1308,7 @@
       g.fillStyle = o.warn ? '#240608' : '#062a2e'; g.fillRect(0, 0, 320, 200);
       g.fillStyle = o.warn ? '#8e2019' : '#12b8a6'; g.fillRect(0, 0, 320, 34);
       g.fillStyle = o.warn ? '#ffe4de' : '#04211f'; g.font = '700 20px ' + FONT; g.textAlign = 'left'; g.textBaseline = 'middle';
-      g.fillText('鲸鱼便利 POS', 12, 18);
+      g.fillText('67超市 POS', 12, 18);
       g.fillStyle = o.warn ? '#ff6356' : '#bff5ee'; g.font = '22px ' + FONT;
       g.fillText(o.line1 || '', 14, 68);
       if (o.warn) g.fillStyle = '#ffa59e';
@@ -1472,7 +1480,7 @@
       oden: new THREE.Vector3(-7.1, 1.25, 2.25),
       vend: new THREE.Vector3(7.3, 1.0, 3.7),
       posterA: new THREE.Vector3(-7.9, 1.72, -3.6),
-      posterB: new THREE.Vector3(7.9, 2.3, 1.7),
+      posterB: new THREE.Vector3(7.9, 2.3, 5.0),
       breaker: new THREE.Vector3(-2.1, 1.5, -7.2),
       wcDoor: new THREE.Vector3(-1.95, 1.1, -8.95),
       wcLight: new THREE.Vector3(-1.78, 1.3, -8.15),
@@ -1530,6 +1538,7 @@
       W.camHeads[i].i = k;
     };
 
+    if (NS.buildMarket) NS.buildMarket(scene, W, b);
     var staticMesh = b.build();
     staticMesh.traverse(function (mesh) {
       if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true; }

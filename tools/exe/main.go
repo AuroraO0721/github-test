@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	appTitle       = "夜班 · 24H 便利店"
+	appTitle       = "夜班 · 67超市"
 	windowClass    = "NightShift24H_WindowClass"
 	defaultWidth   = 1280
 	defaultHeight  = 720

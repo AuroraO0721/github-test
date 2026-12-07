@@ -1,0 +1,722 @@
+/* 夜班 · 67超市：NPC 角色定义与行为
+   机制在 js/npc-core.js（通过 NS.npcApi 调用）；这里只写「谁、感知参数、什么时候做什么、怎么做」。
+   坐标一律来自 js/market-data.js（路点 M.nodes、站位 M.spots、货架 M.shelves），不在这里写死数字。
+   约定：
+     · 追人只追「最后看见 / 听见的记录」（N.lastSeen），不读玩家实时坐标；跟丢就停。
+     · 贵宾犬只读 15 秒以前的历史轨迹（N.trailAged）来挑等待点，不做无条件追踪。
+     · 跨动作保留的状态放在 a.st（阶段、埋伏点、离场时间……），动作内的临时变量放在 a.d。 */
+(function () {
+  'use strict';
+  var NS = window.NS, N = NS.npcApi, M = NS.marketData, V = NS.voiceData;
+  var D = { chars: {}, schedule: [], convEffects: {}, onTick: null, rumor: 0, antDone: false };
+  var S = M.spots, shelfById = {};
+  (M.shelves || []).forEach(function (s) { shelfById[s.id] = s; });
+
+  /* ================= 小工具 ================= */
+  /* 朝目标走一步；目标挪动超过 0.6 米才重新规划。返回 'arrived' / 'moving' / 'blocked' */
+  function moveTo(a, x, z, speed, dt) {
+    var g = a.d.g;
+    if (!g || !a.path || Math.abs(g.x - x) + Math.abs(g.z - z) > 0.6) { N.go(a, x, z); a.d.g = { x: x, z: z }; }
+    return N.step(a, speed, dt);
+  }
+  /* 追「最后看见玩家的位置」；看不见时不更新记录；没有记录返回 null */
+  function seenMove(a, w, speed, dt) {
+    if (N.seesPlayer(a, w)) N.remember(a, 'mj', w.P.x, w.P.z);
+    var m = N.lastSeen(a, 'mj', 4);
+    return m ? moveTo(a, m.x, m.z, speed, dt) : null;
+  }
+  function canGrab(a, w, r) { return N.seesPlayer(a, w) && N.dist(a, w.P.x, w.P.z) < r; }
+  function idleAct(score, sec) {
+    return {
+      id: 'idle', quiet: true, score: function () { return score; },
+      start: function (a) { N.wait(a, N.rr(sec[0], sec[1])); },
+      tick: function (a) { return !N.waiting(a); }
+    };
+  }
+  function roamAct(id, names, o) {
+    o = o || {};
+    return {
+      id: id, quiet: o.quiet !== false, cd: o.cd || 0,
+      score: function (a, w) { return o.when && !o.when(a, w) ? 0 : (o.score === undefined ? 0.3 : o.score); },
+      start: function (a) { a.d.i = 0; a.d.n = N.pick(names); a.d.w = 0; },
+      tick: function (a, w, dt) {
+        var legs = o.legs || 3;
+        if (a.d.w) {
+          if (!N.waiting(a)) { a.d.w = 0; a.d.i++; if (a.d.i >= legs) return true; a.d.n = N.pick(names); }
+          return;
+        }
+        var p = a.d.n ? w.node(a.d.n) : null;
+        if (!p) { a.d.i++; return a.d.i >= legs; }
+        var r = moveTo(a, p.x, p.z, a.def.speed.walk, dt);
+        if (r === 'moving') return;
+        a.d.i++;
+        if (r === 'blocked') { if (a.d.i >= legs) return true; a.d.n = N.pick(names); return; }
+        a.d.w = 1; N.wait(a, N.rr(1, 3.5));
+        if (o.onArrive) o.onArrive(a, w, a.d.n);
+      }
+    };
+  }
+  /* 离场：不出现在场上（不可见、不参与感知），到点再回来 */
+  function leaveStore(a, w, back) {
+    a.active = false; a.visible = false; a.keep = true;
+    if (a.model) a.model.group.visible = false;
+    a.st.stage = 'out'; a.st.backAt = w.time + (back === undefined ? N.rr(110, 190) : back);
+    w.emit('npc:leave', { id: a.id, x: a.x, z: a.z });
+  }
+  function schedOf(id) { for (var i = 0; i < D.schedule.length; i++) if (D.schedule[i].id === id) return D.schedule[i]; return null; }
+  /* 临时给玩家的「付辣条」交互 */
+  function offerPay(a, w, n, label) {
+    revokePay(a);
+    a.payInt = N.addInt(a, {
+      key: 'E', posY: 0.95,
+      near: function () { return a.active && N.dist(a, w.P.x, w.P.z) < 2.1; },
+      enabled: function () { return a.active && !a.conv; },
+      label: function () { return label; },
+      act: function () {
+        if (!N.pay(n, a.id)) { w.emit('wallet:short', { need: n, by: a.id }); return; }
+        revokePay(a);
+        if (a.onPaid) a.onPaid(w);
+      }
+    });
+  }
+  function revokePay(a) { if (a.payInt) { N.delInt(a, a.payInt); a.payInt = null; } }
+
+  /* ================= 讲解师：声音与纠缠型 ================= */
+  var LECT = { fr_milk: 4, fr_sausage: 5, fz_dumpling: 6, fr_apple: 7, fr_egg: 8, fz_ice: 9, un_box: 10, un_can: 11 };
+  var lecture = {
+    id: 'lecture', cd: 5, stick: 0.2,
+    score: function (a, w) { return w.hunt ? 0 : (a.anger < 40 ? 0.5 : 0.2); },
+    start: function (a) { a.d.s = N.pick(M.shelves || []); a.d.said = 0; },
+    tick: function (a, w, dt) {
+      var s = a.d.s; if (!s) return true;
+      var r = moveTo(a, s.stand[0], s.stand[1], a.def.speed.walk, dt);
+      if (r === 'moving') return;
+      if (r === 'blocked') return true;
+      a.yaw = s.yaw; a.pose = 'talk';
+      if (!a.d.said) { a.d.said = 1; N.say(a, 'lecturer_item_' + (LECT[s.id] || 1), { prio: 1 }); N.wait(a, 7); return; }
+      return !N.waiting(a);
+    }
+  };
+  var entangle = {
+    id: 'entangle', cd: 16, commit: 2.5, stick: 0.3,
+    score: function (a, w) { return w.hidden || w.hunt || N.onCd(a, 'entangle') ? 0 : (N.seesPlayer(a, w) ? 0.95 : 0); },
+    start: function (a) { a.alert = true; a.d.held = 0; a.d.lost = 0; a.d.sold = 0; N.say(a, 'lecturer_chase_1', { prio: 2, force: true }); },
+    tick: function (a, w, dt) {
+      var sees = N.seesPlayer(a, w);
+      a.d.lost = sees ? 0 : a.d.lost + dt;
+      if (a.d.lost > 5) {                                   // 脱身：叫兵堵路
+        if (!a.d.sold) { a.d.sold = 1; N.say(a, 'lecturer_soldiers', { prio: 2 }); w.soldiers(w, a, w.P); }
+        return true;
+      }
+      var r = seenMove(a, w, a.def.speed.run, dt);
+      if (!r) return true;
+      a.pose = 'push'; a.alert = true;
+      if (canGrab(a, w, 1.7)) {
+        N.slowPlayer(0.45, 1.0);                             // 纠缠：贴身时玩家走不快
+        a.d.held += dt;
+        if (a.d.held >= 1.4) { N.catchPlayer(a); return true; }
+      } else a.d.held = Math.max(0, a.d.held - dt * 0.5);
+      if (a.actT > 22 || r === 'blocked') return true;
+    }
+  };
+  var lectHold = {
+    id: 'hold', quiet: true, score: function (a, w) { return w.hunt ? 0.7 : 0; },
+    start: function (a) { N.say(a, 'lecturer_anomaly_1', { prio: 1 }); N.wait(a, 6); },
+    tick: function (a, w, dt) {
+      if (!w.hunt) return true;
+      if (N.dist(a, w.P.x, w.P.z) < 5) N.face(a, w.P.x, w.P.z, Math.min(1, dt * 3));
+      return a.actT > 8 && !N.waiting(a);
+    }
+  };
+  D.chars.lecturer = {
+    name: '讲解师', model: 'lecturer', voice: true,
+    sense: { sight: 7.5, fov: 2.4, wallMul: 0.55, minHear: 2, crouchMul: 0.6 },
+    think: 0.4, loco: 'walk', speed: { walk: 1.25, run: 1.9 }, calm: 1.2,
+    actions: [entangle, lectHold, lecture, roamAct('roam', ['fb0', 'fb1', 'fb2', 'fa0', 'fa1', 'fa2', 'fz0', 'fz1', 'fz2', 'ar0', 'a2s', 'sN0'], { score: 0.28 }), idleAct(0.05, [2, 5])],
+    onSpawn: function (a) { a.st.stage = a.st.stage || 'in'; },
+    onEvent: function (a, ev, d) {
+      if (ev === 'item:broken' && N.dist(a, d.x, d.z) < 9) N.say(a, 'lecturer_anomaly_2', { prio: 1 });
+      else if (ev === 'npc:anger' && d.id === 'thanos') N.say(a, 'lecturer_thanos', { prio: 1 });
+    }
+  };
+
+  /* ================= 贵宾犬：埋伏型 ================= */
+  var stalk = {
+    id: 'stalk', cd: 10,
+    score: function (a, w) { return a.st.ambushing ? 0 : (w.hunt ? 0 : 0.55); },
+    stop: function (a) { a.st.spot = null; },                         // 半路被别的事打断：埋伏点作废，下次重新挑
+    start: function (a, w) {
+      /* 只读 15 秒以前的历史轨迹：挑玩家常走、现在又不在眼前的点 */
+      var old = N.trailAged(15, 240), P = w.P, cnt = {}, i, e, best = null, bs = -1e9;
+      for (i = 0; i < old.length; i++) if (old[i].node) cnt[old[i].node] = (cnt[old[i].node] || 0) + 1;
+      for (i = 0; i < old.length; i++) {
+        e = old[i];
+        var dp = Math.hypot(e.x - P.x, e.z - P.z);
+        if (dp < 5 || w.los(P.x, P.z, e.x, e.z)) continue;
+        var s = (e.node ? cnt[e.node] : 1) * 2 + Math.min(dp, 14) * 0.2 + N.rnd() * 2;
+        if (s > bs) { bs = s; best = e; }
+      }
+      a.st.spot = best ? { x: best.x, z: best.z } : null;
+      a.st.ambushing = 0;
+      a.d.hum = 0;
+      if (!best) N.wait(a, 10);
+    },
+    tick: function (a, w, dt) {
+      var s = a.st.spot;
+      if (!s) return !N.waiting(a);
+      if (w.time > a.d.hum) { a.d.hum = w.time + N.rr(9, 15); N.say(a, 'poodle_hum', { prio: 0 }); }   // 歌声提示位置
+      var r = moveTo(a, s.x, s.z, a.def.speed.walk, dt);
+      if (r === 'moving') { a.pose = 'hide'; return; }
+      if (r === 'blocked') { a.st.spot = null; return true; }
+      a.st.ambushing = 1; a.st.spot = null; a.st.spotT = w.time; a.st.wasNear = 0; a.st.returned = 0;
+      return true;
+    }
+  };
+  var ambush = {
+    id: 'ambush', quiet: true, stick: 0.4,
+    score: function (a) { return a.st.ambushing ? 0.8 : 0; },
+    start: function (a, w) { a.pose = 'ambush'; a.d.hum = w.time + N.rr(2, 5); },
+    tick: function (a, w, dt) {
+      if (w.hunt) { a.st.ambushing = 0; a.st.spot = null; return true; }
+      var d = N.dist(a, w.P.x, w.P.z);
+      if (d < 3.4 && N.seesPlayer(a, w)) {                       // 玩家走进埋伏圈：交给 lunge
+        if (N.onCd(a, 'lunge')) return;                          // 扑击冷却中：继续蹲着（保留歌声与计时），冷却一结束就扑
+        return true;
+      }
+      if (d > 7) { if (a.st.wasNear) a.st.returned = 1; a.st.wasNear = 0; }
+      else if (d < 4.5) a.st.wasNear = 1;
+      if (w.time > a.d.hum) {
+        a.d.hum = w.time + N.rr(9, 16);
+        N.say(a, 'poodle_wait', { variant: d < 6 ? 1 : d < 10 ? 2 : d < 15 ? 3 : 4, prio: 1 });   // 距离决定变体
+      }
+      if (w.time - a.st.spotT > 75) { a.st.ambushing = 0; a.st.spot = null; return true; }           // 等太久，换地方
+    }
+  };
+  var lunge = {
+    id: 'lunge', cd: 14, commit: 3.2,
+    score: function (a, w) { return (a.st.ambushing || a.st.returned) && !w.hidden && !w.hunt && N.seesPlayer(a, w) ? 1 : 0; },
+    start: function (a) {
+      var back = a.st.returned;
+      a.st.ambushing = 0; a.st.returned = 0; a.st.spot = null; a.alert = true; a.pose = 'chase';   // 扑出去了：埋伏点作废，回头重新挑
+      N.say(a, back ? 'poodle_leave' : 'poodle_wait', { prio: 2, force: true, variant: 1 });
+    },
+    tick: function (a, w, dt) {
+      var r = seenMove(a, w, a.def.speed.run, dt);
+      a.pose = 'chase'; a.alert = true;
+      if (!r) { a.st.spot = null; return true; }
+      if (canGrab(a, w, 0.95)) { N.catchPlayer(a); return true; }
+      if (a.actT > 3.2) { a.st.spot = null; return true; }
+    }
+  };
+  D.chars.poodle = {
+    name: '贵宾犬', model: 'poodle', voice: true,
+    sense: { sight: 6, fov: 2.6, wallMul: 0.5, minHear: 1.5, crouchMul: 0.7 },
+    think: 0.5, loco: 'walk', speed: { walk: 1.5, run: 3.5 }, calm: 2,
+    actions: [lunge, ambush, stalk, roamAct('roam', ['fz0', 'fz1', 'fz2', 'sv0', 'sv1', 'fb1', 'fo0', 'c5', 'u0'], { score: 0.25, when: function (a) { return !a.st.ambushing; } }), idleAct(0.04, [2, 4])],
+    onSpawn: function (a) { a.st.stage = a.st.stage || 'in'; }
+  };
+
+  /* ================= 大禹治水鸭：讨薪型 ================= */
+  var seekBoss = {
+    id: 'seekBoss', cd: 70, stick: 0.25,
+    score: function (a) { return N.onCd(a, 'seekBoss') ? 0 : 0.55; },
+    start: function (a) { a.d.s = 0; },
+    tick: function (a, w, dt) {
+      if (a.conv) return;
+      var c = w.byId.clown;
+      if (a.d.s === 0) {
+        var r = moveTo(a, S.bossFront[0], S.bossFront[1], a.def.speed.walk, dt);
+        if (r === 'moving') return;
+        if (r === 'blocked') return true;
+        a.d.s = 1;
+        N.face(a, c ? c.x : S.bossFront[0], c ? c.z : S.bossFront[1] - 2, 1);
+        if (c && c.active && N.dist2(a, c) < 7 && N.converseWith(a, c, w, 'duck_clown_1')) { a.d.s = 1; N.wait(a, 3); return; }
+        N.say(a, 'duck_ask_pay', { prio: 1 }); N.wait(a, 5);
+        return;
+      }
+      if (!N.waiting(a)) { N.angerAdd(a, 20); N.say(a, 'duck_ask_pay_2', { prio: 1 }); return true; }
+    }
+  };
+  var countTill = {
+    id: 'countTill', cd: 90,
+    score: function (a) { return N.onCd(a, 'countTill') ? 0 : 0.42; },
+    start: function (a) { a.d.s = 0; },
+    tick: function (a, w, dt) {
+      if (a.d.s === 0) {
+        var r = moveTo(a, S.duckTill[0], S.duckTill[1], a.def.speed.walk, dt);
+        if (r === 'moving') return;
+        if (r === 'blocked') return true;
+        a.d.s = 1; a.pose = 'eat';
+        N.say(a, 'duck_3k', { prio: 0 }); N.wait(a, N.rr(8, 14));
+        return;
+      }
+      a.pose = 'eat';
+      return !N.waiting(a);
+    }
+  };
+  var askMj = {
+    id: 'askMj', cd: 50, commit: 1.5,
+    score: function (a, w) {
+      if (w.hidden || w.hunt || N.onCd(a, 'askMj') || a.anger < 30 || N.wallet() < 2) return 0;
+      return N.dist(a, w.P.x, w.P.z) < 7 && w.los(a.x, a.z, w.P.x, w.P.z) ? 0.85 : 0;
+    },
+    start: function (a) { a.d.s = 0; },
+    tick: function (a, w, dt) {
+      if (a.anger < 30) return true;                                     // 已经拿到辣条
+      if (a.d.s === 0) {
+        var r = seenMove(a, w, a.def.speed.walk, dt);
+        if (!r || r === 'blocked' || a.actT > 7) { a.st.refused = 1; N.angerAdd(a, 15); return true; }
+        if (canGrab(a, w, 2.0)) {
+          a.d.s = 1; a.d.t = w.time;
+          N.face(a, w.P.x, w.P.z, 1);
+          N.say(a, 'duck_ask_mj', { prio: 2, force: true });
+          a.onPaid = function () { N.angerAdd(a, -100); N.relAdd(a, 'mj', 20); N.say(a, 'duck_paid', { prio: 1 }); a.st.refused = 0; };
+          offerPay(a, w, 2, '<b>E</b> 给鸭子 2 包棍母辣条');
+        }
+        return;
+      }
+      N.face(a, w.P.x, w.P.z, Math.min(1, dt * 4));
+      if (w.time - a.d.t > 9 || N.dist(a, w.P.x, w.P.z) > 5) { revokePay(a); a.st.refused = 1; N.angerAdd(a, 25); return true; }
+    },
+    stop: function (a) { revokePay(a); }
+  };
+  var duckChase = {
+    id: 'chase', cd: 40, commit: 2,
+    score: function (a, w) {
+      if (w.hidden || w.hunt) return 0;
+      if (a.act === duckChase) return a.actT < 14 ? 0.9 : 0;          // 追到一半别被自己打断
+      return a.st.refused && !N.onCd(a, 'chase') ? 0.9 : 0;
+    },
+    start: function (a) { a.st.refused = 0; a.alert = true; N.say(a, 'duck_angry', { prio: 2, force: true }); },
+    tick: function (a, w, dt) {
+      var r = seenMove(a, w, a.def.speed.run, dt);
+      a.pose = 'chase'; a.alert = true;
+      if (!r) return true;
+      if (canGrab(a, w, 0.9)) { N.catchPlayer(a); return true; }
+      if (a.actT > 14) return true;
+    }
+  };
+  D.chars.duck = {
+    name: '大禹治水鸭', model: 'duck', voice: true,
+    sense: { sight: 6.5, fov: 2.4, wallMul: 0.55, minHear: 2, crouchMul: 0.6 },
+    think: 0.45, loco: 'walk', speed: { walk: 1.35, run: 2.9 }, calm: 1.0,
+    actions: [duckChase, askMj, seekBoss, countTill, roamAct('roam', ['u0', 'u1', 'u2', 'c5', 'c4', 'c3', 'c2', 'l0', 'l1'], { score: 0.25 }), idleAct(0.05, [2, 5])],
+    onSpawn: function (a) { a.st.stage = a.st.stage || 'in'; },
+    onEvent: function (a, ev) {
+      if (ev === 'wage:settle') { N.angerAdd(a, 30); N.say(a, 'duck_salary', { prio: 1 }); }
+      else if (ev === 'task:done') N.angerAdd(a, 6);
+    }
+  };
+
+  /* ================= 顾客流程（灭霸 / 钢铁侠 / 奇异博士共用） ================= */
+  function shopShelves(w) {
+    var all = M.shelves || [];
+    var ok = all.filter(function (s) { return (s.zone === 'fresh' || s.zone === 'frozen') && (!w.market || w.market.itemState(s.id) === 'ok'); });
+    return ok.length ? ok : all;
+  }
+  function queueIndex(a, w) {
+    var n = 0;
+    w.agents.forEach(function (b) { if (b !== a && b.active && (b.st.stage === 'queue' || b.st.stage === 'pay')) n++; });
+    return Math.min(n, S.queue.length - 1);
+  }
+  function customerActs(cfg) {
+    return [
+      { id: 'enter', commit: 1.5, score: function (a) { return a.st.stage === 'out' ? 0.95 : 0; },
+        start: function (a) { a.visible = true; a.active = true; a.x = S.doorOut[0]; a.z = S.doorOut[1]; a.yaw = Math.PI; a.st.stage = 'in'; },
+        tick: function (a, w, dt) { if (moveTo(a, S.doorIn[0], S.doorIn[1], a.def.speed.walk, dt) === 'moving') return; a.st.stage = 'shop'; return true; } },
+      { id: 'shop', quiet: true, score: function (a) { return a.st.stage === 'shop' ? 0.7 : 0; },
+        start: function (a, w) { a.d.s = N.pick(shopShelves(w)); a.d.said = 0; },
+        tick: function (a, w, dt) {
+          var s = a.d.s; if (!s) { a.st.stage = 'queue'; return true; }
+          var r = moveTo(a, s.stand[0], s.stand[1], a.def.speed.walk, dt);
+          if (r === 'moving') return;
+          if (r === 'blocked') { a.st.stage = 'queue'; return true; }
+          a.yaw = s.yaw;
+          if (!a.d.said) { a.d.said = 1; N.say(a, N.pick(cfg.shop), { prio: 0 }); N.wait(a, N.rr(2.5, 5)); return; }
+          if (!N.waiting(a)) { a.cart.push(s.id); a.st.stage = 'queue'; return true; }
+        } },
+      { id: 'queue', score: function (a) { return a.st.stage === 'queue' ? 0.75 : 0; },
+        start: function (a, w) { a.d.i = queueIndex(a, w); a.d.said = 0; },
+        tick: function (a, w, dt) {
+          var q = S.queue[a.d.i] || S.queue[0], r = moveTo(a, q[0], q[1], a.def.speed.walk, dt);
+          if (r === 'moving') return;
+          if (!a.d.said && r === 'arrived') { a.d.said = 1; N.say(a, cfg.queue, { prio: 0 }); }
+          a.st.stage = 'pay'; return true;
+        } },
+      { id: 'pay', commit: 1, score: function (a) { return a.st.stage === 'pay' ? 0.8 : 0; },
+        start: function (a, w) { a.d.t = w.time; N.face(a, S.cashier[0], S.cashier[1], 1); },
+        tick: function (a, w) {
+          var m = w.market;
+          if (m && m.manned()) {
+            var total = 0;
+            a.cart.forEach(function (id) { if (shelfById[id]) total += shelfById[id].price; });
+            N.say(a, cfg.pay, { prio: 1 });
+            m.sale(a.id, total, a.cart.slice());
+            a.cart = []; a.st.stage = 'leave'; return true;
+          }
+          if (w.time - a.d.t > 24) { N.angerAdd(a, cfg.angryN || 25); N.say(a, cfg.angry, { prio: 1 }); a.st.stage = 'leave'; return true; }
+        } },
+      { id: 'leave', score: function (a) { return a.st.stage === 'leave' ? 0.85 : 0; },
+        start: function (a) { a.d.s = 0; },
+        tick: function (a, w, dt) {
+          if (a.d.s === 0) { if (moveTo(a, S.doorIn[0], S.doorIn[1], a.def.speed.walk, dt) === 'moving') return; a.d.s = 1; return; }
+          if (moveTo(a, S.doorOut[0], S.doorOut[1], a.def.speed.walk, dt) === 'moving') return;
+          leaveStore(a, w, N.rr(cfg.back[0], cfg.back[1]));
+          return true;
+        } }
+    ];
+  }
+  function customerSpawn(a, w) { a.st.stage = a.st.stage || 'out'; a.st.backAt = a.st.backAt || 0; }
+
+  /* ================= 灭霸：特殊顾客（打响指 / 被欺负 / 可收买） ================= */
+  var snap = {
+    id: 'snap', cd: 90, commit: 3.2,
+    score: function (a, w) { return a.anger >= 70 && !N.onCd(a, 'snap') && a.st.stage !== 'out' && !w.hidden ? 1 : 0; },
+    start: function (a, w) { a.pose = 'snap'; N.say(a, 'thanos_snap_warn', { prio: 3, force: true }); w.emit('npc:anger', { id: 'thanos' }); },
+    tick: function (a, w, dt) {
+      a.pose = 'snap';
+      if (a.actT >= 2.4 && !a.d.done) {
+        a.d.done = 1;
+        if (w.market) w.market.vanishNear(a.x, a.z, 3, 'thanos');
+        N.say(a, 'thanos_snap_done', { prio: 2 });
+        N.angerAdd(a, -50);
+      }
+      return a.actT > 3.2;
+    }
+  };
+  var bully = {
+    id: 'bully', commit: 2,
+    score: function (a) { return a.st.bullied && a.st.stage !== 'out' ? 1 : 0; },
+    start: function (a) { a.d.s = 0; },
+    stop: function (a) { a.st.bullied = 0; },
+    tick: function (a, w, dt) {
+      if (a.d.s === 0) { if (moveTo(a, S.doorIn[0], S.doorIn[1], a.def.speed.run, dt) === 'moving') return; a.d.s = 1; return; }
+      if (moveTo(a, S.doorOut[0], S.doorOut[1], a.def.speed.run, dt) === 'moving') return;
+      a.st.bullied = 0;
+      leaveStore(a, w, N.rr(180, 260));
+      return true;
+    }
+  };
+  var thanosActs = customerActs({ shop: ['thanos_shop_1', 'thanos_shop_2'], queue: 'thanos_queue', pay: 'thanos_pay', angry: 'thanos_queue', angryN: 30, back: [150, 240] });
+  thanosActs.unshift(snap, bully);
+  D.chars.thanos = {
+    name: '灭霸', model: 'thanos', voice: true,
+    sense: { sight: 6, fov: 2.4, wallMul: 0.6, minHear: 2 }, think: 0.45, loco: 'walk', speed: { walk: 1.2, run: 2.6 }, calm: 0.25,   // 灭霸记仇：怒气消得慢
+    actions: thanosActs,
+    onSpawn: function (a, w) {
+      customerSpawn(a, w);
+      N.addInt(a, {
+        key: 'E',
+        near: function () { return a.active && N.dist(a, w.P.x, w.P.z) < 1.8; },
+        enabled: function () { return a.active && a.st.stage !== 'out' && !a.conv && a.anger < 40; },
+        label: function () { return '<b>E</b> 碰一下无限手套'; },
+        act: function () { N.say(a, N.rnd() < 0.5 ? 'thanos_glove' : 'thanos_glove_credit', { prio: 2, force: true }); N.angerAdd(a, 12); }
+      });
+      N.addInt(a, {
+        key: 'E',
+        near: function () { return a.active && N.dist(a, w.P.x, w.P.z) < 2.2; },
+        enabled: function () { return a.active && a.st.stage !== 'out' && !a.conv && a.anger >= 40; },
+        label: function () { return '<b>E</b> 给他 3 包棍母辣条（手里 ' + N.wallet() + ' 包）'; },
+        act: function () {
+          if (!N.pay(3, 'thanos')) { N.say(a, 'thanos_glove', { prio: 1 }); return; }
+          N.angerAdd(a, -100); N.relAdd(a, 'mj', 30); N.cd(a, 'snap', 120);
+          N.say(a, 'thanos_glove_drop', { prio: 2, force: true });
+        }
+      });
+    },
+    onEvent: function (a, ev, d) {
+      if (ev === 'antman:rumor' && !N.onCd(a, 'rumor')) { N.cd(a, 'rumor', 40); N.say(a, 'thanos_ask_antman', { prio: 1 }); }
+      else if (ev === 'antman:cameo') N.say(a, 'thanos_antman_nervous', { prio: 2, force: true });
+      else if (ev === 'item:broken' && d.by !== 'thanos') N.angerAdd(a, 8);
+    }
+  };
+
+  /* ================= 钢铁侠：技术型顾客 ================= */
+  var bribe = {
+    id: 'bribe', cd: 200, commit: 1,
+    score: function (a, w) {
+      var t = w.byId.thanos;
+      if (!t || !t.active || t.anger < 60 || N.onCd(a, 'bribe') || a.st.stage === 'out' || N.dist2(a, t) > 8 || !w.los(a.x, a.z, t.x, t.z)) return 0;
+      if (a.st.bribeEp !== t.st.ep) { a.st.bribeEp = t.st.ep; a.st.bribeOk = N.rnd() < 0.5; }   // 灭霸每次发火，他只有一半概率出手劝
+      return a.st.bribeOk ? 0.95 : 0;
+    },
+    start: function (a, w) { N.converseWith(a, w.byId.thanos, w, 'iron_thanos_bribe'); },
+    tick: function (a) { return !a.conv && a.actT > 1.5; }
+  };
+  var repair = {
+    id: 'repair', cd: 15, commit: 2,
+    score: function (a, w) {
+      if (a.st.stage === 'out' || w.hunt || !w.market) return 0;
+      if (a.act === repair && a.actT < 45) return 0.88;                 // 修到一半别被自己打断
+      if (a.st.fixReq && w.market.broken(a.st.fixReq)) return 0.88;
+      return a.rel.mj >= 30 && w.market.firstBroken() ? 0.6 : 0;
+    },
+    start: function (a, w) { a.d.f = a.st.fixReq || w.market.firstBroken(); a.d.s = 0; a.st.fixReq = null; },
+    tick: function (a, w, dt) {
+      var f = a.d.f;
+      if (!f || !w.market.broken(f)) return true;
+      var p = w.market.facPos(f); if (!p) return true;
+      if (a.d.s === 0) {
+        if (moveTo(a, p.x, p.z, a.def.speed.walk, dt) === 'moving') return;
+        a.d.s = 1; N.say(a, 'iron_jarvis_cmd', { prio: 1 }); N.wait(a, 6);
+        return;
+      }
+      a.pose = 'repair';
+      if (!N.waiting(a)) { w.market.repair(f, 'ironman'); N.say(a, 'iron_repair', { prio: 2 }); return true; }
+    }
+  };
+  var ironActs = customerActs({ shop: ['iron_shop'], queue: 'iron_jarvis_cmd', pay: 'iron_shop', angry: 'iron_jarvis_no', back: [150, 230] });
+  ironActs.unshift(bribe, repair);
+  D.chars.ironman = {
+    name: '钢铁侠', model: 'ironman', voice: true,
+    sense: { sight: 7, fov: 2.4, wallMul: 0.6, minHear: 2 }, think: 0.45, loco: 'walk', speed: { walk: 1.35, run: 2.8 }, calm: 1.5,
+    actions: ironActs,
+    onSpawn: function (a, w) {
+      customerSpawn(a, w);
+      N.addInt(a, {
+        key: 'E',
+        near: function () { return a.active && N.dist(a, w.P.x, w.P.z) < 2.2; },
+        enabled: function () { return a.active && a.st.stage !== 'out' && !a.conv && !!w.market && !!w.market.firstBroken(); },
+        label: function () { return '<b>E</b> 请他修设施（2 包棍母辣条）'; },
+        act: function () {
+          if (!N.pay(2, 'repair')) { N.say(a, 'iron_offer', { prio: 1 }); return; }
+          a.st.fixReq = w.market.firstBroken();
+          N.cd(a, 'repair', 0);
+          N.say(a, 'iron_offer', { prio: 1 });
+        }
+      });
+    }
+  };
+
+  /* ================= 奇异博士：空间异常型中立 NPC ================= */
+  var SAFE = ['l1', 'u1', 'fz2', 'b3', 'q2'];
+  var portal = {
+    id: 'portal', cd: 60, commit: 2,
+    score: function (a, w) {
+      if (a.st.stage === 'out' || N.onCd(a, 'portal') || w.hidden) return 0;
+      if (a.st.portalReq) return 0.9;
+      var H = w.hunt;
+      if (H && !H.exec && H.state === 'chase' && N.dist(a, w.P.x, w.P.z) < 6) {
+        if (a.st.rollFor !== H) { a.st.rollFor = H; a.st.rollOk = N.rnd() < 0.35; }      // 每轮猎杀只掷一次骰子
+        return a.st.rollOk ? 0.92 : 0;
+      }
+      return 0;
+    },
+    start: function (a, w) {
+      var H = w.hunt, hp = H ? H.h.group.position : null, best = null, bs = -1;
+      a.st.portalReq = 0;
+      SAFE.forEach(function (n) {
+        var p = w.node(n); if (!p) return;
+        if (Math.hypot(p.x - w.P.x, p.z - w.P.z) < 5) return;
+        var s = hp ? Math.hypot(p.x - hp.x, p.z - hp.z) : N.rnd() * 10;
+        if (s > bs) { bs = s; best = p; }
+      });
+      if (!best) return;
+      N.say(a, 'strange_portal', { prio: 2, force: true });
+      w.portal(a, best.x, best.z, { dur: 18 });
+    },
+    tick: function (a) { return a.actT > 2; }
+  };
+  var strangeActs = customerActs({ shop: ['strange_shop'], queue: 'strange_anomaly', pay: 'strange_thanks', angry: 'strange_worldline', back: [160, 250] });
+  strangeActs.unshift(portal);
+  D.chars.strange = {
+    name: '奇异博士', model: 'strange', voice: true,
+    sense: { sight: 7, fov: 2.4, wallMul: 0.6, minHear: 2 }, think: 0.45, loco: 'walk', speed: { walk: 1.25, run: 2.6 }, calm: 1.5,
+    actions: strangeActs,
+    onSpawn: function (a, w) {
+      customerSpawn(a, w);
+      a.st.anomAt = w.time + N.rr(50, 90);
+      N.addInt(a, {
+        key: 'E',
+        near: function () { return a.active && N.dist(a, w.P.x, w.P.z) < 2.2; },
+        enabled: function () { return a.active && a.st.stage !== 'out' && !a.conv && !N.onCd(a, 'portal'); },
+        label: function () { return '<b>E</b> 请他开传送门（2 包棍母辣条）'; },
+        act: function () {
+          if (!N.pay(2, 'portal')) { N.say(a, 'strange_portal_cost', { prio: 1 }); return; }
+          a.st.portalReq = 1;
+        }
+      });
+    },
+    onEvent: function (a, ev, d) {
+      if (ev === 'portal:use' && d.by === 'strange') { N.say(a, 'strange_worldline', { prio: 2 }); a.st.stage = 'leave'; }
+    }
+  };
+  /* 空间异常：把场上另外两个角色的位置对调 */
+  function anomaly(a, w) {
+    if (a.st.stage === 'out' || w.hunt || a.conv || w.time < (a.st.anomAt || 0)) return;
+    a.st.anomAt = w.time + N.rr(80, 140);
+    var c = w.agents.filter(function (b) {
+      return b !== a && b.active && b.visible && !b.conv && b.st.stage !== 'out' && b.id !== 'clown' && b.id !== 'antman' && N.dist(b, w.P.x, w.P.z) > 2;
+    });
+    if (c.length < 2) { N.say(a, 'strange_anomaly', { prio: 1 }); return; }
+    var x = c.splice((N.rnd() * c.length) | 0, 1)[0], y = c[(N.rnd() * c.length) | 0];
+    var tx = x.x, tz = x.z;
+    x.x = y.x; x.z = y.z; y.x = tx; y.z = tz;
+    x.path = y.path = null; x.d = {}; y.d = {};
+    N.say(a, 'strange_anomaly', { prio: 2, force: true });
+    w.emit('npc:anomaly', { by: 'strange', a: x.id, b: y.id });
+  }
+
+  /* ================= 蚁人：隐藏事件角色（不进货表） ================= */
+  var antHide = {
+    id: 'hide', quiet: true, stick: 0.3,
+    score: function (a, w) { return a.st.found ? 0 : (w.byId.thanos && w.byId.thanos.active ? 0.9 : 0); },   // 被玩家发现后让位给 antRun（否则 stick 加成会一直压住它）
+    start: function (a) { a.pose = 'hide'; a.d.said = 0; },
+    tick: function (a, w, dt) {
+      var t = w.byId.thanos; if (!t || !t.active) return true;
+      var bx = t.x - Math.sin(t.yaw) * 0.5, bz = t.z - Math.cos(t.yaw) * 0.5;      // 跟在灭霸身后半米
+      var d = Math.hypot(bx - a.x, bz - a.z);
+      if (d > 0.15) moveTo(a, bx, bz, Math.min(3.2, d / Math.max(dt, 0.016)), dt);
+      a.pose = 'hide'; a.yaw = t.yaw;
+      if (!a.d.said && !w.hidden && N.dist(a, w.P.x, w.P.z) < 2.6) { a.d.said = 1; N.say(a, 'antman_porridge', { prio: 2 }); }
+    }
+  };
+  var antRun = {
+    id: 'run', commit: 4,
+    score: function (a) { return a.st.found ? 1.2 : 0; },
+    start: function (a, w) { N.say(a, 'antman_msg', { prio: 3, force: true }); w.emit('antman:cameo', { by: 'antman', x: a.x, z: a.z }); D.antDone = true; },
+    tick: function (a, w, dt) {
+      var t = w.byId.thanos; if (!t) return true;
+      if (moveTo(a, t.x, t.z, a.def.speed.run, dt) === 'moving' && a.actT < 4) return;
+      w.despawn(a.id);                       // 跑回灭霸身体里
+      return true;
+    }
+  };
+  D.chars.antman = {
+    name: '蚁人', model: 'antman', voice: true,
+    sense: { sight: 3, fov: 6.28, wallMul: 1, minHear: 0 }, think: 0.3, loco: 'walk', speed: { walk: 1.6, run: 3.2 }, calm: 2,
+    actions: [antRun, antHide],
+    onSpawn: function (a, w) {
+      N.addInt(a, {
+        key: 'E', posY: 0.45,
+        near: function () { return a.active && N.dist(a, w.P.x, w.P.z) < 1.7; },
+        enabled: function () { return a.active && !a.st.found; },
+        label: function () { return '<b>E</b> 凑近看那个小人影'; },
+        act: function () { a.st.found = 1; }
+      });
+    }
+  };
+  function antmanCheck(w) {
+    if (D.antDone || w.byId.antman || D.rumor < 1 || w.hunt) return;
+    var t = w.byId.thanos;
+    if (!t || !t.active || t.st.stage === 'out') return;
+    var a = w.spawn('antman', { x: t.x + 0.4, z: t.z + 0.4, yaw: t.yaw });
+    if (a) w.emit('antman:spawn', { x: a.x, z: a.z });
+  }
+
+  /* ================= 小丑：老板 / 幕后 Boss ================= */
+  var ROUND = ['b0', 'c3', 'c5', 'c6', 'sv2', 'sv1', 'sv0', 'fz0', 'fz1', 'fo0', 'fb1', 'ar0', 'a2s', 'sN0', 'stf2', 'sDoor', 'h0', 'e2', 'w0', 'c0', 'c1', 'c2', 'c3', 'b0'];
+  var desk = {
+    id: 'desk', quiet: true, stick: 0.3,
+    score: function (a, w) { return w.market && w.market.domainOn() ? 0 : 0.5; },
+    start: function (a) { N.wait(a, N.rr(8, 16)); },
+    tick: function (a, w, dt) {
+      if (Math.hypot(a.x - S.bossDesk[0], a.z - S.bossDesk[1]) > 0.5) { moveTo(a, S.bossDesk[0], S.bossDesk[1], a.def.speed.walk, dt); return; }
+      a.yaw += N.angDiff(0, a.yaw) * Math.min(1, dt * 3);                 // 面朝办公室门口
+      return !N.waiting(a);
+    }
+  };
+  var round = {
+    id: 'round', quiet: true, cd: 170,
+    score: function (a, w) { return w.time < 140 || w.hunt || N.onCd(a, 'round') || (w.market && w.market.domainOn()) ? 0 : 0.6; },
+    start: function (a) { a.d.i = 0; a.d.said = 0; a.d.hi = 0; },
+    tick: function (a, w, dt) {
+      if (a.d.i >= ROUND.length) return true;
+      var name = ROUND[a.d.i], p = w.node(name);
+      if (!p) { a.d.i++; return; }
+      var r = moveTo(a, p.x, p.z, a.def.speed.walk, dt);
+      if (r === 'moving') return;
+      a.d.i++;
+      if (r === 'blocked') return;
+      if (name === 'stf2' && !a.d.said) { a.d.said = 1; N.say(a, 'clown_van_ad', { prio: 1, filter: 'speaker' }); }
+      if (!a.d.hi && N.seesPlayer(a, w) && N.dist(a, w.P.x, w.P.z) < 4) { a.d.hi = 1; N.say(a, 'clown_friend', { prio: 1 }); }
+    }
+  };
+  var bossAct = {
+    id: 'boss', commit: 2,
+    score: function (a, w) { return w.market && w.market.domainOn() ? 1 : 0; },
+    start: function (a) {
+      if (Math.hypot(a.x - S.bossStand[0], a.z - S.bossStand[1]) > 12) { a.x = S.bossStand[0]; a.z = S.bossStand[1]; a.path = null; }   // 老板直接出现在卖场
+      N.say(a, 'clown_boss_taunt_1', { prio: 3, force: true });
+    },
+    tick: function (a, w, dt) {
+      if (!w.market || !w.market.domainOn()) return true;
+      if (Math.hypot(a.x - S.bossStand[0], a.z - S.bossStand[1]) > 0.6) { moveTo(a, S.bossStand[0], S.bossStand[1], a.def.speed.run, dt); return; }
+      N.face(a, S.food[0], S.food[1], Math.min(1, dt * 4));
+    }
+  };
+  D.chars.clown = {
+    name: '小丑', model: 'clown', voice: true,
+    sense: { sight: 9, fov: 3.0, wallMul: 0.7, minHear: 3 }, think: 0.6, loco: 'walk', speed: { walk: 1.2, run: 2.2 }, calm: 3,
+    actions: [bossAct, round, desk, idleAct(0.05, [3, 6])],
+    onSpawn: function (a) { a.st.stage = a.st.stage || 'in'; }
+  };
+
+  /* ================= 达里奥：只留接口（原梗未核实，不编造行为与台词） ================= */
+  D.chars.dario = {
+    name: '达里奥', model: 'dario', voice: false, needsSource: true, hiddenByDefault: true,
+    sense: { sight: 6, fov: 2.2, wallMul: 0.5, minHear: 2 }, think: 0.5, loco: 'walk', speed: { walk: 1.3, run: 2.6 }, calm: 1.5,
+    actions: [idleAct(0.05, [3, 6])],
+    onSpawn: function (a) { a.st.stage = a.st.stage || 'in'; }
+  };
+
+  /* ================= 出场时间表（单位：游戏内分钟） ================= */
+  function asCustomer(a) { a.st.stage = a.st.stage || 'out'; }
+  D.schedule = [
+    { id: 'clown',    from: 0,   to: 360, at: S.bossDesk, yaw: 0 },
+    { id: 'duck',     from: 40,  to: 335, at: [7.5, -18.6], yaw: -1.5708 },      // 卸货区
+    { id: 'lecturer', from: 60,  to: 345, at: [12.4, 1.9], yaw: 1.5708 },        // 生鲜区
+    { id: 'thanos',   from: 70,  to: 348, at: S.doorOut, yaw: 3.1416, init: asCustomer },
+    { id: 'ironman',  from: 100, to: 348, at: S.doorOut, yaw: 3.1416, init: asCustomer },
+    { id: 'poodle',   from: 120, to: 350, at: [15.0, -3.9], yaw: -1.5708 },       // 冷冻区
+    { id: 'strange',  from: 150, to: 348, at: S.doorOut, yaw: 3.1416, init: asCustomer }
+  ];
+
+  /* ================= 对话后果：对话本身改变角色关系与行为 ================= */
+  function pick(w, id) { return w.byId[id] || null; }
+  D.convEffects = {
+    iron_thanos_1: function (a, o, w) { var t = pick(w, 'thanos'); if (t) N.angerAdd(t, 18); D.rumor++; w.emit('antman:rumor', { by: 'ironman' }); },
+    iron_thanos_2: function (a, o, w) { var t = pick(w, 'thanos'); if (t) N.angerAdd(t, 22); },
+    strange_thanos_1: function (a, o, w) {                                  // 被奇异博士当面捉弄：一半概率忍气吞声跑了，一半概率当场发飙
+      var t = pick(w, 'thanos'); if (!t) return;
+      if (N.rnd() < 0.5) { N.angerAdd(t, 40); N.say(t, 'thanos_bullied', { prio: 2, force: true }); } else { N.angerAdd(t, 35); t.st.bullied = 1; }
+    },
+    iron_strange_1: function (a, o, w) { D.rumor++; w.emit('antman:rumor', { by: 'ironman' }); },
+    iron_thanos_3: function (a, o, w) { D.rumor++; w.emit('antman:rumor', { by: 'ironman' }); },
+    iron_thanos_bribe: function (a, o, w) { var t = pick(w, 'thanos'); if (t) { N.angerAdd(t, -100); N.relAdd(t, 'ironman', 25); N.cd(t, 'snap', 120); } },
+    duck_clown_1: function (a, o, w) { var d = pick(w, 'duck'); if (d) N.angerAdd(d, 25); },
+    duck_guard_1: function (a, o, w) { var d = pick(w, 'duck'); if (d) N.angerAdd(d, 15); },
+    rocket_thanos_1: function (a, o, w) { var t = pick(w, 'thanos'); if (t) N.relAdd(t, 'rocket', -20); },
+    duck_poodle_1: function (a, o, w) { var d = pick(w, 'duck'); if (d) N.angerAdd(d, 8); },
+    strange_duck_1: function () {},
+    lecturer_iron_1: function () {},
+    lecturer_guard_1: function () {},
+    guard_poodle_1: function () {}
+  };
+
+  /* ================= 每秒一次的全局逻辑 ================= */
+  D.onTick = function (w) {
+    var G = w.G, i, a;
+    for (i = 0; i < w.agents.length; i++) {
+      a = w.agents[i];
+      if (!a.active) {
+        if (a.keep && a.st.stage === 'out') {
+          var s = schedOf(a.id);
+          if (!s || G.min >= s.to) w.despawn(a.id);
+          else if (w.time >= (a.st.backAt || 0)) { a.active = true; a.visible = true; a.st.stage = 'out'; }
+        }
+        continue;
+      }
+      if (a.id === 'strange') anomaly(a, w);
+    }
+    var t = w.byId.thanos;                                            // 灭霸：气到 40 以上又没人哄（付 3 包收买），越想越气，直到打响指
+    if (t && t.active && t.st.stage !== 'out' && t.anger >= 40 && t.anger < 70 && !t.conv && !N.onCd(t, 'snap')) {
+      if (!t.st.simmering) { t.st.simmering = 1; t.st.ep = (t.st.ep || 0) + 1; }   // ep：这是第几次发火
+      t.st.simmer = (t.st.simmer || 0) + 1;
+      if (t.st.simmer >= 3) { t.st.simmer = 0; N.angerAdd(t, 2); }
+    } else if (t) { t.st.simmer = 0; if (t.anger < 40) t.st.simmering = 0; }
+    antmanCheck(w);
+  };
+
+  NS.npcData = D;
+})();

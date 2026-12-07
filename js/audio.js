@@ -866,4 +866,9 @@
     pant.g.gain.setTargetAtTime(level * 0.055, now(), 0.25);
     pant.lg.gain.setTargetAtTime(level * 0.045, now(), 0.25);
   };
+
+  /* ---------- 给外部模块（火箭浣熊）的最小接口：共用同一条总线与全局静音 ---------- */
+  A.ctx = function () { return ctx; };
+  A.bus = function () { return master; };
+  A.isMuted = function () { return muted; };
 })();

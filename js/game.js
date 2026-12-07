@@ -37,6 +37,10 @@
     camera.aspect = w / h; camera.updateProjectionMatrix();
   }
   var W = NS.buildWorld(scene, renderer), L = W.lights;
+  /* 67超市新翼（js/market-data.js）：可行走矩形、路点、门。门的碰撞体在这里并入 W.colliders。 */
+  var MKT = NS.marketData || { walk: [], nodes: {}, edges: [], zones: [] };
+  var MKT_WALK = MKT.walk || [], MKT_DOORS = W.marketDoors || [], MKT_DOOR_COLS = MKT_DOORS.map(function (d) { return d.col; });
+  MKT_DOORS.forEach(function (d) { if (W.colliders.indexOf(d.col) < 0) W.colliders.push(d.col); });
   camera.add(L.flash); camera.add(L.flash.target);
   // 记下每盏灯的原始颜色（恶意度升高时要往上面染红 / 染冷）
   Object.keys(L).forEach(function (k) {
@@ -97,7 +101,14 @@
   function angDiff(a, b) { var d = a - b; return Math.atan2(Math.sin(d), Math.cos(d)); }
   /* 游戏内定时：挂在 update(dt) 上，跟着游戏时间走——暂停 / 结局都不会偷跑 */
   var TIMERS = [];
+  var vClock = 0;          // 语音引擎用的单调时钟：过场期间也在走（主循环每帧累加）
   function schedule(delay, fn) { TIMERS.push({ t: G.t + delay, fn: fn }); }
+  /* 世界事件：语音引擎（台词 / 反应）与 NPC 框架（感知 / 关系）共用一条总线 */
+  function emit(ev, data) {
+    data = data || {};
+    if (NS.npc && NS.npc.onEvent) NS.npc.onEvent(ev, data);
+    if (NS.voice && NS.voice.emit) NS.voice.emit(ev, data);
+  }
   function runTimers() {
     for (var i = 0; i < TIMERS.length; i++) {
       if (TIMERS[i].t <= G.t) { var f = TIMERS[i].fn; TIMERS.splice(i, 1); i--; f(); }
@@ -205,6 +216,8 @@
       if (tasks[i].id === id && !tasks[i].done) {
         tasks[i].done = true;
         if (!tasks[i].warn) G.routineDone++;
+        if (NS.Rocket) NS.Rocket.onTaskDone(id);          // 干完活可能得一根棍母辣条
+        emit('task:done', { id: id });
         renderTasks(); A.beep(); return;
       }
     }
@@ -257,7 +270,7 @@
   function phantomTyping() {
     if (G.typingUntil > G.t) return;
     G.typingUntil = G.t + 6;
-    setTyping('店长 正在输入…');
+    setTyping('小丑 正在输入…');
     A.buzz(1);
     schedule(6, function () { setTyping(''); });
   }
@@ -350,6 +363,7 @@
   }
   function endCutscene() {
     CS.on = false;
+    if (NS.opening) NS.opening.stop();
     $('bars').style.display = 'none'; $('cs-skip').style.display = 'none';
     $('cs-sub').style.opacity = 0;
     // 过场的最后一个镜头朝哪，玩家视角就从哪开始——别硬切回旧朝向
@@ -375,6 +389,10 @@
     if (x >= -7.7 && x <= 7.7 && z >= -11.7 && z <= 8.4) return true;      // 卖场 + 收货间 + 卫生间
     if (x >= -23.7 && x <= -8.5 && z >= -25.7 && z <= -6.5) return true;    // 仓库
     if (x > -8.5 && x < -7.7 && z >= -8.5 && z <= -6.5) return true;        // 收货间通往仓库的门洞
+    for (var i = 0; i < MKT_WALK.length; i++) {                             // 67超市新翼
+      var r = MKT_WALK[i];
+      if (x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3]) return true;
+    }
     return false;
   }
   function inWarehouse(x, z) { return x < -8.2 && z < -6.2; }
@@ -388,6 +406,11 @@
       if (c === W.wcDoor.col && W.wcDoor.open) continue;
       if (c === W.stallDoor.col && W.stallDoor.open) continue;
       if (c === W.frontDoor.col && (W.frontDoor.open || W.frontDoor.a > 0.45)) continue;
+      var mdi = MKT_DOOR_COLS.indexOf(c);
+      if (mdi >= 0) {                                         // 新翼的门：开着不挡；合上时别把人夹死在门洞里
+        if (MKT_DOORS[mdi].open && MKT_DOORS[mdi].a > 0.45) continue;
+        if (overlapsPlayer(c)) continue;
+      }
       // 门在人站的地方合上时，别把人夹死在门洞里
       if ((c === W.backDoor.col || c === W.wcDoor.col || c === W.stallDoor.col || c === W.frontDoor.col) && overlapsPlayer(c)) continue;
       if (x + RAD > c[0] && x - RAD < c[2] && z + RAD > c[1] && z - RAD < c[3]) return true;
@@ -412,16 +435,17 @@
       var it = INT[i];
       if ((it.key || 'E') !== key) continue;
       if (!it.enabled()) continue;
-      if (it.near) {
+      if (it.near && !it.pos) {                                // 纯 near 型：没有任何位置交互时才轮得到
         if (!nearby && it.near()) nearby = it;
         continue;
       }
+      if (it.near && !it.near()) continue;                     // 带位置的 near 型（NPC 身上的交互）：还得满足 near() 条件
       _v.subVectors(it.pos, _eye);
       var dist = _v.length();
       if (dist > (it.range || 2.5)) continue;
       var ang = Math.acos(Math.max(-1, Math.min(1, _v.normalize().dot(_f))));
       if (ang > (it.angle || 0.55)) continue;
-      var sc = ang * 2 + dist * 0.3;
+      var sc = ang * 2 + dist * 0.3 - (it.prio || 0);
       if (sc < bs) { bs = sc; best = it; }
     }
     return best || nearby;
@@ -479,7 +503,7 @@
     setTaskText('leave', '从后门离开');
     A.click(); A.knock();
     drawRegIdle();
-    phone('店长', S.boss.frontBait);
+    phone('小丑', S.boss.frontBait);
   }
 
   var registerInt = addInt({
@@ -1686,7 +1710,7 @@
   function cctvForbidden() { return G.min >= 212 && G.min < 222; }
   function cctvBait() {
     A.slam(1, panOf(-10.5, -7.5)); A.cctvAlarm(panOf(W.poi.cctv.x, W.poi.cctv.z));
-    phone('店长', S.boss.cctvBait);
+    phone('小丑', S.boss.cctvBait);
   }
   function endCctvBait() {
     if (!G.flags.sawCctv) {
@@ -1704,6 +1728,7 @@
     $('cctvlabels').dataset.channel = channel;
   }
   function openCCTV() {
+    if (G.cctvDown) { sub('监控是黑的——得先修好。', false, 2600); A.click(); return; }     // 设施坏了（js/market.js）
     G.cctvOpen = true; G.cctvView = 0; G.cctvShadow = false;
     G.cctvForbiddenView = cctvForbidden(); G.cctvScareAt = G.t + 0.7; G.cctvScareUntil = 0;
     selectCCTV(0); $('cctv-time').textContent = clockStr();
@@ -1770,18 +1795,18 @@
     if (!G.noteSeen[i]) W.notes[i].visible = true;
   }
   var SCRIPT = [
-    [0, function () { phone('店长', S.boss.arrival); }],
-    [2, function () { phone('店长', S.boss.list); }],
-    [5, function () { phone('店长', S.boss.change); }],
+    [0, function () { phone('小丑', S.boss.arrival); }],
+    [2, function () { phone('小丑', S.boss.list); }],
+    [5, function () { phone('小丑', S.boss.change); }],
     [8, function () { spawnCustomer('normal', 'oden'); }],
-    [12, function () { phone('店长', S.boss.bathroom); }],
-    [14, function () { phone('店长', S.boss.mannequins); }],
-    [20, function () { phone('店长', S.boss.restock); addTask('restock', '补货：仓库搬一箱泡面 → 2 号货架'); }],
+    [12, function () { phone('小丑', S.boss.bathroom); }],
+    [14, function () { phone('小丑', S.boss.mannequins); }],
+    [20, function () { phone('小丑', S.boss.restock); addTask('restock', '补货：仓库搬一箱泡面 → 2 号货架'); }],
     [30, function () { showNote(0); G.compStop = true; G.compT = 4; syncAmbience(); }],
-    [38, function () { spawnSpill(); phone('店长', S.boss.spill); addTask('spill', '拖地：去后仓拿拖把 → 拖干净'); }],
-    [55, function () { phone('店长', S.boss.cameras); addTask('cctv', '巡检：查看监控'); }],
+    [38, function () { spawnSpill(); phone('小丑', S.boss.spill); addTask('spill', '拖地：去后仓拿拖把 → 拖干净'); }],
+    [55, function () { phone('小丑', S.boss.cameras); addTask('cctv', '巡检：查看监控'); }],
     [70, function () { queueCustomer('normal', 'micro'); }],
-    [80, function () { phone('店长', S.boss.sleep); }],
+    [80, function () { phone('小丑', S.boss.sleep); }],
     [95, spawnRain],
     [104, function () { if (P.z > -6.2) { W.swayStrips(1.3); A.creak(); } }],   // 仓库的门帘自己晃了一下
     [112, function () { unknownText(S.unknown.front); }],
@@ -1811,7 +1836,7 @@
     [335, function () { takeCheckpoint(); blackout(); }],
     [345, function () { if (G.notesRead === 3) unknownText(S.unknown.leave); }],
     [360, function () {
-      phone('店长', S.boss.morning);
+      phone('小丑', S.boss.morning);
       if (G.cust) dismissCustomer();
       G.viaRear = G.notesRead === 3 && G.notice <= 1;
       if (G.viaRear) addTask('keyReturn', '把钥匙留在收银台', true);
@@ -1952,6 +1977,7 @@
     A.setPant(G.hide && keys.Space ? 0 : (G.exhausted ? 1 : (G.stam < 0.35 ? 0.45 : 0)));
     document.body.classList.toggle('tired', G.exhausted);
     var sp = G.crouch ? 1.35 : (G.running ? 3.7 : (G.exhausted ? 2.1 : 2.5)), bob = 0;
+    if (NS.npc && NS.npc.slow) sp *= NS.npc.slow();          // 被讲解师纠缠时走不快
     if (f || r) {
       var len = Math.sqrt(f * f + r * r); f /= len; r /= len;
       var sy = Math.sin(P.yaw), cy = Math.cos(P.yaw);
@@ -2001,8 +2027,9 @@
     NS.surf.setEnvStrength(off ? 0 : f);
     L.ceil.forEach(function (pl, i) {
       var dead = st >= 2 && G.dim && G.dim[i];      // Stage 2 起：卖场固定灭掉两盏，留一片暗区
-      pl.intensity = (off || dead) ? 0 : pl.userData.base * f;
-      var pc = W.panels[i].color; pc.setScalar(off ? 0.03 : dead ? 0.05 : 0.3 + 0.7 * f);
+      var mk = pl.userData.mktDim || 1;                                        // 新翼照明故障时整体变暗（js/market.js）
+      pl.intensity = (off || dead) ? 0 : pl.userData.base * f * mk;
+      var pc = W.panels[i].color; pc.setScalar(off ? 0.03 : dead ? 0.05 : (0.3 + 0.7 * f) * mk);
       if (red > 0) { pc.g *= 1 - red * 0.85; pc.b *= 1 - red * 0.9; }
       tintColor(pl.color, pl.userData.col, red, cold);
     });
@@ -2101,6 +2128,7 @@
       var cp = G.cust.h.group.position;
       auto = Math.abs(cp.x) < 1.4 && cp.z > 4.5 && cp.z < 8.0;
     }
+    if (!auto && NS.npc && NS.npc.atFrontDoor) auto = NS.npc.atFrontDoor();      // 顾客 NPC 进门 / 离场
     fd.open = G.doorOpen || auto || (!powerOut() && G.t < (G.emptyDoorUntil || 0));
     fd.a += ((fd.open ? 1 : 0) - fd.a) * Math.min(1, dt * 5);
     fd.l.position.x = -0.4 - fd.a * 0.74; fd.r.position.x = 0.4 + fd.a * 0.74;
@@ -2114,16 +2142,29 @@
       s.a += s.v * dt;
       s.m.rotation.x = s.a + Math.sin(G.t * 1.1 + s.ph) * 0.015;
     }
+    // 67超市新翼的门：有人走近就开；人走远、门洞里没人时自己关上（关着才挡视线和声音）
+    // 原版收货间门 / 卫生间门保留给玩家按 E 手动开关，不自动顶开
+    openMktDoorsAt(P.x, P.z);
+    if (G.hunt) openDoorsNear(G.hunt);
+    for (var mi = 0; mi < MKT_DOORS.length; mi++) {
+      var md = MKT_DOORS[mi];
+      md.a += ((md.open ? 1 : 0) - md.a) * Math.min(1, dt * 6);
+      md.pivot.rotation.y = md.dir * md.a * 1.5;
+      if (md.open && G.t >= (md.until || 0) && !doorwayBusy(md)) { md.open = false; A.door(); }
+    }
   }
   var lastPrompt = '';
   function updateInteract(dt) {
     var free = !G.hide && !G.cctvOpen && !G.phoneOpen && !G.rulesOpen && !G.receiptOpen && !G.noteOpen && !(G.hunt && G.hunt.exec);
-    var cur = free ? findTarget('E') : null, curF = free ? findTarget('F') : null;
+    var cur = free ? findTarget('E') : null, curF = free ? findTarget('F') : null,
+      curG = free ? findTarget('G') : null, curX = free ? findTarget('X') : null;
     var txt = '';
     if (G.hide) txt = '<b>F</b> 出来';
     else if (free) {
       if (cur) txt = cur.label();
       if (curF) txt += (txt ? '　' : '') + curF.label();
+      if (curG) txt += (txt ? '　' : '') + curG.label();
+      if (curX) txt += (txt ? '　' : '') + curX.label();
     }
     if (txt !== lastPrompt) { $('prompt').innerHTML = txt; lastPrompt = txt; }
     $('prompt').style.opacity = txt ? 1 : 0;
@@ -2368,7 +2409,8 @@
       var dist = Math.hypot(P.x - radio.x, P.y - radio.y, P.z - radio.z);
       var barrier = warehouse ? 0.12 : washroom ? 0.18 : receiving && !W.backDoor.open ? 0.36 : outside ? 0.24 + W.frontDoor.a * 0.45 : 1;
       var danger = G.hunt ? 0.96 : (pending('radio') ? 0.82 : clamp((G.dread - 38) / 48, 0, 1));
-      A.updateRadio(panOf(radio.x, radio.z), barrier / (1 + (dist / 3.8) ** 2), danger);
+      var duck = rocketHost ? 1 - 0.55 * rocketHost.radioDuck : 1;      // 浣熊的舞曲响起时把电台压低，危险声音仍然清楚
+      A.updateRadio(panOf(radio.x, radio.z), barrier / (1 + (dist / 3.8) ** 2) * duck, danger);
     }
   }
   function onStage(s, prev) {
@@ -2594,6 +2636,7 @@
     $('slit').style.display = 'block';
     A.thump(); A.click();
     if (H) { H.sawHide = saw; if (saw) sub(S.hint.exposed); }
+    emit('player:hidden', { kind: kind });
     refreshKeys();
   }
   function leaveHide() {
@@ -2608,6 +2651,7 @@
       if (H.state === 'drag' || H.state === 'sniff') { H.state = 'chase'; H.repath = 0; H.lost = 0; }
     }
     showBreath(false);
+    emit('player:shown', {});
     refreshKeys();
   }
   function showBreath(sniffing) {
@@ -2653,6 +2697,9 @@
     ['e1', 'm1'], ['m1', 'x1'], ['e2', 'm2'], ['m2', 'rackW'], ['rackW', 'x2'], ['e3', 'm3'], ['m3', 'x3'],
     ['x1', 'x2'], ['x2', 'x3'], ['x3', 'd2'], ['d2', 'd1'], ['d1', 'rackN'], ['rackN', 'd3'], ['d3', 'e4']
   ];
+  /* 67超市新翼的路点并入同一张图（节点名与现有路点不重复） */
+  Object.keys(MKT.nodes || {}).forEach(function (k) { if (!WP[k]) WP[k] = MKT.nodes[k]; });
+  (MKT.edges || []).forEach(function (e) { if (WP[e[0]] && WP[e[1]]) WE.push(e); });
   var WN = Object.keys(WP), WIDX = {}, WADJ = [];
   WN.forEach(function (k, i) { WIDX[k] = i; WADJ.push([]); });
   WE.forEach(function (e) { var a = WIDX[e[0]], b = WIDX[e[1]]; WADJ[a].push(b); WADJ[b].push(a); });
@@ -2666,6 +2713,9 @@
       if (c === W.wcDoor.col && (doorsOpen || (W.wcDoor.open && W.wcDoor.a >= 0.85))) continue;
       if (c === W.backDoor.openCol && !doorsOpen && !W.backDoor.open) continue;
       if (c === W.stallDoor.col && W.stallDoor.open && W.stallDoor.a >= 0.85) continue;
+      if (c === W.frontDoor.col && (doorsOpen || W.frontDoor.open || W.frontDoor.a > 0.45)) continue;   // 店门：NPC 进出卖场
+      var mdi = MKT_DOOR_COLS.indexOf(c);
+      if (mdi >= 0 && (doorsOpen || (MKT_DOORS[mdi].open && MKT_DOORS[mdi].a >= 0.85))) continue;
       if (x + r > c[0] && x - r < c[2] && z + r > c[1] && z - r < c[3]) return true;
     }
     return false;
@@ -2711,10 +2761,40 @@
     H.retreat = false; H.wait = 0; H.state = 'search';
     planTo(H, x, z);
   }
+  /* 猎杀实体的身体：平时是王警卫（js/npc-models.js），最终盘点仍是「无面的人」。
+     模型的关节每帧由动画覆盖，所以转头 / 抬手都走动画参数，不直接拧关节。 */
+  function makeHuntBody(who) {
+    if (who === 'guard' && NS.npcModels && NS.npcModels.guard) {
+      var m = NS.npcModels.guard();
+      return { group: m.group, head: m.parts.head, torso: m.parts.torso, armL: m.parts.armL, armR: m.parts.armR, legL: m.parts.legL, legR: m.parts.legR, model: m };
+    }
+    return NS.makeHunter(2.2);
+  }
+  function hIdle(H, dt) {
+    if (H.h.model) { H.h.model.animate(dt, { pose: 'idle', speed: 0, alert: true, look: H.look || 0 }); return; }
+    NS.idleHuman(H.h, dt);
+  }
+  function hWalk(H, dt, speed) {
+    if (H.h.model) { H.h.model.animate(dt, { pose: speed > 2.7 ? 'chase' : 'walk', speed: speed, alert: true }); return; }
+    NS.walkHuman(H.h, dt, speed);
+  }
+  function hLook(H, yaw) { if (H.h.model) H.look = yaw; else H.h.head.rotation.y = yaw; }
+  /* 猎杀实体的台词：平时是王警卫（voice-data.js），最终盘点仍走火箭模块里「无面的人」的台词 */
+  function huntLine(id, o) {
+    var H = G.hunt;
+    if (!H || !id) return;
+    o = o || {};
+    var p = H.h.group.position;
+    if (H.who === 'guard') {
+      /* 常规调查句 prio 2；发现玩家（force）与告老师回话 prio 3 —— 告老师那段排在浣熊喊名（prio 4）之后 */
+      var urgent = !!o.force || /^guard_tattle_/.test(id);
+      if (NS.voice) NS.voice.say(id, { x: p.x, z: p.z, maxD: 18, gain: 1.1, prio: urgent ? 3 : 2, queue: o.queue, force: o.force, creep: true });
+    } else if (NS.Rocket) NS.Rocket.monsterLine(id, o);
+  }
   function startHunt(final) {
-    if (G.hunt || G.over || CS.on || G.blackout || (G.invHunt && !final)) return false;
+    if (G.hunt || G.over || CS.on || G.blackout || (G.invHunt && !final) || G.noHunt) return false;      // G.noHunt：自动化验证时关掉猎杀实体
     var df = curDiff();
-    var h = NS.makeHunter(2.2);
+    var who = final ? 'monster' : 'guard', h = makeHuntBody(who);
     var sx = -16.5, sz = -14.5;
     if (final) { sx = WP.e2[0]; sz = WP.e2[1]; }
     else if (inWorld(P.x, P.z) && !inWarehouse(P.x, P.z)) { sx = -9.85; sz = -14.5; }     // 玩家在卖场：从仓库门口进来
@@ -2727,7 +2807,7 @@
       h: h, state: 'patrol', path: [], cur: nearestNode(sx, sz), wait: 0, repath: 0, lost: 0,
       sawHide: false, exec: null, dur: final ? Infinity : df.huntMin + Math.random() * df.huntVar, t: 0, step: 0,
       final: !!final, warning: final ? 3 : df.warn, heardReg: 0, sniffT: 0, breathGap: 0, checkedHide: null,
-      lure: null, blinkT: 0.45, blinkOff: 0
+      lure: null, blinkT: 0.45, blinkOff: 0, sees: false, tattle: null, tattleUsed: false, who: who, look: 0
     };
     removeWander(); G.wanderNext = 1e9;
     closePanels(true);
@@ -2737,13 +2817,16 @@
     if (final) { planNode(G.hunt, WIDX.reg); refreshKeys(); return true; }
     flicker(0.75); G.shake = 0.3;
     sub(S.hint.hunt);
+    emit('hunt:start', { who: who, final: !!final });
     schedule(2.2, function () { if (G.hunt) A.slam(1, rearPan()); });
     refreshKeys();
     return true;
   }
   function endHunt() {
     var H = G.hunt; if (!H || H.exec) return;
+    if (H.tattle) H.tattle = null;                        // 剧情终止本轮猎杀：取消返回事件，清理暂退状态
     scene.remove(H.h.group); G.hunt = null;
+    emit('hunt:end', { who: H.who });
     showBreath(false);
     G.dread = 25; G.dreadStage = 1;
     G.floorHold = G.min + 45; G.compStop = false; G.compT = 12;
@@ -2770,28 +2853,41 @@
     }
     planNode(H, 0);
   }
-  function openDoorsNear(H) {
-    var p = H.h.group.position;
-    if (!W.backDoor.open && Math.hypot(p.x + 5.5, p.z + 6.1) < 1.6) { W.backDoor.open = true; A.door(); }
-    if (!W.wcDoor.open && Math.hypot(p.x + 1.9, p.z + 8.95) < 1.6) { W.wcDoor.open = true; A.door(); }
+  function openMktDoorsAt(x, z) {
+    for (var i = 0; i < MKT_DOORS.length; i++) {
+      var d = MKT_DOORS[i];
+      if (!d.open && !d.locked && Math.hypot(x - d.x, z - d.z) < 1.5) { d.open = true; d.until = G.t + 3.5; A.door(); }
+    }
   }
+  function openDoorsAt(x, z) {
+    if (!W.backDoor.open && Math.hypot(x + 5.5, z + 6.1) < 1.6) { W.backDoor.open = true; A.door(); }
+    if (!W.wcDoor.open && Math.hypot(x + 1.9, z + 8.95) < 1.6) { W.wcDoor.open = true; A.door(); }
+    openMktDoorsAt(x, z);
+  }
+  /* 门洞里有没有人：有人时门不关，免得把人夹住 */
+  function doorwayBusy(d) {
+    if (Math.abs(P.x - d.x) < 1.25 && Math.abs(P.z - d.z) < 1.25) return true;
+    if (G.hunt) { var hp = G.hunt.h.group.position; if (Math.abs(hp.x - d.x) < 1.25 && Math.abs(hp.z - d.z) < 1.25) return true; }
+    return !!(NS.npc && NS.npc.anyNear && NS.npc.anyNear(d.x, d.z, 1.3));
+  }
+  function openDoorsNear(H) { var p = H.h.group.position; openDoorsAt(p.x, p.z); }
   function moveAlong(H, speed, dt) {
     while (H.path.length) {
       var t = WP[WN[H.path[0]]];
       if (!huntStep(H, t[0], t[1], speed, dt)) return false;
       H.path.shift();
     }
-    NS.idleHuman(H.h, dt);
+    hIdle(H, dt);
     return true;
   }
   function huntStep(H, x, z, speed, dt) {
     var g = H.h.group, pos = g.position, dx = x - pos.x, dz = z - pos.z, d = Math.hypot(dx, dz);
     if (d < 0.02) return true;
     var st = Math.min(d, speed * dt), nx = pos.x + dx / d * st, nz = pos.z + dz / d * st;
-    if (!clearWalk(pos.x, pos.z, nx, nz, 0.28)) { NS.idleHuman(H.h, dt); return false; }
+    if (!clearWalk(pos.x, pos.z, nx, nz, 0.28)) { hIdle(H, dt); return false; }
     pos.x = nx; pos.z = nz;
     g.rotation.y += angDiff(Math.atan2(dx, dz), g.rotation.y) * Math.min(1, dt * 8);
-    NS.walkHuman(H.h, dt, speed);
+    hWalk(H, dt, speed);
     H.step += st;
     if (H.step >= 1.1) {
       H.step -= 1.1;
@@ -2821,7 +2917,7 @@
     showBreath(false);
   }
   function retreatFromCover(H, inspected) {
-    H.state = 'patrol'; H.h.head.rotation.y = 0; H.wait = 0;
+    H.state = 'patrol'; hLook(H, 0); H.wait = 0;
     if (H.final) { H.retreat = true; planNode(H, inspected ? WIDX.sN1 : WIDX.sN0); }
     else pickPatrol(H, true);
   }
@@ -2833,9 +2929,142 @@
     if (H.checkedHide) options = options.filter(function (n) { return n !== H.checkedHide.node; });
     planNode(H, WIDX[Math.random() < 0.72 ? options[0] : pick(options.slice(0, 3))]);
   }
+  /* ================= 告老师：火箭叫出浮木名字 → 怪物破防 → 跑出去告老师 → 沿路回来 =================
+     专用暂退状态（不是 lureHunter，也不调用 endHunt）：
+     - 统一仲裁：暂退期间在 updateHunt 最前面处理，视线检测不会把怪物切回追击；
+     - 本轮剩余猎杀时长暂停保存（H.t 不走），返回后续算；世界与任务时间照常推进；
+     - 保留猎杀身份、最终盘点标记与任务进度；剧情终止本轮猎杀时随 endHunt / 检查点一起清掉。 */
+  function rocketMap() { return (NS.Rocket && NS.Rocket.map()) || NS.rocketData.MAP; }
+  function pathLen(H, toNode) {
+    var p = H.h.group.position, from = nearestNode(p.x, p.z, true);
+    if (from < 0 || toNode === undefined || toNode < 0) return Infinity;
+    var idx = findPath(from, toNode), len = 0, cx = p.x, cz = p.z;
+    for (var i = 0; i < idx.length; i++) { var w = WP[WN[idx[i]]]; len += Math.hypot(w[0] - cx, w[1] - cz); cx = w[0]; cz = w[1]; }
+    return len;
+  }
+  /* 发动前检查：怪物能不能被打断、听不听得见、至少一个可达且离玩家够远的出口 */
+  function tattleGate(o) {
+    var H = G.hunt;
+    if (!H || H.exec || H.tattle || H.state === 'drag') return { ok: false, reason: 'busy' };
+    var p = H.h.group.position, d = Math.hypot(p.x - o.x, p.z - o.z);
+    var range = o.range * (clearWalk(o.x, o.z, p.x, p.z, 0.04, true) ? 1 : o.wall);
+    if (d > range) return { ok: false, reason: 'far', dist: d };
+    var best = null, bl = Infinity;
+    rocketMap().spots.exits.forEach(function (e) {
+      var idx = WIDX[e.node], w = WP[e.node];
+      if (idx === undefined || !w) return;
+      if (Math.hypot(w[0] - P.x, w[1] - P.z) < o.minExitDist) return;
+      var len = pathLen(H, idx);
+      if (len < bl) { bl = len; best = { node: e.node, idx: idx, name: e.name, len: len }; }
+    });
+    if (!best) return { ok: false, reason: 'noexit' };
+    return { ok: true, exit: best, dist: d };
+  }
+  function tattleStart(exit, by) {
+    var H = G.hunt;
+    if (!H || H.exec || H.tattle || H.state === 'drag' || !exit) return false;      // 一次性动作锁：同一帧只成功一次
+    var hp = H.h.group.position;
+    var here = nearestNode(hp.x, hp.z, true);            // 返回点：它被打断时所在的位置，而不是过期的 H.cur
+    H.tattle = {
+      by: by || 'player', phase: 'react', t: 0, said: 0, fails: 0, stuckT: 0,
+      exit: exit, resume: here >= 0 ? here : H.cur, resumeState: H.state === 'chase' ? 'search' : (H.state === 'sniff' ? 'patrol' : (H.state || 'patrol')),
+      awayFor: 0, travelBack: 0, startedAt: G.t
+    };
+    H.lure = null; H.wait = 0; H.path = []; H.h.head.rotation.set(0, 0, 0);
+    showBreath(false);
+    return true;
+  }
+  function tattleEnd(H) {
+    var T = H.tattle; if (!T) return;
+    H.tattle = null; H.tattleUsed = true;                 // 怪物返回后本轮抗重复
+    H.state = T.resumeState === 'chase' ? 'search' : (T.resumeState || 'patrol');
+    H.wait = 0.6; H.lost = 0; H.path = []; H.h.head.rotation.set(0, 0, 0);
+    huntLine(H.who === 'guard' ? 'guard_tattle_return' : 'm_return', { queue: true });
+    if (H.state === 'search') chooseSearch(H); else pickPatrol(H, false);
+  }
+  /* 统一失败规则：路线彻底失效时结束本次尝试，怪物恢复合理行为（代价已在介入成功时结算，不重复扣） */
+  function tattleFail(H) {
+    if (!H.tattle) return;
+    H.tattle = null; H.tattleUsed = true;
+    H.state = 'patrol'; H.wait = 0.5; H.path = []; H.h.head.rotation.set(0, 0, 0);
+    pickPatrol(H, false);
+  }
+  function updateTattle(H, dt) {
+    var T = H.tattle, R = NS.rocketData.CFG.rescue, p = H.h.group.position, df = curDiff(), speed = R.leaveSpeed * df.speed;
+    T.t += dt;
+    H.h.group.visible = true;
+    openDoorsNear(H);                                       // 暂退期间照样自己推门，否则会卡在门口
+    if (T.phase === 'react') {                             // 破防：立刻僵住、头一抽一抽；等名字喊完再回话，回完话再动身
+      hIdle(H, dt);
+      if (!H.h.model) H.h.head.rotation.z = Math.sin(G.t * 22) * 0.12;
+      var au = NS.Rocket ? NS.Rocket.audio() : null, curLine = au ? au.busy() : null;
+      if (T.said === 0) { T.said = 1; huntLine(H.who === 'guard' ? 'guard_tattle_react' : 'm_react', { queue: true }); }
+      if (T.said === 1 && (!curLine || curLine.id !== 'call_name' || T.t > R.reactSec + 6)) { T.said = 2; T.reactAt = T.t; }   // 喊名最多拖 reactSec+6 秒：语音时钟停摆也不会卡死
+      if (T.said === 2 && (T.t - T.reactAt >= R.reactSec || T.t > R.reactSec + 6)) {
+        T.phase = 'leave'; T.t = 0;
+        huntLine(H.who === 'guard' ? 'guard_tattle_go' : 'm_tattle', { queue: true });
+        var to = T.resume >= 0 ? T.resume : nearestNode(p.x, p.z, true);
+        T.travelBack = pathLen(H, to) / speed;
+        /* 可用窗口 = 离开路程 + 停留 + 返回路程；总长被夹在 windowMin~windowMax 之间，扩图后不会意外变成一分钟 */
+        var wait = R.window - T.exit.len / speed - T.travelBack;
+        T.awayFor = clamp(wait, 0.6, R.windowMax);
+        planNode(H, T.exit.idx);
+      }
+      return;
+    }
+    if (T.phase === 'leave') {
+      var bx = p.x, bz = p.z;
+      if (moveAlong(H, speed, dt)) { T.phase = 'away'; T.t = 0; if (NS.Rocket) NS.Rocket.afterRescue(); return; }
+      if (Math.hypot(p.x - bx, p.z - bz) < 0.005) T.stuckT += dt; else T.stuckT = 0;
+      if (T.stuckT > 1.2 || (!H.path.length && Math.hypot(p.x - WP[T.exit.node][0], p.z - WP[T.exit.node][1]) > 1.6)) {
+        T.stuckT = 0;
+        if (++T.fails > 2) return tattleFail(H);          // 途中路线失效：重规划；仍不行就结束本次尝试
+        planNode(H, T.exit.idx);
+      }
+      return;
+    }
+    if (T.phase === 'away') {                              // 在出口磨蹭：这就是玩家的行动窗口
+      hIdle(H, dt);
+      hLook(H, Math.sin(G.t * 2) * 0.5);
+      if (T.t >= T.awayFor) {
+        T.phase = 'return'; T.t = 0;
+        var back = T.resume >= 0 ? T.resume : nearestNode(p.x, p.z, true);
+        if (back < 0) { var rf = rocketMap().spots.returns[0]; back = WIDX[rf.node]; }
+        planNode(H, back);
+      }
+      return;
+    }
+    if (T.phase === 'return') {
+      var rx = p.x, rz = p.z;
+      if (moveAlong(H, speed, dt)) return tattleEnd(H);
+      if (Math.hypot(p.x - rx, p.z - rz) < 0.005) T.stuckT += dt; else T.stuckT = 0;
+      if (T.stuckT > 1.2 || !H.path.length) {
+        T.stuckT = 0;
+        if (++T.fails > 3) return tattleFail(H);
+        planNode(H, T.resume >= 0 ? T.resume : nearestNode(p.x, p.z, true));
+      }
+    }
+  }
+  /* 声音事件（捣乱 / 它的脚步）：真实位置的一次声响，接入怪物已有的听觉与调查逻辑。
+     怪物已经直接看见玩家时，普通掉罐子不改变它的追击优先级。 */
+  function noiseEvent(x, z, radius, dur, kind) {
+    var H = G.hunt;
+    if (!H || H.exec || H.tattle || H.state === 'drag' || H.state === 'sniff') return false;
+    var p = H.h.group.position, d = Math.hypot(p.x - x, p.z - z);
+    var r = radius * (clearWalk(p.x, p.z, x, z, 0.04, true) ? 1 : NS.rocketData.CFG.mischief.noiseDecay);
+    if (d > r) return false;
+    if (H.state === 'chase' && H.sees) return false;      // 已经直接看见玩家：保留追击优先级
+    H.lure = { x: x, z: z, until: G.t + (dur || 8), noise: kind || 'noise' };
+    H.retreat = false; H.wait = 0; H.state = 'search';
+    planTo(H, x, z);
+    emit('noise', { x: x, z: z, by: kind || 'noise', radius: radius });
+    if (H.who === 'guard') huntLine('guard_investigate');
+    return true;
+  }
   function updateHunt(dt) {
     var H = G.hunt; if (!H) return;
     if (H.exec) { updateExec(H, dt); return; }
+    if (H.tattle) { updateTattle(H, dt); return; }        // 告老师暂退：统一仲裁，不走下面的视线检测
     H.t += dt;
     var pos = H.h.group.position, d = Math.hypot(pos.x - P.x, pos.z - P.z);
     var h = G.hide;
@@ -2853,23 +3082,28 @@
       H.blinkT = (H.state === 'chase' ? 0.35 : 0.65) + Math.random() * 0.45;
       H.h.group.visible = false;
     } else H.h.group.visible = true;
-    H.h.head.rotation.z = 0.34 + Math.sin(G.t * 17) * (H.state === 'chase' ? 0.09 : 0.03);
+    if (!H.h.model) H.h.head.rotation.z = 0.34 + Math.sin(G.t * 17) * (H.state === 'chase' ? 0.09 : 0.03);
     openDoorsNear(H);
     var hear = G.flashOn ? df.flashHear : (G.running ? 9 : (G.crouch ? 2.6 : 5));
     var visible = !h && d < hear && clearWalk(pos.x, pos.z, P.x, P.z, 0.04);
     if (visible && d < (H.final ? 1.1 : 1.05)) { execute(); return; }
     var sees = visible && (!H.retreat || G.flashOn || G.running);
+    H.sees = sees;
     if (sees) {
       H.lastSeen = { x: P.x, z: P.z }; H.lost = 0; H.retreat = false; H.lure = null;
-      if (H.state !== 'chase') { H.state = 'chase'; H.repath = 0; H.path = []; H.wait = 0; H.h.head.rotation.y = 0; A.slam(0.8, panOf(pos.x, pos.z)); }
+      if (H.state !== 'chase') {
+        H.state = 'chase'; H.repath = 0; H.path = []; H.wait = 0; hLook(H, 0); A.slam(0.8, panOf(pos.x, pos.z));
+        emit('hunt:chase', { who: H.who, x: pos.x, z: pos.z });
+        if (H.who === 'guard') huntLine('guard_spot', { force: true });
+      }
     } else H.lost += dt;
     if (h) {
       var nearCover = Math.hypot(pos.x - h.fx, pos.z - h.fz);
       if (H.state !== 'drag' && (H.sawHide || (G.flashOn && nearCover < 2.8 && clearWalk(pos.x, pos.z, h.fx, h.fz, 0.04)))) dragFromCover(H);
       if (H.state === 'sniff') {
-        NS.idleHuman(H.h, dt);
+        hIdle(H, dt);
         H.sniffT += dt;
-        H.h.head.rotation.y = Math.sin(G.t * 2) * 0.27;
+        hLook(H, Math.sin(G.t * 2) * 0.27);
         if (H.sniffT > df.sniffGrace) H.breathGap = keys.Space ? 0 : H.breathGap + dt;
         if (G.breathSpent || H.breathGap >= 0.18) dragFromCover(H);
         else if (H.sniffT >= 3.5) { retreatFromCover(H, true); showBreath(false); }
@@ -2906,15 +3140,15 @@
         else huntStep(H, tx, tz, 3.35 * spMul, dt);
       }
     } else if (H.wait > 0) {
-      NS.idleHuman(H.h, dt); H.wait = Math.max(0, H.wait - dt);
-      H.h.head.rotation.y = Math.sin(G.t * 1.7) * 0.7;
+      hIdle(H, dt); H.wait = Math.max(0, H.wait - dt);
+      hLook(H, Math.sin(G.t * 1.7) * 0.7);
     } else {
       H.h.head.rotation.y = 0;
       if (H.lure && G.t >= H.lure.until) H.lure = null;
       if (!H.lure && H.final && !H.retreat && G.t < H.heardReg && H.cur !== WIDX.reg) { H.state = 'patrol'; planNode(H, WIDX.reg); }
       if (moveAlong(H, (H.final ? 2.75 : H.state === 'search' ? 2.5 : 2.1) * spMul, dt)) {
         if (inspectCover(H)) return;
-        if (H.lure) { H.lure = null; H.wait = 2.4; return; }
+        if (H.lure) { H.lure = null; H.wait = 2.4; if (H.who === 'guard') huntLine('guard_found_nothing'); return; }
         if (H.final) {
           if (H.cur === WIDX.reg) retreatFromCover(H);
           else {
@@ -2935,7 +3169,7 @@
     if (H.t > H.dur && !sees) endHunt();
   }
   function execute() {
-    var H = G.hunt; if (!H || H.exec) return;
+    var H = G.hunt; if (!H || H.exec || H.tattle) return;      // 暂退期间不会被抓：演出与扣费各只发生一次
     if (G.hide) {
       var kind = G.hide.kind;
       leaveHide();
@@ -2947,6 +3181,7 @@
     var dir = Math.hypot(dx, dz) > 0.01 ? Math.atan2(-dx, -dz) : P.yaw;
     H.h.group.visible = true;
     H.exec = { t: 0, punched: false, yaw: dir };
+    G.caughtBy = { id: H.who || 'monster' };
     closePanels(true);
     G.flashOn = false;
     A.thump(); A.breath(1.05, panOf(pos.x, pos.z)); A.staticBurst(0.65);
@@ -2958,22 +3193,67 @@
   function updateExec(H, dt) {
     var e = H.exec;
     e.t += dt;
-    NS.idleHuman(H.h, dt);
+    hIdle(H, dt);
     H.h.group.rotation.y = e.yaw;
-    H.h.armR.rotation.x = -Math.min(1.5, e.t * 4);
+    if (H.h.model) H.h.model.animate(dt, { pose: 'chase', speed: 0, alert: true });
+    else H.h.armR.rotation.x = -Math.min(1.5, e.t * 4);
     P.pitch += (-0.7 - P.pitch) * Math.min(1, dt * 5);
     if (e.t >= 1.25 && !e.punched) { e.punched = true; A.punchCard(); }
     if (e.t >= 1.85) die();
   }
   function cpClock(min) { var h = Math.floor(min / 60), m = Math.floor(min % 60); return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m; }
+  /* ================= 失败演出「你已被配」（js/failshow.js） ================= */
+  var CULPRIT = {
+    guard:    { name: '王警卫', line: 'guard_catch' },
+    monster:  { name: '无面的人', line: '' },
+    lecturer: { name: '讲解师', line: 'lecturer_catch' },
+    poodle:   { name: '贵宾犬', line: 'poodle_caught' },
+    duck:     { name: '大禹治水鸭', line: 'duck_caught' },
+    thanos:   { name: '灭霸', line: 'thanos_caught' },
+    clown:    { name: '小丑', line: 'clown_domain_fail' }
+  };
+  function failStats() {
+    var m = NS.market, left = tasks.filter(function (t) { return !t.done && !t.warn && !t.fake; }).length;
+    return {
+      surviveSec: G.t,
+      workDone: G.routineDone + (m ? m.workDone() : 0),
+      workTotal: G.routineDone + left + (m ? m.workTotal() : 0),
+      goodsLoss: m ? m.loss() : 0,
+      wage: m ? m.wallet() : (NS.Rocket ? NS.Rocket.state().snacks : 0)
+    };
+  }
+  function startFailShow(cb) {
+    var c = CULPRIT[cb.id] || { name: '不明', line: '' };
+    var text = c.line && NS.voice ? NS.voice.text(c.line) : '';
+    emit('player:caught', { who: cb.id });
+    if (c.line && NS.voice) NS.voice.say(c.line, { subtitle: false, prio: 9, force: true, noCooldown: true });
+    if (NS.voice && Math.random() < 0.6) NS.voice.say(Math.random() < 0.5 ? 'antman_hell' : 'antman_run', { subtitle: false, prio: 7, queue: true, noCooldown: true });   // 隧道彩蛋里的蚁人
+    NS.failShow.start({ retry: retryFromCheckpoint, stats: failStats },
+      { culprit: c.name, byName: c.name, line: text, stats: failStats(), cameo: true });
+  }
+  /* NPC 框架抓住玩家：和猎杀实体的处决走同一个失败状态 */
+  function caughtByNPC(id) {
+    if (G.over || (G.hunt && G.hunt.exec) || G.caughtBy || G.noCatch) return false;                      // G.noCatch：自动化验证时关掉「被抓」
+    G.caughtBy = { id: id };
+    closePanels(true);
+    G.flashOn = false;
+    A.thump(); A.staticBurst(0.65);
+    $('prompt').style.opacity = 0;
+    $('static').style.opacity = 0.42;
+    $('fade').style.opacity = 1;
+    schedule(0.9, die);
+    return true;
+  }
   function die() {
     G.over = true;
+    if (NS.Rocket) NS.Rocket.onOver();
     A.setHeart(0); A.setPant(0); A.radioOff(); W.radioDial.color.setHex(0x1a1a1a); A.setAmbLevel(0.0001); showBreath(false);
     if (G.waterNode) { G.waterNode.stop(); G.waterNode = null; }
     document.body.classList.remove('tired');
     $('grab-hands').classList.remove('on'); $('static').style.opacity = 0;
     if (document.exitPointerLock) document.exitPointerLock();
     $('hud').style.opacity = 0;
+    if (NS.failShow && G.caughtBy && !/[?&]nofail=1/.test(location.search)) { startFailShow(G.caughtBy); return; }
     $('dead-time').textContent = clockStr() + '　·　' + (G.cp ? '从 ' + cpClock(G.cp.min) + ' 的存档点重新开始' : '重新开始这一段夜班');
     $('dead').style.display = 'flex';
   }
@@ -3002,7 +3282,11 @@
       mann: MANN.filter(function (m) { return !m.fifth; }).map(function (m) {
         return { x: m.h.group.position.x, z: m.h.group.position.z, counted: m.counted, i: m.i };
       }),
-      fifth: G.fifth ? { x: G.fifth.ipos.x, z: G.fifth.ipos.z, step: G.fifth.step, spent: !!G.fifth.spent } : null
+      fifth: G.fifth ? { x: G.fifth.ipos.x, z: G.fifth.ipos.z, step: G.fifth.step, spent: !!G.fifth.spent } : null,
+      rocket: NS.Rocket ? NS.Rocket.snapshot() : null,      // 辣条库存 / 关系 / 首遇 / 已领取 / 已损坏 / 冷却与关键状态
+      mktDoors: MKT_DOORS.map(function (d) { return { open: d.open, locked: !!d.locked }; }),
+      npc: NS.npc ? NS.npc.snapshot() : null,
+      market: NS.market ? NS.market.snapshot() : null
     };
   }
   function takeCheckpoint() {
@@ -3018,6 +3302,8 @@
       !Array.isArray(c.msgs) || !Array.isArray(c.mann) || !Array.isArray(c.violations)) throw new Error('检查点数据不完整');
     c = JSON.parse(JSON.stringify(c));
     closePanels(true);
+    if (NS.failShow) NS.failShow.stop();
+    if (NS.voice) NS.voice.stopAll();
     if (G.hide) leaveHide();
     if (G.cust) { G.cust.inters.forEach(delInt); G.cust.items.forEach(function (m) { scene.remove(m); }); }
     [G.cust, G.hunt, G.it, G.rain, G.outside, G.wander, G.fifth, peek].forEach(function (actor) {
@@ -3104,12 +3390,47 @@
     W.radioDial.color.setHex(0x1a1a1a);
     if (c.W.radio) { A.radioOn(c.cold ? 'eerie' : 'mellow'); W.radioDial.color.setHex(0xff5533); }
     G.dread = Math.max(dreadFloor(), 45); G.dreadStage = 0;      // 重来时恶意度回落到 45，足够让你再紧张一次
+    if (NS.Rocket) NS.Rocket.restore(c.rocket);           // 旧存档没有 rocket 字段时用默认值；库存、拾取、破坏与冷却一起回到快照
+    if (NS.npc) NS.npc.restore(c.npc);
+    if (NS.market) NS.market.restore(c.market);
+    MKT_DOORS.forEach(function (d, i) {
+      var s = c.mktDoors && c.mktDoors[i];
+      d.open = !!(s && s.open); d.locked = !!(s && s.locked); d.a = d.open ? 1 : 0; d.until = 0;
+    });
     G.cp = c; G.cpNext = (Math.floor(G.min / 60) + 1) * 60;
     TIMERS.length = 0;
     updateDoors(1); updateLights(0); updatePlayer(0); paintClock();
     syncAmbience(); refreshKeys();
     renderTasks(); drawRegIdle();
   }
+
+  /* ================= 火箭浣熊（中立 NPC）：只在这里开必要接点，行为在 js/rocket.js ================= */
+  var rocketHost = {
+    scene: scene, W: W, A: A, G: G, P: P, camera: camera, THREE: THREE,
+    now: function () { return G.t; },
+    after: function (sec, fn) { schedule(sec, fn); },           // 模拟时间定时：暂停 / 菜单不偷跑，检查点恢复时一起清
+    sub: sub, phone: phone,
+    addTask: addTask, doneTask: doneTask, removeTask: removeTask, setTaskText: setTaskText, pending: pending,   // 经营系统派活用
+    addInt: addInt, delInt: delInt,
+    collides: collides, inWorld: inWorld, inWarehouse: inWarehouse,
+    clearWalk: clearWalk, nearestNode: nearestNode, findPath: findPath, WP: WP, WN: WN, WIDX: WIDX,
+    panOf: panOf,
+    hunt: function () { return G.hunt; },
+    playerHidden: function () { return !!G.hide; },
+    breathHeld: function () { return !!(G.hide && keys.Space); },
+    noise: noiseEvent, tattleGate: tattleGate, tattleStart: tattleStart, openDoors: openDoorsAt,
+    setRadioDuck: function (v) { rocketHost.radioDuck = v; },
+    radioDuck: 0,
+    hud: function (html) { var el = $('snack'); if (el && el.innerHTML !== html) el.innerHTML = html; },
+    err: function (msg) { $('err').textContent = '火箭浣熊：' + msg; },
+    emit: emit,
+    caught: caughtByNPC
+  };
+  if (NS.Rocket) NS.Rocket.init(rocketHost);
+  if (NS.voice) NS.voice.init({ now: function () { return vClock; }, P: P, sub: sub, clearWalk: clearWalk, panOf: panOf });
+  if (NS.npc && NS.npc.init) NS.npc.init(rocketHost);
+  if (NS.market && NS.market.init) NS.market.init(rocketHost);
+  if (NS.opening && NS.opening.init) NS.opening.init({ scene: scene, camera: camera, emit: emit });
 
   /* ================= 01:59 / 03:59 / 05:59 结束前检查未完成的任务 ================= */
   var GATES = [
@@ -3145,6 +3466,8 @@
     }
     if (Math.floor(G.min) !== prev) {
       paintClock();
+      var hrNow = Math.floor(G.min / 60);
+      if (hrNow !== G.lastHour) { G.lastHour = hrNow; emit('shift:hour', { hour: hrNow }); }
       if (!G.cust && !powerOut() && !holdTarget) drawRegIdle();
     }
     if (!G.keysFaded && G.t > 20) { G.keysFaded = true; refreshKeys(); }
@@ -3184,6 +3507,10 @@
     updateDoors(dt);
     updateLights(dt);
     updateProps(dt);
+    if (NS.Rocket) NS.Rocket.update(dt);
+    if (NS.npc) NS.npc.update(dt);
+    if (NS.market) NS.market.update(dt);
+    if (NS.voice) NS.voice.update(dt);
     updateDroppedStock();
     updateSpillPrints();
     updateInteract(dt);
@@ -3238,10 +3565,13 @@
   function loop(now) {
     requestAnimationFrame(loop);
     var raw = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
-    if (CS.on) updateCutscene(raw);
+    vClock += raw;
+    if (CS.on) { updateCutscene(raw); if (NS.voice) NS.voice.update(raw); }
     else if (!G.started) updateMenu(raw);
     else if (!G.paused && !G.over) update(raw * SPEED);
     W.updateWeather(steadyMenu && !G.started ? 0 : raw, !powerOut() && !G.lightsOff);
+    if (NS.opening && NS.opening.active()) NS.opening.update(raw);
+    if (NS.failShow && NS.failShow.active()) { NS.failShow.update(raw); if (G.over && NS.voice) NS.voice.update(raw); }
     render();
   }
 
@@ -3252,6 +3582,8 @@
   }
   function pauseGame(on) {
     G.paused = on; $('pause').style.display = on ? 'flex' : 'none';
+    if (NS.Rocket) NS.Rocket.onPause(on);
+    if (NS.voice) NS.voice.pause(on);
     if (on) { A.breathRing(0); $('resumebtn').focus({ preventScroll: true }); }
     keys = {}; dragging = false; refreshKeys();
   }
@@ -3307,6 +3639,12 @@
     } else if (code === 'KeyF') {
       var t2 = findTarget('F');
       if (t2) t2.act();
+    } else if (code === 'KeyG') {          // 请浣熊喊名字（救场）
+      var t3 = findTarget('G');
+      if (t3) t3.act();
+    } else if (code === 'KeyX') {          // 劝它安静点
+      var t4 = findTarget('X');
+      if (t4) t4.act();
     }
   }
   window.addEventListener('keydown', function (e) {
@@ -3399,13 +3737,15 @@
   }
   $('gobtn').addEventListener('click', function () {
     A.init(); A.resume(); A.setDread(0);
+    if (NS.voice) NS.voice.preload();
     $('start').style.display = 'none';
     G.started = true;
     renderTasks(); drawRegIdle();
     window.focus(); lock();
     if (APP) { try { document.documentElement.requestFullscreen(); } catch (e) { } }
     if (!restoreSavedRun()) {
-      cutscene(INTRO, function () {
+      cutscene(NS.opening && NS.opening.steps ? NS.opening.steps(INTRO) : INTRO, function () {
+        emit('shift:start', {});
         P.yaw = Math.atan2(-4, -4.1); P.pitch = -0.045;
         $('hud').style.opacity = 1; G.cp = snapshot();
       });
@@ -3413,19 +3753,21 @@
   });
   function restartShift() { location.assign(location.href.split(/[?#]/)[0] + location.hash); }
   $('againbtn').addEventListener('click', restartShift);
-  $('retrybtn').addEventListener('click', function () {
+  function retryFromCheckpoint() {
     if (!G.cp) { restartShift(); return; }
     try {
       sessionStorage.setItem(CP_KEY, JSON.stringify(G.cp));
-      var url = new URL(location.href);
+      var url = new URL(location.href), cur = new URLSearchParams(location.search);
       url.search = '?cp=1';
+      ['devvoice', 'diff', 'seed', 'nofail'].forEach(function (k) { if (cur.get(k) !== null) url.searchParams.set(k, cur.get(k)); });
       if (url.href === location.href) location.reload();
       else location.assign(url.href);
     } catch (e) {
       applyCheckpoint(G.cp);
       lock();
     }
-  });
+  }
+  $('retrybtn').addEventListener('click', retryFromCheckpoint);
 
   /* 胶片噪点：一张 128px 的随机噪点图，每 90ms 挪一次位置 */
   (function () {
@@ -3453,6 +3795,7 @@
       window.removeEventListener('keydown', resumeSavedAudio, true);
       window.removeEventListener('pointerdown', resumeSavedAudio, true);
       A.init(); A.resume(); syncAmbience();
+      if (NS.voice) NS.voice.preload();
       if (G.cp && G.cp.W && G.cp.W.radio) { A.radioOn(G.cold ? 'eerie' : 'mellow'); W.radioDial.color.setHex(0xff5533); }
       if (G.waterOn && !G.waterNode) G.waterNode = A.waterOn();
     }
@@ -3519,11 +3862,19 @@
     setDread: function (v) { G.dread = v; }, addDread: addDread, setDiff: setDiff, lureHunter: lureHunter,
     startHunt: startHunt, endHunt: endHunt, execute: function () { if (G.hunt) execute(); },
     hideIn: hideIn, leaveHide: leaveHide, snapshot: snapshot, applyCheckpoint: applyCheckpoint,
-    schedule: schedule, WP: WP, WE: WE, graphBad: function () { return GRAPH_BAD.slice(); }, clearWalk: clearWalk,
+    schedule: schedule, WP: WP, WE: WE, WN: WN, WIDX: WIDX, rocketHost: rocketHost, graphBad: function () { return GRAPH_BAD.slice(); }, clearWalk: clearWalk,
     fakeHit: fakeHit, addFake: addFake, peek: peekMsg, omen: omen, TIMERS: TIMERS,
-    update: update, render: render, press: function (c) { onKey(c); }, keys: function () { return keys; }, updateCutscene: updateCutscene,
+    /* 手动推进时语音时钟一起走（真实帧循环里由 loop 累加），否则语音引擎会认为当前台词永远播不完 */
+    update: function (dt) { vClock += dt; update(dt); }, render: render, press: function (c) { onKey(c); }, keys: function () { return keys; }, updateCutscene: function (dt) { vClock += dt; updateCutscene(dt); },
+    target: function (k) { return findTarget(k || 'E'); },
     countMannequin: countMannequin, spawnFifth: spawnFifth, findPath: findPath, nearestNode: nearestNode,
-    addTask: addTask, doneTask: doneTask, pending: pending, removeTask: removeTask
+    addTask: addTask, doneTask: doneTask, pending: pending, removeTask: removeTask,
+    rocket: NS.Rocket, tattleGate: tattleGate, tattleStart: tattleStart, noise: noiseEvent,
+    blackout: blackout, restorePower: restorePower, endBlackout: endBlackout,
+    voice: NS.voice, npc: NS.npc, market: NS.market, marketData: MKT, failShow: NS.failShow, opening: NS.opening, emit: emit, caught: caughtByNPC,
+    /* 自动化验证用：关掉猎杀 / 被抓；快进（直接跑 update，不渲染） */
+    noHunt: function (v) { G.noHunt = v !== false; }, noCatch: function (v) { G.noCatch = v !== false; },
+    advance: function (sec, dt) { var d = dt || 0.05, n = Math.round(sec / d); for (var i = 0; i < n && !G.over; i++) { vClock += d; update(d); } return G.t; }
   };
   requestAnimationFrame(loop);
 })();

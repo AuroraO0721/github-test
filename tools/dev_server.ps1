@@ -1,5 +1,5 @@
 ﻿[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-try { $Host.UI.RawUI.WindowTitle = '夜班 · 24H 便利店 网页调试服务' } catch {}
+try { $Host.UI.RawUI.WindowTitle = '夜班 · 67超市 网页调试服务' } catch {}
 
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root

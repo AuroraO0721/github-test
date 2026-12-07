@@ -1,0 +1,416 @@
+/* 夜班 · 67超市：经营系统
+   经济（棍母辣条）/ 工作（小丑派活、限时、报酬）/ 商品（打碎、消失、被买走、补货）/ 设施（照明、监控、电子门）/
+   67餐厅领域（老板 Boss 遭遇：必须吃完、不许离开卖场、吃完没奖励、浪费有惩罚）。
+   货币只有一个来源：火箭浣熊模块里的「棍母辣条」计数（NS.Rocket.state().snacks），这里只做增减与记录。
+   坐标、货架、工作、站位全部来自 js/market-data.js。 */
+(function () {
+  'use strict';
+  var NS = window.NS, M = NS.marketData, S = M.spots;
+  var host = null;
+  var fx = NS.marketFx || { setBroken: function () {}, setVanished: function () {}, setSpill: function () {}, setDoor: function () {} };
+  var items = {}, spills = {}, fac = { light: false, cctv: false, door: false }, jobs = {};
+  var carryMesh = null, food = null;
+  var st = { loss: 0, done: 0, fails: 0, assigned: 0, settled: false, fined: 0, pi: 0, carry: null,
+    domain: null, domainDone: false, domainTried: false, pa: 0 };
+
+  var JOBS = {};
+  (M.jobs || []).forEach(function (j) { JOBS[j.id] = j; });
+  JOBS.fix_door = { id: 'fix_door', name: '维修电子门', kind: 'fix', to: 'cctvDoor', pay: 2, sec: 70, zone: 'cctv', fac: 'door' };   // 70 秒：同样可以请钢铁侠修
+  if (JOBS.fix_light) JOBS.fix_light.fac = 'light';
+  if (JOBS.fix_cctv) JOBS.fix_cctv.fac = 'cctv';
+  var FAC = {
+    light: { poi: 'breaker2', node: 'q2', name: '照明' },
+    cctv:  { poi: 'cctvDesk', node: 'q1', name: '监控' },
+    door:  { poi: 'cctvDoor', node: 'c4', name: '电子门' }
+  };
+  var LINE = {
+    restock_fresh: 'clown_task_1', replenish_frozen: 'clown_task_2', serve: 'clown_task_3', unload: 'clown_task_4',
+    clean_fresh: 'clown_task_clean', clean_frost: 'clown_task_clean', fix_light: 'clown_task_fix', fix_cctv: 'clown_task_fix',
+    fix_door: 'clown_task_door', settle: 'clown_task_settle'
+  };
+  /* 小丑的派活节奏：sec = 开局后多少秒；min = 游戏内分钟 */
+  var PLAN = [
+    { sec: 25, job: 'restock_fresh' }, { min: 45, job: 'clean_fresh' }, { min: 80, job: 'replenish_frozen' },
+    { min: 115, job: 'serve' }, { min: 150, job: 'unload' }, { min: 185, job: 'clean_frost' },
+    { min: 215, job: 'fix_light' }, { min: 250, job: 'fix_cctv' }, { min: 285, job: 'fix_door' }, { min: 305, job: 'settle' }
+  ];
+
+  /* ---------- 坐标 ---------- */
+  function posOf(name) {
+    if (M.poi[name]) return { x: M.poi[name][0], y: M.poi[name][1], z: M.poi[name][2] };
+    if (name === 'stock') return { x: S.stock[0], y: 0.9, z: S.stock[1] };
+    if (name === 'register') return { x: S.cashier[0], y: 1.0, z: S.cashier[1] };
+    for (var i = 0; i < (M.doors || []).length; i++) {
+      var d = M.doors[i];
+      if (d.id === name) return { x: (d.col[0] + d.col[2]) / 2, y: 1.1, z: (d.col[1] + d.col[3]) / 2 };
+    }
+    return null;
+  }
+  function v3(p) { return new host.THREE.Vector3(p.x, p.y, p.z); }
+  function zoneName(id) { for (var i = 0; i < M.zones.length; i++) if (M.zones[i].id === id) return M.zones[i].name; return '仓库'; }
+
+  /* ---------- 货币 ---------- */
+  function rocketState() { return NS.Rocket && NS.Rocket.state ? NS.Rocket.state() : null; }
+  function touchHud() { var R = NS.Rocket && NS.Rocket.runtime ? NS.Rocket.runtime() : null; if (R) R.hudDirty = true; }
+  function wallet() { var s = rocketState(); return s ? (s.snacks || 0) : 0; }
+  function spend(n, why) {
+    var s = rocketState();
+    if (!s || (s.snacks || 0) < n) return false;
+    s.snacks -= n; touchHud();
+    host.emit('wallet', { delta: -n, why: why });
+    return true;
+  }
+  function earn(n, why) {
+    var s = rocketState();
+    if (!s) return 0;
+    var before = s.snacks || 0;
+    s.snacks = Math.min(20, before + n); touchHud();
+    host.emit('wallet', { delta: s.snacks - before, why: why });
+    return s.snacks - before;
+  }
+
+  /* ---------- 说话 ---------- */
+  /* 例行电话 / 广播：prio 1、排队，不抢占正在说的台词（电话提示条照常立刻弹出）；
+     强制事件（67餐厅领域）：prio 3 + 强制，必须压过一切常规台词 */
+  function bossSay(line, filter, urgent) {
+    if (NS.npc) NS.npc.say('clown', line, { filter: filter || undefined, prio: urgent ? 3 : 1, force: !!urgent, queue: !urgent, noCooldown: true });
+  }
+  function pa(line, urgent) {
+    if (NS.voice) NS.voice.say(line, { filter: 'speaker', prio: urgent ? 3 : 2, force: !!urgent, queue: !urgent, noCooldown: true });
+    host.emit('pa', { line: line });
+  }
+  function callBoss(line) {
+    var t = NS.voice && NS.voice.text ? NS.voice.text(line) : '';
+    if (t) host.phone('小丑', t);
+    bossSay(line, 'phone');
+    host.emit('task:assign', { line: line });
+  }
+
+  /* ---------- 商品 ---------- */
+  function itemState(id) { return items[id] ? items[id].state : 'gone'; }
+  function setItem(id, state) {
+    var it = items[id]; if (!it) return;
+    it.state = state;
+    fx.setBroken(id, state === 'broken');
+    fx.setVanished(id, state === 'taken' || state === 'vanished');
+  }
+  /* 弄出动静：猎杀实体听得见就过去调查；它不在场时也把事件发给其他 NPC */
+  function noise(x, z, radius, dur, kind) {
+    var heard = host.noise ? host.noise(x, z, radius, dur, kind) : false;
+    if (!heard) host.emit('noise', { x: x, z: z, by: kind, radius: radius, kind: kind });
+  }
+  function breakItem(id, by) {
+    var it = items[id]; if (!it || it.state !== 'ok') return false;
+    setItem(id, 'broken'); st.loss += it.def.price;
+    noise(it.def.floor[0], it.def.floor[1], 7, 8, 'item');
+    host.emit('item:broken', { id: id, x: it.def.floor[0], z: it.def.floor[1], by: by || 'unknown' });
+    return true;
+  }
+  function vanish(id, by) {
+    var it = items[id]; if (!it || it.state !== 'ok') return false;
+    setItem(id, 'vanished'); st.loss += it.def.price;
+    host.emit('item:vanish', { id: id, x: it.def.item[0], z: it.def.item[2], by: by || 'unknown' });
+    return true;
+  }
+  function take(id) { var it = items[id]; if (!it || it.state !== 'ok') return false; setItem(id, 'taken'); return true; }
+  function vanishNear(x, z, n, by) {
+    var list = Object.keys(items).filter(function (k) { return items[k].state === 'ok'; })
+      .map(function (k) { var d = items[k].def; return { id: k, d: Math.hypot(d.item[0] - x, d.item[2] - z) }; })
+      .sort(function (a, b) { return a.d - b.d; });
+    var c = 0;
+    for (var i = 0; i < list.length && c < n; i++) if (vanish(list[i].id, by)) c++;
+    return c;
+  }
+  function restock(zone) {
+    var n = 0;
+    Object.keys(items).forEach(function (k) { if (items[k].def.zone === zone && items[k].state !== 'ok') { setItem(k, 'ok'); n++; } });
+    return n;
+  }
+
+  /* ---------- 设施 ---------- */
+  function broken(f) { return !!fac[f]; }
+  function firstBroken() { var k = ['light', 'cctv', 'door']; for (var i = 0; i < k.length; i++) if (fac[k[i]]) return k[i]; return null; }
+  function facPos(f) { var n = FAC[f] && FAC[f].node, p = n && host.WP[n]; return p ? { x: p[0], z: p[1] } : null; }
+  function applyFac() {
+    if (!host) return;
+    (host.W.marketDoors || []).forEach(function (d) { if (d.id === 'cctvDoor') d.locked = !!fac.door; });
+    host.G.cctvDown = !!fac.cctv;                                    // game.js 的 openCCTV() 会拒绝
+    (host.W.lights.ceil || []).forEach(function (pl) { if (pl.userData && pl.userData.mkt) pl.userData.mktDim = fac.light ? 0.2 : 1; });
+  }
+  function breakFac(f, by) {
+    if (!FAC[f] || fac[f]) return false;
+    fac[f] = true; applyFac();
+    host.emit('repair:need', { id: f, by: by || 'unknown' });
+    return true;
+  }
+  function repair(f, by) {
+    if (!FAC[f] || !fac[f]) return false;
+    fac[f] = false; applyFac();
+    host.emit('repair:done', { id: f, by: by || 'unknown' });
+    if (by && by !== 'mj') {                                   // 别人（钢铁侠）修好了：对应的维修单直接算完成
+      Object.keys(JOBS).forEach(function (id) { if (JOBS[id].kind === 'fix' && JOBS[id].fac === f && jobs[id].state === 'active') complete(id); });
+    }
+    return true;
+  }
+  function ironmanNear() {
+    var a = NS.npc && NS.npc.get ? NS.npc.get('ironman') : null;
+    return !!(a && a.active && a.st.stage !== 'out' && Math.hypot(a.x - host.P.x, a.z - host.P.z) < 7);
+  }
+
+  /* ---------- 工作 ---------- */
+  function anyActive() { for (var k in jobs) if (jobs[k].state === 'active') return true; return false; }
+  function assign(id) {
+    var j = JOBS[id], s = jobs[id];
+    if (!j || !s || s.state === 'active') return false;
+    s.state = 'active'; s.t = 0; s.nag = false; s.left = -1; st.assigned++;
+    if (id === 'settle') { host.addTask('mkt_settle', '去老板办公室结算工资'); callBoss(LINE.settle); return true; }
+    if (j.kind === 'clean') { spills[j.to] = true; fx.setSpill(j.to, true); }
+    if (j.fac) breakFac(j.fac, 'clown');
+    host.addTask('mkt_' + id, j.name);
+    callBoss(LINE[id] || 'clown_task_1');
+    return true;
+  }
+  function complete(id) {
+    var j = JOBS[id], s = jobs[id];
+    if (!j || !s || s.state !== 'active') return;
+    s.state = 'done'; st.done++;
+    host.doneTask('mkt_' + id);                       // 走游戏自己的待办系统：计入工作完成度并发 task:done
+    if (j.pay) earn(j.pay, 'job');
+    if (j.kind === 'carry') restock(id === 'unload' ? 'unloading' : j.zone);
+    bossSay('clown_task_done', 'phone');
+    host.sub('完成：' + j.name + '　+' + j.pay + ' 包棍母辣条', false, 3200);
+  }
+  function fail(id, why) {
+    var j = JOBS[id], s = jobs[id];
+    if (!j || !s || s.state !== 'active') return;
+    s.state = 'failed'; st.fails++;
+    if (st.carry === id) { st.carry = null; if (carryMesh) carryMesh.visible = false; }
+    host.removeTask('mkt_' + id);
+    host.emit('task:fail', { id: id, why: why });
+    bossSay('clown_task_fail', 'phone');
+    host.sub('搞砸了：' + j.name, false, 3000);
+  }
+  function canSettle() {
+    var G = host.G;
+    return !st.domain && !G.hunt && !G.over && (st.done > 0 || st.loss > 0) && (!st.settled || st.loss > st.fined);
+  }
+  function settle() {
+    var fine = 0, bonus = 0;
+    if (st.loss > st.fined) {
+      fine = Math.min(wallet(), st.loss - st.fined);
+      if (fine > 0) spend(fine, 'loss');
+      st.fined = st.loss;
+      bossSay('clown_wage');
+    } else { bonus = 2; earn(bonus, 'bonus'); bossSay('clown_wage_bonus'); }
+    st.settled = true;
+    if (jobs.settle && jobs.settle.state === 'active') jobs.settle.state = 'done';   // 这一单结完了，别让「上一件没干完」一直卡着派活
+    host.removeTask('mkt_settle');
+    host.emit('wage:settle', { fine: fine, bonus: bonus });
+    host.sub('工资结算：' + (fine > 0 ? '货损扣 ' + fine + ' 包' : '全勤奖励 +' + bonus + ' 包') + '棍母辣条', false, 4200);
+  }
+
+  /* ---------- 收银 ---------- */
+  function manned() {
+    var P = host.P, c = S.cashier, H = host.G.hunt;
+    return !host.playerHidden() && !(H && H.exec) && Math.hypot(P.x - c[0], P.z - c[1]) < 2.4;
+  }
+  function sale(who, total, cart) {
+    (cart || []).forEach(take);
+    var tip = earn(M.prices.service, 'tip');
+    host.emit('sale', { who: who, total: total, tip: tip });
+    host.sub('顾客结账：服务费 +' + tip + ' 包棍母辣条', false, 2600);
+  }
+
+  /* ---------- 67餐厅领域（老板 Boss 遭遇） ---------- */
+  function buildFood() {
+    if (food) return;
+    var THREE = host.THREE, g = new THREE.Group();
+    function box(w, h, d, col, x, y, z) { var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), NS.lam({ color: col })); m.position.set(x, y, z); g.add(m); return m; }
+    box(0.62, 0.03, 0.44, 0x6b4a2f, 0, 0.015, 0);                                   // 托盘
+    var bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.11, 0.1, 16), NS.lam({ color: 0xe8e4da }));
+    bowl.position.y = 0.08; g.add(bowl);
+    var nd = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.03, 16), NS.lam({ color: 0x8a5a2b }));
+    nd.position.y = 0.125; g.add(nd);
+    box(0.02, 0.02, 0.3, 0x9a7b4f, 0.1, 0.15, 0); box(0.02, 0.02, 0.3, 0x9a7b4f, 0.14, 0.15, 0);   // 筷子
+    g.position.set(S.food[0], 0, S.food[1]);
+    host.scene.add(g);
+    food = { g: g, noodle: nd };
+  }
+  function removeFood() { if (food) { host.scene.remove(food.g); food = null; } }
+  function startDomain() {
+    st.domain = { on: true, t: 0, left: 80, bites: 0, need: 5, out: 0, warned: false, biteCd: 0 };
+    st.domainTried = true;
+    buildFood();
+    host.addTask('mkt_domain', '67餐厅：把拌面吃完（不许离开卖场）', true);
+    host.emit('boss:domain', {});
+    pa('clown_welcome_67', true);
+    if (NS.voice) NS.voice.say('clown_noodle', { x: S.food[0], z: S.food[1], prio: 3, force: true, noCooldown: true });
+  }
+  function endDomain(how) {
+    if (!st.domain) return;
+    st.domain = null; removeFood(); host.removeTask('mkt_domain');
+    if (how === 'done') {
+      st.domainDone = true;
+      bossSay('clown_domain_done');
+      host.emit('boss:domainEnd', { ok: true });
+      host.sub('吃完了。没有任何奖励。', false, 4200);            // 原梗：吃完没奖励
+      return;
+    }
+    host.emit('boss:domainEnd', { ok: false, by: how });
+    if (how === 'guard' && NS.voice) NS.voice.say('clown_must_eat', { prio: 9, force: true, noCooldown: true, subtitle: false });
+    host.caught(how);                                             // 浪费有惩罚 / 离开卖场：王警卫来「陪」
+  }
+  function bite() {
+    var d = st.domain;
+    if (!d || d.biteCd > 0) return;
+    d.bites++; d.biteCd = 1.5;
+    if (food) { var k = 1 - 0.17 * d.bites; food.noodle.scale.set(k, 1, k); }
+    host.A.click();
+    host.emit('boss:bite', { n: d.bites });
+    if (d.bites === 2) bossSay('clown_domain_warn', undefined, true);
+    if (d.bites >= d.need) endDomain('done');
+  }
+  function inSalesFloor(P) { return P.x >= -7.7 && P.x <= 7.7 && P.z >= -6.1 && P.z <= 6.1; }
+  function updateDomain(dt) {
+    var d = st.domain, P = host.P;
+    d.t += dt; d.left -= dt; d.biteCd -= dt;
+    if (!inSalesFloor(P)) {
+      d.out += dt;
+      if (!d.warned && d.out > 1.5) { d.warned = true; bossSay('clown_must_eat', undefined, true); host.emit('boss:warn', {}); }
+      if (d.out > 7) { endDomain('guard'); return; }
+    } else { d.out = Math.max(0, d.out - dt * 2); d.warned = false; }
+    if (d.left <= 0) { endDomain('clown'); return; }
+    host.setTaskText('mkt_domain', '67餐厅：把拌面吃完（' + d.bites + ' / ' + d.need + '，剩 ' + Math.ceil(d.left) + ' 秒）');
+  }
+
+  /* ---------- 交互 ---------- */
+  function regInts() {
+    Object.keys(JOBS).forEach(function (id) {
+      var j = JOBS[id], s = jobs[id];
+      function on() { return s.state === 'active'; }
+      if (j.kind === 'carry') {
+        var from = posOf(j.from), to = posOf(j.to);
+        if (from) host.addInt({
+          key: 'E', pos: v3(from), range: 2.2, angle: 0.8,
+          enabled: function () { return on() && !st.carry; },
+          label: function () { return '<b>E</b> 搬起货箱（' + j.name + '）'; },
+          act: function () {
+            st.carry = id; if (carryMesh) carryMesh.visible = true;
+            host.A.click();
+            host.sub('搬起货箱，送去' + zoneName(j.zone) + '。', false, 3000);
+          }
+        });
+        if (to) host.addInt({
+          key: 'E', pos: v3(to), range: 2.2, angle: 0.8,
+          enabled: function () { return on() && st.carry === id; },
+          label: function () { return '<b>E</b> 放下货箱（' + j.name + '）'; },
+          act: function () { st.carry = null; if (carryMesh) carryMesh.visible = false; complete(id); }
+        });
+      } else if (j.kind === 'clean' || j.kind === 'fix' || j.kind === 'serve') {
+        var p = posOf(j.to); if (!p) return;
+        host.addInt({
+          key: 'E', pos: v3(p), range: j.kind === 'clean' ? 2.8 : 2.2, angle: 0.85, prio: 3,
+          enabled: function () { return on() && (j.kind !== 'fix' || fac[j.fac]); },
+          label: function () { return '<b>E</b> 长按 ' + (j.kind === 'clean' ? '清理' : j.kind === 'fix' ? '维修' : '清点零钱') + '（' + j.name + '）'; },
+          hold: function () { return j.kind === 'clean' ? 4 : j.kind === 'serve' ? 6 : (j.needs === 'ironman' && !ironmanNear() ? 14 : 7); },
+          done: function () { if (j.kind === 'fix') repair(j.fac, 'mj'); complete(id); }
+        });
+      }
+    });
+    var desk = posOf('bossDesk');
+    if (desk) host.addInt({
+      key: 'E', near: function () { return Math.hypot(host.P.x - desk.x, host.P.z - desk.z) < 3.4; },
+      enabled: canSettle,
+      label: function () { return '<b>E</b> 长按 结算工资' + (st.loss > st.fined ? '（货损 ' + (st.loss - st.fined) + ' 包）' : ''); },
+      hold: function () { return 3; },
+      done: settle
+    });
+    host.addInt({
+      key: 'E', near: function () { return !!st.domain && Math.hypot(host.P.x - S.food[0], host.P.z - S.food[1]) < 1.8; },
+      enabled: function () { return !!st.domain && st.domain.biteCd <= 0; },
+      label: function () { return '<b>E</b> 吃一口拌面（' + st.domain.bites + ' / ' + st.domain.need + '）'; },
+      act: bite
+    });
+  }
+
+  /* ---------- 存档 ---------- */
+  function snapshot() {
+    var it = {}, sp = {}, jb = {}, fc = {};
+    Object.keys(items).forEach(function (k) { it[k] = items[k].state; });
+    Object.keys(spills).forEach(function (k) { sp[k] = !!spills[k]; });
+    Object.keys(jobs).forEach(function (k) { jb[k] = { s: jobs[k].state, t: jobs[k].t, n: jobs[k].nag }; });
+    Object.keys(fac).forEach(function (k) { fc[k] = !!fac[k]; });
+    return { v: 1, loss: st.loss, done: st.done, fails: st.fails, assigned: st.assigned, settled: st.settled, fined: st.fined, pi: st.pi, pa: st.pa,
+      items: it, spills: sp, jobs: jb, fac: fc, domainDone: st.domainDone, domainTried: st.domainTried };
+  }
+  function restore(c) {
+    c = c || {};
+    st.loss = c.loss || 0; st.done = c.done || 0; st.fails = c.fails || 0; st.assigned = c.assigned || 0;
+    st.settled = !!c.settled; st.fined = c.fined || 0; st.pi = c.pi || 0; st.pa = c.pa || 0;
+    st.domainDone = !!c.domainDone; st.domainTried = !!c.domainTried;
+    st.carry = null; st.domain = null;
+    if (carryMesh) carryMesh.visible = false;
+    removeFood();
+    Object.keys(items).forEach(function (k) { setItem(k, (c.items && c.items[k]) || 'ok'); });
+    Object.keys(spills).forEach(function (k) { spills[k] = !!(c.spills && c.spills[k]); fx.setSpill(k, spills[k]); });
+    Object.keys(jobs).forEach(function (k) {
+      var r = (c.jobs && c.jobs[k]) || {};
+      jobs[k].state = r.s || 'idle'; jobs[k].t = r.t || 0; jobs[k].nag = !!r.n; jobs[k].left = -1;
+    });
+    Object.keys(fac).forEach(function (k) { fac[k] = !!(c.fac && c.fac[k]); });
+    applyFac();
+    Object.keys(jobs).forEach(function (k) { if (jobs[k].state === 'active' && k !== 'settle') host.addTask('mkt_' + k, JOBS[k].name); });
+  }
+
+  /* ---------- 每帧 ---------- */
+  function update(dt) {
+    if (!host || !host.G.started || host.G.over) return;
+    var G = host.G, i, id;
+    if (!st.domain) {
+      for (i = st.pi; i < PLAN.length; i++) {
+        var p = PLAN[i];
+        if (p.sec !== undefined ? G.t < p.sec : G.min < p.min) break;
+        if (anyActive()) break;                       // 上一件还没干完：等它结束再派下一件
+        st.pi = i + 1;
+        assign(p.job);
+        break;
+      }
+    }
+    for (id in jobs) {
+      var s = jobs[id], j = JOBS[id];
+      if (s.state !== 'active' || !j.sec) continue;
+      s.t += dt;
+      if (!s.nag && s.t > j.sec * 0.6) { s.nag = true; callBoss('clown_task_urgent'); host.emit('task:urgent', { id: id }); }
+      if (s.t > j.sec) { fail(id, 'timeout'); continue; }
+      var left = Math.ceil(j.sec - s.t);
+      if (left !== s.left) { s.left = left; host.setTaskText('mkt_' + id, j.name + '（剩 ' + left + ' 秒）'); }
+    }
+    if (st.domain) updateDomain(dt);
+    else if (!st.domainDone && !st.domainTried && G.min > 30 && G.min < 345 && (st.fails >= 3 || st.loss >= 8 || G.min >= 270)) startDomain();
+    if (!st.pa && G.min >= 330) { st.pa = 1; pa('clown_pa_closing'); }
+  }
+
+  function init(h) {
+    host = h;
+    (M.shelves || []).forEach(function (s) { items[s.id] = { def: s, state: 'ok' }; });
+    ['freshSpill', 'frostSpill'].forEach(function (k) { spills[k] = false; });
+    Object.keys(JOBS).forEach(function (id) { jobs[id] = { state: 'idle', t: 0, nag: false, left: -1 }; });
+    carryMesh = new host.THREE.Mesh(new host.THREE.BoxGeometry(0.42, 0.3, 0.4), NS.lam({ color: 0xb58d5c }));
+    carryMesh.position.set(0.32, -0.42, -0.66); carryMesh.visible = false;
+    host.camera.add(carryMesh);
+    regInts();
+  }
+
+  NS.market = {
+    init: init, update: update, snapshot: snapshot, restore: restore,
+    wallet: wallet, spend: spend, earn: earn,
+    loss: function () { return st.loss; },
+    /* 工作完成度由 game.js 的待办系统统计（完成时走 host.doneTask），这里不重复计数 */
+    workDone: function () { return 0; }, workTotal: function () { return 0; },
+    items: function () { return items; }, itemState: itemState, setItem: setItem, breakItem: breakItem, vanish: vanish, vanishNear: vanishNear, take: take, restock: restock,
+    broken: broken, firstBroken: firstBroken, facPos: facPos, breakFac: breakFac, repair: repair,
+    manned: manned, sale: sale, assign: assign, complete: complete, fail: fail, jobs: function () { return jobs; },
+    domainOn: function () { return !!(st.domain && st.domain.on); },
+    debug: function () { return { st: st, fac: fac, jobs: jobs, items: items, spills: spills }; }
+  };
+})();
