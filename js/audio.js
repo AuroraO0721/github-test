@@ -867,6 +867,250 @@
     pant.lg.gain.setTargetAtTime(level * 0.045, now(), 0.25);
   };
 
+  /* ---------- 战斗、武器、Boss 与电驴逃跑音效 ---------- */
+  A.shotgunFire = function () {
+    if (!ctx || muted) return;
+    var t = now();
+    noiseHit(t, 0.24, 'lowpass', 1400, 0.8, 0.42, master);
+    noiseHit(t + 0.01, 0.14, 'bandpass', 620, 1.4, 0.34, master);
+    var o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(195, t);
+    o.frequency.exponentialRampToValueAtTime(42, t + 0.16);
+    g.gain.setValueAtTime(0.38, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.2);
+  };
+  A.shotgunPump = function () {
+    if (!ctx || muted) return;
+    var t = now();
+    noiseHit(t, 0.055, 'bandpass', 2100, 2.2, 0.16, master);
+    noiseHit(t + 0.11, 0.06, 'bandpass', 1550, 2.0, 0.18, master);
+  };
+  A.shotgunLoad = function () {
+    if (!ctx || muted) return;
+    var t = now();
+    tone(520, t, 0.045, 'triangle', 0.13, master);
+    tone(760, t + 0.05, 0.05, 'triangle', 0.12, master);
+    noiseHit(t + 0.02, 0.04, 'highpass', 1800, 1.0, 0.09, master);
+  };
+  A.sausageLaunch = function () {
+    if (!ctx || muted) return;
+    var t = now();
+    var o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(140, t);
+    o.frequency.exponentialRampToValueAtTime(420, t + 0.09);
+    o.frequency.exponentialRampToValueAtTime(90, t + 0.22);
+    g.gain.setValueAtTime(0.24, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.26);
+    noiseHit(t, 0.18, 'lowpass', 900, 1.2, 0.22, master);
+  };
+  A.milkSplat = function (pan, volume) {
+    if (!ctx || muted) return;
+    var t = now();
+    var dest = panTo(pan || 0);
+    var v = volume == null ? 0.22 : volume;
+    noiseHit(t, 0.09, 'bandpass', 950, 1.8, v, dest);
+    tone(290, t, 0.06, 'sine', v * 0.45, dest);
+  };
+  A.tireScreech = function (pan) {
+    if (!ctx || muted) return;
+    var t = now();
+    var dest = panTo(pan || 0);
+    var o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(880, t);
+    o.frequency.linearRampToValueAtTime(1240, t + 0.14);
+    o.frequency.linearRampToValueAtTime(640, t + 0.36);
+    g.gain.setValueAtTime(0.09, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+    o.connect(g); g.connect(dest); o.start(t); o.stop(t + 0.4);
+    noiseHit(t, 0.28, 'highpass', 2400, 1.5, 0.08, dest);
+  };
+  A.lecturerBite = function () {
+    if (!ctx || muted) return;
+    var t = now();
+    noiseHit(t, 0.09, 'bandpass', 1600, 2.2, 0.28, master);
+    tone(240, t, 0.06, 'square', 0.2, master);
+    tone(140, t + 0.05, 0.09, 'sawtooth', 0.22, master);
+  };
+  A.bossShockwave = function () {
+    if (!ctx || muted) return;
+    var t = now();
+    var o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(160, t);
+    o.frequency.exponentialRampToValueAtTime(34, t + 0.65);
+    g.gain.setValueAtTime(0.42, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.72);
+    noiseHit(t + 0.02, 0.45, 'lowpass', 720, 0.9, 0.32, master);
+  };
+  A.doorKick = function () {
+    if (!ctx || muted) return;
+    var t = now();
+    noiseHit(t, 0.22, 'lowpass', 920, 0.8, 0.4, master);
+    tone(110, t, 0.16, 'triangle', 0.35, master);
+    noiseHit(t + 0.08, 0.18, 'bandpass', 1900, 1.4, 0.18, master);
+  };
+  A.scooterHorn = function () {
+    if (!ctx || muted) return;
+    var t = now();
+    tone(587, t, 0.11, 'square', 0.14, master);
+    tone(740, t, 0.11, 'sawtooth', 0.1, master);
+    tone(587, t + 0.15, 0.18, 'square', 0.16, master);
+    tone(740, t + 0.15, 0.18, 'sawtooth', 0.11, master);
+  };
+  A.scooterEngine = function (speedRatio) {
+    if (!ctx || muted) return;
+    var t = now();
+    var freq = 82 + Math.max(0, Math.min(1, speedRatio || 0)) * 95;
+    tone(freq, t, 0.12, 'sawtooth', 0.055, master);
+  };
+  A.slipFall = function (pan) {
+    if (!ctx || muted) return;
+    var t = now();
+    var dest = panTo(pan || 0);
+    var o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(720, t);
+    o.frequency.exponentialRampToValueAtTime(160, t + 0.26);
+    g.gain.setValueAtTime(0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+    o.connect(g); g.connect(dest); o.start(t); o.stop(t + 0.3);
+    noiseHit(t + 0.22, 0.12, 'lowpass', 650, 1.0, 0.22, dest);
+  };
+
+  /* ---------- 4轨动态 BGM 切换器（支持 assets/audio/bgm_<track>.mp3 热替换 + WebAudio 兜底） ---------- */
+  var bgmState = {
+    track: 'off',
+    bus: null,
+    srcNode: null,
+    srcGain: null,
+    buffers: {},
+    loading: {},
+    step: 0,
+    timer: 0,
+    reqId: 0
+  };
+  var BGM_PATTERNS = {
+    shift: {
+      tempoMs: 420,
+      bass: [130.8, 0, 164.8, 196.0, 146.8, 0, 174.6, 196.0],
+      lead: [523.3, 659.3, 587.3, 523.3, 440.0, 523.3, 587.3, 659.3],
+      vol: 0.045, type: 'triangle', kick: false
+    },
+    chase: {
+      tempoMs: 175,
+      bass: [98.0, 98.0, 116.5, 130.8, 98.0, 146.8, 130.8, 116.5],
+      lead: [392.0, 466.2, 523.3, 587.3, 622.3, 587.3, 523.3, 466.2],
+      vol: 0.068, type: 'sawtooth', kick: true
+    },
+    boss: {
+      tempoMs: 150,
+      bass: [73.4, 73.4, 87.3, 110.0, 73.4, 82.4, 98.0, 116.5],
+      lead: [293.7, 349.2, 440.0, 415.3, 392.0, 349.2, 329.6, 440.0],
+      vol: 0.078, type: 'square', kick: true
+    },
+    escape: {
+      tempoMs: 165,
+      bass: [130.8, 130.8, 164.8, 196.0, 220.0, 196.0, 164.8, 196.0],
+      lead: [523.3, 659.3, 784.0, 880.0, 784.0, 659.3, 587.3, 784.0],
+      vol: 0.072, type: 'triangle', kick: true
+    }
+  };
+  function ensureBgmBus() {
+    if (!ctx || !master) return null;
+    if (!bgmState.bus) {
+      bgmState.bus = ctx.createGain();
+      bgmState.bus.gain.value = 0.72;
+      bgmState.bus.connect(master);
+    }
+    return bgmState.bus;
+  }
+  function stopBgmFileSource() {
+    if (bgmState.srcGain && ctx) {
+      try {
+        bgmState.srcGain.gain.cancelScheduledValues(now());
+        bgmState.srcGain.gain.linearRampToValueAtTime(0.0001, now() + 0.35);
+      } catch (e) {}
+    }
+    if (bgmState.srcNode) {
+      var old = bgmState.srcNode;
+      setTimeout(function () { try { old.stop(); old.disconnect(); } catch (e) {} }, 400);
+      bgmState.srcNode = null;
+    }
+  }
+  function startBgmBuffer(buf) {
+    if (!ctx || !buf) return;
+    var bus = ensureBgmBus();
+    if (!bus) return;
+    stopBgmFileSource();
+    var s = ctx.createBufferSource();
+    var g = ctx.createGain();
+    s.buffer = buf;
+    s.loop = true;
+    g.gain.setValueAtTime(0.0001, now());
+    g.gain.linearRampToValueAtTime(0.45, now() + 0.45);
+    s.connect(g); g.connect(bus);
+    s.start(0);
+    bgmState.srcNode = s;
+    bgmState.srcGain = g;
+  }
+  function loadBgmFile(name, reqId) {
+    if (bgmState.buffers[name]) {
+      if (bgmState.track === name && bgmState.reqId === reqId) startBgmBuffer(bgmState.buffers[name]);
+      return;
+    }
+    if (bgmState.loading[name] || typeof fetch !== 'function' || !ctx) return;
+    bgmState.loading[name] = true;
+    fetch('assets/audio/bgm_' + name + '.mp3')
+      .then(function (r) { if (!r.ok) throw new Error('404'); return r.arrayBuffer(); })
+      .then(function (ab) { return ctx.decodeAudioData(ab); })
+      .then(function (buf) {
+        bgmState.buffers[name] = buf;
+        bgmState.loading[name] = false;
+        if (bgmState.track === name && bgmState.reqId === reqId) startBgmBuffer(buf);
+      })
+      .catch(function () {
+        bgmState.loading[name] = false;
+      });
+  }
+  function tickBgmSynth() {
+    var pat = BGM_PATTERNS[bgmState.track];
+    if (!pat || !ctx || muted || bgmState.srcNode) return;
+    var bus = ensureBgmBus();
+    if (!bus) return;
+    var t = now();
+    var idx = bgmState.step % pat.bass.length;
+    var bFreq = pat.bass[idx];
+    var lFreq = pat.lead[idx];
+    if (bFreq > 0) tone(bFreq, t, pat.tempoMs / 1000 * 0.85, 'triangle', pat.vol * 1.15, bus);
+    if (lFreq > 0 && (bgmState.step % 2 === 0 || bgmState.track !== 'shift')) {
+      tone(lFreq, t, pat.tempoMs / 1000 * 0.55, pat.type, pat.vol * 0.65, bus);
+    }
+    if (pat.kick && bgmState.step % 2 === 0) {
+      noiseHit(t, 0.055, 'lowpass', 320, 0.8, pat.vol * 1.25, bus);
+    }
+    bgmState.step++;
+  }
+  A.bgm = function (track) {
+    var next = track || 'off';
+    if (bgmState.track === next) return;
+    bgmState.track = next;
+    bgmState.reqId++;
+    if (bgmState.timer) { clearInterval(bgmState.timer); bgmState.timer = 0; }
+    stopBgmFileSource();
+    if (next === 'off' || !BGM_PATTERNS[next]) return;
+    bgmState.step = 0;
+    loadBgmFile(next, bgmState.reqId);
+    bgmState.timer = setInterval(tickBgmSynth, BGM_PATTERNS[next].tempoMs);
+    if (ctx && !muted) tickBgmSynth();
+  };
+  A.getBgm = function () { return bgmState.track; };
+
   /* ---------- 给外部模块（火箭浣熊）的最小接口：共用同一条总线与全局静音 ---------- */
   A.ctx = function () { return ctx; };
   A.bus = function () { return master; };

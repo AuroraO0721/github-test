@@ -424,8 +424,37 @@
     'hunt:end':    [{ char: 'rocket', ids: ['rk_hunt_end'], cooldown: 60 }],
     'antman:rumor': [{ char: 'rocket', ids: ['rk_antman'], cooldown: 120 }],
     'repair:done': [{ char: 'ironman', ids: ['iron_repair'], cooldown: 30 }],
-    'npc:anger':   [{ char: 'thanos', ids: ['thanos_bullied'], cooldown: 60, when: 'thanos' }]
+    'npc:anger':   [{ char: 'thanos', ids: ['thanos_bullied'], cooldown: 60, when: 'thanos' }],
+    'clown:slime': [{ char: 'clown', ids: ['clown_slime'], cooldown: 8 }],
+    'lecturer:spin': [{ char: 'lecturer', ids: ['lecturer_spin'], cooldown: 10 }]
   };
+
+  /* 67超市大改版新增台词：小丑 Boss 三阶段、飘移讲师、火箭黑市、MJ 蜘蛛侠轮盘与救援 */
+  V.addLines({
+    clown_chase_1:   { who: 'clown', text: '不准下班！货架还没舔干净呢，回来干活！', emo: 'angry', act: 'act2', trigger: '追逐阶段', scene: '追击' },
+    clown_chase_2:   { who: 'clown', text: '敢跑？！我今天就让你见识一下什么叫67连锁老板的压迫感！', emo: 'furious', act: 'act2', trigger: '追逐加速', scene: '追击' },
+    clown_boss_p1:   { who: 'clown', text: '小样，还撬我仓库锁？看我把讲师也吹出来陪你练练！', emo: 'arrogant', act: 'act4', trigger: 'BossP1', scene: 'Boss战' },
+    clown_boss_p2:   { who: 'clown', text: '67餐厅领域展开！今天谁不点碗大面，谁就别想出这个大门！', emo: 'manic', act: 'act4', trigger: 'BossP2', scene: 'Boss战' },
+    clown_boss_p3:   { who: 'clown', text: '你小子拿过期牛奶糊我脸？！老子红温了！保安、讲师全给我上！', emo: 'furious', act: 'act4', trigger: 'BossP3', scene: 'Boss战' },
+    clown_slime:     { who: 'clown', text: '哎呀滑了滑了！这啥牌子酸奶这么粘啊！', emo: 'panic', act: 'act4', trigger: '粘液失衡', scene: 'Boss战' },
+    clown_surrender: { who: 'clown', text: '行行行，姑奶奶算我怕了！大门钥匙给你，快骑你那小电驴滚蛋吧！', emo: 'defeated', act: 'act4', trigger: 'Boss投降', scene: 'Boss战' },
+
+    lecturer_drift:  { who: 'lecturer', text: '注意前方盲区！老夫轮椅二档起步，涡轮飘移直接锁喉！', emo: 'wild', act: 'act2', trigger: '涡轮飘移', scene: '追击' },
+    lecturer_bite:   { who: 'lecturer', text: '咔嚓！让你不交周报，先咬一口再说！', emo: 'manic', act: 'act2', trigger: '咬人', scene: '追击' },
+    lecturer_spin:   { who: 'lecturer', text: '哪个缺德鬼地上倒奶？！我轮椅打滑原地转圈啦！', emo: 'panic', act: 'act3', trigger: '轮椅打滑', scene: '战斗' },
+
+    rk_cage_hint:    { who: 'rocket', text: '仓库那铁笼子锁锈透了，直接拿东西撬开！里面有把老伙计M870！', emo: 'excited', act: 'act3', trigger: '第三幕指引', scene: '反击' },
+    rk_market_open:  { who: 'rocket', text: '波间休整20秒！火箭军火黑市开张，有零食的全都掏出来！', emo: 'smug', act: 'endless', trigger: '黑市开张', scene: '无尽模式' },
+    rk_escape:       { who: 'rocket', text: '钥匙到手了！去正门一脚踹开，骑上小电驴直接冲锋！', emo: 'cheer', act: 'act5', trigger: '第五幕撤离', scene: '大逃亡' },
+
+    mj_meme_67:      { who: 'mj', text: '67牛逼！这班我是上不了一点了！', emo: 'cheer', act: 'mp', trigger: '表情轮盘1', scene: '联机' },
+    mj_meme_mj:      { who: 'mj', text: '我叫MJ，正宗蜘蛛侠披红围裙上早班，怎么了？！', emo: 'proud', act: 'mp', trigger: '表情轮盘2', scene: '联机' },
+    mj_meme_help:    { who: 'mj', text: '救命啊哥们！胖小丑和轮椅讲师全冲我来了！', emo: 'panic', act: 'mp', trigger: '表情轮盘3', scene: '联机' },
+    mj_meme_friendly:{ who: 'mj', text: '自己人别开枪！再喷我一屏幕都是奶了喂！', emo: 'annoyed', act: 'mp', trigger: '表情轮盘4', scene: '联机' },
+    mj_milkface:     { who: 'mj', text: '我靠！哪个缺德队友拿过期牛奶糊我一脸？！', emo: 'annoyed', act: 'mp', trigger: '友军糊脸', scene: '联机' },
+    mj_rescue_call:  { who: 'mj', text: '我倒了！快按E拉我一把，还有20秒就变配料了！', emo: 'panic', act: 'mp', trigger: '倒地求救', scene: '联机' },
+    mj_rescue_ok:    { who: 'mj', text: '谢啦兄弟！反手就是一发M870！', emo: 'cheer', act: 'mp', trigger: '拉起感谢', scene: '联机' }
+  });
 
   /* ---------- 灵光AI 提示词生成 ---------- */
   V.promptFor = function (id, n) {
