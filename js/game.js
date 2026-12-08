@@ -61,9 +61,9 @@
   var MKT = NS.marketData || { walk: [], nodes: {}, edges: [], zones: [] };
   var MKT_WALK = MKT.walk || [], MKT_DOORS = W.marketDoors || [], MKT_DOOR_COLS = MKT_DOORS.map(function (d) { return d.col; });
   MKT_DOORS.forEach(function (d) { if (W.colliders.indexOf(d.col) < 0) W.colliders.push(d.col); });
-  var nav = NS.nav = NS.createNavigation([
+  var nav = NS.nav = NS.createNavigation((MKT.walkBase || [
     [-7.7, -11.7, 7.7, 8.4], [-23.7, -25.7, -8.5, -6.5], [-8.5, -8.5, -7.7, -6.5]
-  ].concat(MKT_WALK), NS.rocketData.MAP.zones, W.colliders);
+  ]).concat(MKT_WALK), NS.rocketData.MAP.zones, W.colliders);       // 走得到哪由 market-data.js 说了算
   camera.add(L.flash); camera.add(L.flash.target);
   // 记下每盏灯的原始颜色（恶意度升高时要往上面染红 / 染冷）
   Object.keys(L).forEach(function (k) {
@@ -93,7 +93,7 @@
     carrying: false, flashOn: false, blackout: false, blackoutPending: false,
     cctvOpen: false, cctvRed: false, cctvChannel: 0, cctvView: 0, cctvShadow: false,
     phoneOpen: false, rulesOpen: false, receiptOpen: false,
-    rearState: 'locked', invProg: 0, invLocked: 0, invPulse: 0, invHunt: false,
+    rearState: 'open', invProg: 0, invLocked: 0, invPulse: 0, invHunt: false,
     cust: null, rain: null, it: null, outside: null, spill: null,
     shake: 0, wander: null, wanderNext: 100, eyesNext: 100, ambT: 12, flickNext: 22,
     notesRead: 0, noteSeen: [false, false, false], noteOpen: false, viaRear: false, keyPlaced: false,
@@ -422,6 +422,8 @@
   function skipPlayerObstacle(c) {
     if (c === W.backDoor.openCol) return !W.backDoor.open;
     if (c === W.backDoor.col) return W.backDoor.open || overlapsPlayer(c);
+    if (c === W.rearDoor.col) return G.rearState !== 'locked';          // 后门：敞开时不挡
+    if (c === W.rearDoor.openCol) return G.rearState === 'locked';      // 敞开的门扇只在门开着时存在
     if (c === W.wcDoor.col) return W.wcDoor.open || overlapsPlayer(c);
     if (c === W.stallDoor.col) return W.stallDoor.open || overlapsPlayer(c);
     if (c === W.frontDoor.col) return W.frontDoor.open || W.frontDoor.a > 0.45 || overlapsPlayer(c);
@@ -553,6 +555,14 @@
     label: function () { return '<b>E</b> 查看监控'; },
     act: function () { openCCTV(); }
   });
+  if (MKT.poi && MKT.poi.cctvDesk) {
+    addInt({
+      pos: new THREE.Vector3(MKT.poi.cctvDesk[0], MKT.poi.cctvDesk[1], MKT.poi.cctvDesk[2]), range: 2.4, angle: 0.6,
+      enabled: function () { return true; },
+      label: function () { return '<b>E</b> 查看监控（新翼 4 路）'; },
+      act: function () { G.cctvPage = 1; openCCTV(); }
+    });
+  }
   addInt({
     pos: W.poi.radio, range: 2.3, angle: 0.6,
     enabled: function () { return true; },
@@ -584,31 +594,16 @@
       A.door();
     }
   });
+  W.rearDoor.led.color.setHex(0xff3b30);       // 后门默认敞开
   addInt({
     pos: W.poi.reardoor, range: 2.9, angle: 0.7,
     enabled: function () { return true; },
-    label: function () {
-      if (G.viaRear && pending('leave')) return G.keyPlaced ? '<b>E</b> 从后门离开' : '<b>E</b> 后门';
-      if (G.rearState === 'unlocked') return '<b>E</b> 按住 锁上后门';
-      if (G.rearState === 'ajar') return '<b>E</b> 关上后门';
-      return '<b>E</b> 后门（已上锁）';
-    },
-    hold: function () { return G.rearState === 'unlocked' ? 1.6 : 0; },
-    done: function () {
-      G.rearState = 'locked'; W.rearDoor.led.color.setHex(0x35d07f);
-      A.click(); A.thud();
-      if (pending('rear')) { doneTask('rear'); cctvRedOff(); }
-    },
+    label: function () { return G.rearState === 'open' ? '<b>E</b> 关上后门' : '<b>E</b> 推开后门'; },
     act: function () {
-      if (G.viaRear && pending('leave')) {
-        if (G.keyPlaced) leave(true);
-        else sub(S.hint.keyBack);
-        return;
-      }
-      if (G.rearState === 'ajar') { closeRear(); return; }
+      if (fakePending('rear')) { fakeHit('rear'); A.creak(); sub('后门本来就敞着——直走后区通道。', false, 2600); return; }
+      if (G.rearState === 'open') { closeRear(); return; }
       if (G.hunt) { A.thump(); sub(S.hint.blocked); return; }
-      if (fakePending('rear')) { rearAjar(); fakeHit('rear'); return; }
-      A.click(); sub(S.hint.locked);
+      openRear();
     }
   });
   addInt({
@@ -872,23 +867,45 @@
         }
       }
     });
-    addInt({
-      pos: new THREE.Vector3(-2.45, 1.0, i ? -11.44 : -10.86), key: 'F', range: 2.3, angle: 0.6,
-      enabled: function () { return !G.hide && !G.carrying; },
-      label: function () { return '<b>F</b> 躲进储物柜'; },
-      act: function () { hideIn('locker', i); }
-    });
   });
-  [W.hideSpots.counter].concat(W.hideSpots.racks).forEach(function (spot, i) {
-    addInt({
-      key: 'F', enabled: function () { return !G.hide && !G.carrying; },
-      near: function () {
-        return i === 0 ? P.x >= -5.2 && P.x <= -3.5 && P.z >= 1.85 && P.z <= 2.6 :
-          Math.hypot(P.x - spot.fx, P.z - spot.fz) <= 0.85 && clearWalk(P.x, P.z, spot.fx, spot.fz, 0.06);
-      },
-      label: function () { return i === 0 ? '<b>F</b> 钻进收银台下' : '<b>F</b> 藏进货架底层'; },
-      act: function () { hideIn(i === 0 ? 'counter' : 'rack', i - 1); }
-    });
+  /* ================= 躲藏位：统一注册表（卖场 3 / 收货间 2 / 卫生间 1 / 仓库 2 / 新翼 4，共 12 处） =================
+     原先只有收银台 + 仓库货架能用；新翼的 M.hideSpots 写了数据却从没接上（纯死数据）。 */
+  var HIDE_SPOTS = [];
+  function regHide(o) { o.i = HIDE_SPOTS.length; HIDE_SPOTS.push(o); return o; }
+  function nearSpot(sp) { return Math.hypot(P.x - sp.fx, P.z - sp.fz) <= 0.9 && clearWalk(P.x, P.z, sp.fx, sp.fz, 0.06); }
+  function hideSpot(i) {
+    var h = HIDE_SPOTS[i]; if (!h) return;
+    if (h.kind === 'locker') hideIn('locker', h.idx);
+    else if (h.kind === 'stall') hideIn('stall');
+    else if (h.kind === 'spot') hideIn('spot', h.i);          // 新翼 4 处：按注册表下标取，别按 kind（4 处 kind 相同）
+    else hideIn(h.kind, h.idx);
+  }
+  regHide({ id: 'counter', kind: 'counter', idx: 0, cls: 'counter', node: 'reg', label: '钻进收银台下',
+    near: function () { return P.x >= -5.2 && P.x <= -3.5 && P.z >= 1.85 && P.z <= 2.6; } });
+  W.hideSpots.racks.forEach(function (sp, k) {
+    regHide({ id: 'rack' + k, kind: 'rack', idx: k, cls: 'rack', node: sp.node, label: '藏进货架底层', near: function () { return nearSpot(sp); } });
+  });
+  [0, 1].forEach(function (k) {
+    regHide({ id: 'locker' + k, kind: 'locker', idx: k, cls: 'locker', node: 'vl', label: '躲进储物柜',
+      near: function () { return Math.hypot(P.x + 2.45, P.z + (k ? 11.44 : 10.86)) <= 1.3; } });
+  });
+  regHide({ id: 'stall', kind: 'stall', idx: 0, cls: 'stall', node: 'w3', label: '躲进卫生间隔间',
+    near: function () { return P.x > 0.3 && P.z < -10.5; } });
+  regHide({ id: 'fridge', kind: 'fridge', idx: 0, cls: 'fridge', node: 'sN1', label: '躲进冷柜',
+    spot: { x: 3.35, y: 1.05, z: -5.45, fx: 3.35, fz: -4.75, yaw: Math.PI, node: 'sN1' },     // 镜头夹在两层搁板之间、玻璃门后面：不挡货
+    near: function () { return Math.hypot(P.x - 3.35, P.z + 4.9) <= 0.95; } });
+  regHide({ id: 'gondola', kind: 'gondola', idx: 0, cls: 'rack', node: 'a0n', label: '钻进货架夹层',
+    spot: { x: 1.5, y: 0.9, z: -2.0, fx: 0.55, fz: -2.0, yaw: Math.PI / 2, node: 'a0n' },
+    near: function () { return nearSpot(this.spot); } });
+  var HIDE_LABEL = { freezer: '躲进冷冻区货架', freshbin: '躲进生鲜货筐', loungeLocker: '躲进储物柜', dockPallet: '躲在托盘后面' };
+  (MKT.hideSpots || []).forEach(function (sp) {
+    regHide({ id: sp.id, kind: 'spot', idx: 0, cls: sp.kind === 'locker' ? 'locker' : 'rack', node: sp.node, label: HIDE_LABEL[sp.id] || '躲起来',
+      spot: { x: sp.x, y: sp.kind === 'locker' ? EYE : sp.kind === 'pallet' ? 0.9 : 1.0, z: sp.z, fx: sp.fx, fz: sp.fz, yaw: sp.yaw, node: sp.node },
+      near: function () { return nearSpot(this.spot); } });
+  });
+  HIDE_SPOTS.forEach(function (h) {
+    addInt({ key: 'F', enabled: function () { return !G.hide && !G.carrying; }, near: function () { return h.near(); },
+      label: function () { return '<b>F</b> ' + h.label; }, act: function () { hideSpot(h.i); } });
   });
   // 翻货堆
   addInt({
@@ -1680,14 +1697,11 @@
     addTask('radio', '关掉收音机', true);
     unknownText(S.unknown.radio);
   }
-  function rearUnlock() { G.rearState = 'unlocked'; W.rearDoor.led.color.setHex(0xff3b30); A.click(); }
   function cctvRedOn() { G.cctvRed = true; A.flicker(); }
   function cctvRedOff() { G.cctvRed = false; }
-  function rearAjar() {
-    G.rearState = 'ajar'; W.rearDoor.led.color.setHex(0xff3b30);
-    spawnIt(-4.85, -12.4, 'rear');
-    A.creak();
-    addTask('closeRear', '去后仓看看', true);
+  function openRear() {
+    G.rearState = 'open'; W.rearDoor.led.color.setHex(0xff3b30);
+    A.door(); A.creak();
   }
   function closeRear() {
     G.rearState = 'locked'; W.rearDoor.led.color.setHex(0x35d07f);
@@ -1776,12 +1790,15 @@
     unknownText(S.unknown.identity);
   }
   function selectCCTV(channel) {
+    channel = Math.max(0, Math.min(W.cams.length, channel | 0));
     G.cctvChannel = channel;
+    if (channel) G.cctvPage = Math.floor((channel - 1) / 4);
     $('cctvlabels').dataset.channel = channel;
+    $('cctvlabels').dataset.page = G.cctvPage || 0;
   }
   function openCCTV() {
     if (G.cctvDown) { sub('监控是黑的——得先修好。', false, 2600); A.click(); return; }     // 设施坏了（js/market.js）
-    G.cctvOpen = true; G.cctvView = 0; G.cctvShadow = false;
+    G.cctvOpen = true; G.cctvView = 0; G.cctvShadow = false; G.cctvPage = G.cctvPage || 0;
     G.cctvForbiddenView = cctvForbidden(); G.cctvScareAt = G.t + 0.7; G.cctvScareUntil = 0;
     selectCCTV(0); $('cctv-time').textContent = clockStr();
     $('hud').classList.add('monitoring');
@@ -2128,7 +2145,7 @@
     var bd = W.backDoor, tg = bd.open ? 1.5 : 0;
     bd.a += (tg - bd.a) * Math.min(1, dt * 6);
     bd.pivot.rotation.y = bd.a;
-    var rd = W.rearDoor, rt = G.rearState === 'ajar' ? -1.15 : 0;
+    var rd = W.rearDoor, rt = G.rearState === 'open' ? -1.75 : 0;
     rd.pivot.rotation.y += (rt - rd.pivot.rotation.y) * Math.min(1, dt * 5);
     // 卫生间门 / 隔间门
     var wc = W.wcDoor; wc.a += ((wc.open ? 1.45 : 0) - wc.a) * Math.min(1, dt * 6); wc.pivot.rotation.y = wc.a;
@@ -2231,6 +2248,42 @@
   }
   var holdT = 0, holdTarget = null;
 
+  /* ================= 小地图（N 开关，默认开；10Hz） ================= */
+  var mm = $('minimap'), mmCtx = mm ? mm.getContext('2d') : null, mmOn = true, mmAt = 0;
+  var MM = { x0: -25, z0: -27, w: 44.5, h: 36.5 };
+  var MM_ZONES = [[-8, -6, 8, 6], [-8, -12, -2, -6], [-1.9, -12, 1.6, -7.4], [-24, -26, -8.2, -6.2], [8.4, -1.5, 16.4, 6.3], [8.4, -6.5, 16.4, -1.5],
+    [8.4, -12.45, 10.6, -6.5], [1.6, -12.45, 8.4, -6.3], [-8, -14.4, 10.6, -12.3], [-8, -20.4, -2.6, -14.2], [-2.8, -20.4, 4.4, -14.2], [4.2, -20.4, 10.6, -14.2]];
+  var MM_HOSTILE = { clown: 1, lecturer: 1, poodle: 1, duck: 1, guard: 1, soldier: 1 };
+  function mmX(x) { return (x - MM.x0) * mm.width / MM.w; }
+  function mmZ(z) { return (z - MM.z0) * mm.height / MM.h; }
+  function mmDot(x, z, r, col) { mmCtx.fillStyle = col; mmCtx.beginPath(); mmCtx.arc(mmX(x), mmZ(z), r, 0, Math.PI * 2); mmCtx.fill(); }
+  function drawMinimap() {
+    if (!mmCtx) return;
+    var g = mmCtx, sc = mm.width / MM.w, i, c;
+    g.fillStyle = '#0b0e12'; g.fillRect(0, 0, mm.width, mm.height);
+    g.fillStyle = '#1c2735'; MM_ZONES.forEach(function (r) { g.fillRect(mmX(r[0]), mmZ(r[1]), (r[2] - r[0]) * sc, (r[3] - r[1]) * sc); });
+    for (i = 0; i < W.colliders.length; i++) {                 // 墙和家具直接用碰撞体：细长的是墙，其余是家具
+      c = W.colliders[i];
+      var w = c[2] - c[0], h = c[3] - c[1];
+      if (w > 20 || h > 20) continue;
+      g.fillStyle = Math.min(w, h) <= 0.26 ? '#d6dde5' : '#51627a';
+      g.fillRect(mmX(c[0]), mmZ(c[1]), Math.max(1, w * sc), Math.max(1, h * sc));
+    }
+    g.fillStyle = '#c084fc'; HIDE_SPOTS.forEach(function (hs) { var sp = hs.spot || (hs.kind === 'counter' ? W.hideSpots.counter : null); if (sp) g.fillRect(mmX(sp.fx) - 1.5, mmZ(sp.fz) - 1.5, 3, 3); });
+    g.fillStyle = '#4ade80'; (W.milkSupplySpots || []).forEach(function (p) { g.fillRect(mmX(p.x) - 2, mmZ(p.z) - 0.7, 4, 1.4); g.fillRect(mmX(p.x) - 0.7, mmZ(p.z) - 2, 1.4, 4); });
+    var ms = NS.modes && NS.modes.state();
+    if (ms && ms.active && !ms.finished) {
+      if (ms.mode === 'story' && (ms.act === 2 || (ms.act === 3 && !ms.hasGun))) mmDot(-10.6, -24.1, 3.2, '#ffd166');      // 去围笼拿枪
+      else if (ms.mode === 'story' && ms.act === 5) mmDot(ms.doorKicked ? -2.35 : 0, ms.doorKicked ? 7.35 : 5.85, 3.2, '#2dd4bf');   // 踹门 / 上车
+    }
+    if (NS.npc) NS.npc.list().forEach(function (a) { if (a.active && a.visible) mmDot(a.x, a.z, MM_HOSTILE[a.id] ? 2.6 : 2.2, MM_HOSTILE[a.id] ? '#e5484d' : '#7dd3fc'); });
+    if (NS.net && NS.net.inMatch && NS.net.inMatch()) NS.net.players().forEach(function (p) { if (p.id !== (NS.net.id ? NS.net.id() : null) && p.x !== undefined) mmDot(p.x, p.z, 2.4, '#4ade80'); });
+    var ax = Math.max(4, Math.min(mm.width - 4, mmX(P.x))), az = Math.max(4, Math.min(mm.height - 4, mmZ(P.z)));   // 骑车冲出地图时箭头贴边
+    g.save(); g.translate(ax, az); g.rotate(-P.yaw);       // 屏幕 y 向下 = z 增大；yaw 逆时针为正
+    g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(0, -5.5); g.lineTo(3.6, 4); g.lineTo(0, 2.2); g.lineTo(-3.6, 4); g.closePath(); g.fill(); g.restore();
+  }
+  function toggleMinimap(on) { mmOn = on === undefined ? !mmOn : on; if (mm) mm.style.display = mmOn ? 'block' : 'none'; if (mmOn) drawMinimap(); }
+
   /* ================= 环境互动的小更新 ================= */
   function mopFree(x, z) {   // 拖把头落点是否空着（半径比玩家小得多）
     if (!inWorld(x, z)) return false;
@@ -2238,6 +2291,8 @@
       var c = W.colliders[i];
       if (c === W.backDoor.col && W.backDoor.open) continue;
       if (c === W.backDoor.openCol && !W.backDoor.open) continue;
+      if (c === W.rearDoor.col && G.rearState !== 'locked') continue;
+      if (c === W.rearDoor.openCol && G.rearState === 'locked') continue;
       if (c === W.wcDoor.col && W.wcDoor.open) continue;
       if (c === W.stallDoor.col && W.stallDoor.open) continue;
       if (c === W.frontDoor.col && (W.frontDoor.open || W.frontDoor.a > 0.45)) continue;
@@ -2405,7 +2460,6 @@
     if (G.over) return;
     var rate = 0;
     if (pending('radio')) rate += 0.55;                                         // 收音机自己响了，一直没关
-    if (G.rearState !== 'locked' && G.min > 150) rate += 0.4;                   // 后门开着
     if (G.cust && G.cust.faceless && !G.cust.violated && G.cust.stage !== 'out') rate += 0.22;   // 无脸顾客一直站在柜台前
     if (G.fifth && !G.fifth.spent && !G.fifthCounted && inWarehouse(P.x, P.z)) {   // 仓库里多出来的那一具离得很近
       var fp = G.fifth.h.group.position;
@@ -2666,10 +2720,17 @@
       W.stallDoor.pivot.visible = false;
     } else if (kind === 'counter') spot = W.hideSpots.counter;
     else if (kind === 'rack') spot = W.hideSpots.racks[idx];
+    else {
+      var hs = kind === 'spot' ? HIDE_SPOTS[idx] : null;     // 新翼：idx 是注册表下标
+      if (!hs) for (var hi = 0; hi < HIDE_SPOTS.length; hi++) if (HIDE_SPOTS[hi].kind === kind && HIDE_SPOTS[hi].idx === idx) { hs = HIDE_SPOTS[hi]; break; }
+      spot = hs && hs.spot;
+      if (spot && kind === 'fridge') W.fridgeDoors.forEach(function (d) { if (Math.abs(d.x - spot.x) < 0.1) d.open = true; });
+    }
     if (!spot) return;
-    G.hide = Object.assign({ kind: kind, idx: idx }, spot);
+    var hcls = kind === 'spot' ? (HIDE_SPOTS[idx] || {}).cls : (HIDE_SPOTS.filter(function (h) { return h.kind === kind && h.idx === idx; })[0] || {}).cls;
+    G.hide = Object.assign({ kind: kind, idx: idx, cls: hcls || kind }, spot);
     P.x = spot.x; P.y = spot.y; P.z = spot.z; P.yaw = spot.yaw; P.pitch = 0;
-    $('slit').className = 'layer ' + kind;
+    $('slit').className = 'layer ' + G.hide.cls;
     $('slit').style.display = 'block';
     A.thump(); A.click();
     if (H) { H.sawHide = saw; if (saw) sub(S.hint.exposed); }
@@ -2682,6 +2743,7 @@
     P.x = h.fx; P.z = h.fz;
     if (h.kind === 'locker') { W.lockers[h.idx].pivot.visible = true; W.lockers[h.idx].open = true; A.thump(); }
     else if (h.kind === 'stall') { G.stallLocked = false; W.stallDoor.pivot.visible = true; W.stallDoor.open = true; A.door(); }
+    else if (h.kind === 'fridge') W.fridgeDoors.forEach(function (d) { if (Math.abs(d.x - h.x) < 0.1) d.open = false; });
     if (G.hunt) {
       var H = G.hunt;
       H.sawHide = false;
@@ -2744,6 +2806,8 @@
   function skipDoorObstacle(c, doorsOpen, avoidLocked) {
     if (c === W.backDoor.col) return doorsOpen || (W.backDoor.open && W.backDoor.a >= 0.85);
     if (c === W.backDoor.openCol) return !doorsOpen && !W.backDoor.open;
+    if (c === W.rearDoor.col) return doorsOpen || G.rearState !== 'locked';
+    if (c === W.rearDoor.openCol) return doorsOpen || G.rearState === 'locked';
     if (c === W.wcDoor.col) return doorsOpen || (W.wcDoor.open && W.wcDoor.a >= 0.85);
     if (c === W.stallDoor.col) return W.stallDoor.open && W.stallDoor.a >= 0.85;
     if (c === W.frontDoor.col) return (doorsOpen && !(avoidLocked && W.frontDoor.locked)) || W.frontDoor.open || W.frontDoor.a > 0.45;
@@ -2918,7 +2982,7 @@
     }
     return false;
   }
-  var HIDE_NODES = ['reg', 'rackW', 'rackN', 'vl', 'w3'];
+  var HIDE_NODES = HIDE_SPOTS.map(function (h) { return h.node; });     // 猎杀搜查时优先去的路点
   function inspectCover(H) {
     var h = G.hide, p = H.h.group.position;
     if (!h || H.checkedHide === h || h.node !== WN[H.cur] || Math.hypot(p.x - h.fx, p.z - h.fz) > 2.8) return false;
@@ -3414,8 +3478,9 @@
     G.odenOn = !!c.W.oden; G.canOut = W.can.visible = !!c.W.can;
     G.stallLocked = !!c.W.stallLocked; G.stallUnlock = c.W.stallUnlock || 0;
     W.micro.open = false; W.microGlow.color.setHex(0x0a0a0a);
-    W.rearDoor.led.color.setHex(c.rearState === 'locked' ? 0x35d07f : 0xff3b30);
-    W.rearDoor.pivot.rotation.y = c.rearState === 'ajar' ? -1.15 : 0;
+    G.rearState = c.rearState === 'locked' ? 'locked' : 'open';      // 老存档里的 'ajar' / 'unlocked' 一律当成敞开
+    W.rearDoor.led.color.setHex(G.rearState === 'locked' ? 0x35d07f : 0xff3b30);
+    W.rearDoor.pivot.rotation.y = G.rearState === 'open' ? -1.75 : 0;
     W.lever.position.y = c.lightsOff ? 1.46 : 1.6; W.switchLed.color.setHex(c.lightsOff ? 0xff3b30 : 0x35d07f);
     carried.visible = G.carrying; mop.visible = G.hasMop;
     c.mann.forEach(function (s, i) {
@@ -3632,8 +3697,10 @@
       renderer.setViewport(0, 0, w, h); renderer.setScissor(0, 0, w, h); renderer.clear();
       var heads = W.camHeads || [];                 // 探头自己的模型不能挡在镜头前
       for (var j = 0; j < heads.length; j++) heads[j].g.visible = false;
-      for (var i = channel ? channel - 1 : 0; i < (channel || 4); i++) {
-        var x = channel ? 0 : (i % 2) * hw, y = channel || i >= 2 ? 0 : hh;
+      var page = G.cctvPage || 0, first = channel ? channel - 1 : page * 4, last = channel ? channel : Math.min(page * 4 + 4, W.cams.length);
+      for (var i = first; i < last; i++) {
+        var li = channel ? 0 : i - page * 4;              // 当前页里的位置 0..3
+        var x = channel ? 0 : (li % 2) * hw, y = channel || li >= 2 ? 0 : hh;
         var vw = channel ? w : (x ? w - hw : hw), vh = channel ? h : (y ? h - hh : hh);
         var scare = i === 0 && G.t < G.cctvScareUntil;
         var c = scare ? cctvScareCamera : W.cams[i];
@@ -3683,6 +3750,7 @@
     if (NS.opening && NS.opening.active()) NS.opening.update(raw);
     if (NS.failShow && NS.failShow.active()) { NS.failShow.update(raw); if (G.over && NS.voice) NS.voice.update(raw); }
     render();
+    if (mmOn && now - mmAt >= 100) { mmAt = now; drawMinimap(); }
   }
 
   /* ================= 输入 ================= */
@@ -3733,7 +3801,15 @@
     if (G.noteOpen) { if (code === 'KeyE' || code === 'KeyF' || code === 'Space') { closeNote(); A.paper(); } return; }
     if (G.cctvOpen) {
       if (code === 'KeyE') closeCCTV();
-      else if (/^(Digit|Numpad)[0-4]$/.test(code)) selectCCTV(Number(code.slice(-1)));
+      else if (/^(Digit|Numpad)[0-9]$/.test(code)) {
+        var ck = Number(code.slice(-1));
+        if (ck === 0) selectCCTV(0);                         // 0：四分屏
+        else if (ck <= 4) selectCCTV((G.cctvPage || 0) * 4 + ck);   // 1–4：当前页的单路
+        else selectCCTV(ck);                                 // 5–8：直接跳到新翼机位
+      }
+      else if (code === 'KeyR' && !G.cctvChannel) {          // 四分屏下按 R 翻页
+        G.cctvPage = ((G.cctvPage || 0) + 1) % Math.ceil(W.cams.length / 4); selectCCTV(0); A.click();
+      }
       else if (G.cctvChannel && (code === 'KeyA' || code === 'KeyD' || code === 'KeyR')) {
         var ch = W.camHeads[G.cctvChannel - 1];
         G.cctvScareUntil = 0;
@@ -3741,6 +3817,7 @@
       }
       return;
     }
+    if (code === 'KeyN') { toggleMinimap(); return; }
     if (code === 'KeyH') { toggleRules(); return; }
     if (code === 'KeyQ') { togglePhone(); return; }
     if (code === 'KeyB') {
@@ -4110,6 +4187,7 @@
     update: update, render: render, press: function (c) { onKey(c); }, keys: function () { return keys; }, updateCutscene: function (dt) { time.tick(dt, { paused: true }); updateCutscene(dt); },
     target: function (k) { return findTarget(k || 'E'); },
     countMannequin: countMannequin, spawnFifth: spawnFifth, findPath: findPath, nearestNode: nearestNode,
+    HIDE_SPOTS: HIDE_SPOTS, drawMinimap: drawMinimap, toggleMinimap: toggleMinimap, selectCCTV: selectCCTV, openCCTV: openCCTV,
     addTask: addTask, doneTask: doneTask, pending: pending, removeTask: removeTask, failStats: failStats,
     rocket: NS.Rocket, tattleGate: tattleGate, tattleStart: tattleStart, noise: noiseEvent,
     blackout: blackout, restorePower: restorePower, endBlackout: endBlackout,

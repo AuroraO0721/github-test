@@ -116,6 +116,10 @@ canvas#c.psx{image-rendering:pixelated}
   linear-gradient(90deg,#161112,#332722 1%,#151013) right/23% 100% no-repeat,
   linear-gradient(#0d0b0b 61%,#3d2d23 72%,#1c110c) top/100% 28% no-repeat,
   repeating-linear-gradient(88deg,#251b15 0 8%,#3c2a1f 8% 9%,#0d0a0a 9% 10%) bottom/100% 22% no-repeat}
+#slit.fridge{background:
+  linear-gradient(180deg,#0a141c 0%,transparent 14%,transparent 86%,#0a141c 100%),
+  linear-gradient(90deg,#0a141c 0%,transparent 9%,transparent 91%,#0a141c 100%),
+  linear-gradient(rgba(190,230,255,.10),rgba(190,230,255,.02) 30%,transparent 60%)}
 #breath-vignette{opacity:0;background:radial-gradient(ellipse at center,transparent 12%,rgba(8,3,4,.52) 54%,#050304 84%)}
 #grab-hands{opacity:0;pointer-events:none;transition:opacity .28s ease-in;z-index:16;overflow:hidden}
 #grab-hands:before,#grab-hands:after{content:"";position:absolute;top:-8%;bottom:-8%;width:58%;
@@ -157,13 +161,19 @@ body.tired #vignette{animation:tiredpulse .9s ease-in-out infinite}
 #cs-skip{position:fixed;right:24px;bottom:13vh;font-size:12px;color:#7d828a;letter-spacing:2px;display:none;pointer-events:none;z-index:6}
 #cctvlabels{display:none}
 #cctvlabels .cl{position:absolute;font:13px "Consolas",monospace;color:#b6ffcb;text-shadow:0 0 4px #000;letter-spacing:1px}
-#cctvlabels .cl[data-feed="1"]{left:18px;top:14px}
-#cctvlabels .cl[data-feed="2"]{left:calc(50% + 18px);top:14px}
-#cctvlabels .cl[data-feed="3"]{left:18px;top:calc(50% + 14px)}
-#cctvlabels .cl[data-feed="4"]{left:calc(50% + 18px);top:calc(50% + 14px)}
+#cctvlabels .cl[data-feed="1"],#cctvlabels .cl[data-feed="5"]{left:18px;top:14px}
+#cctvlabels .cl[data-feed="2"],#cctvlabels .cl[data-feed="6"]{left:calc(50% + 18px);top:14px}
+#cctvlabels .cl[data-feed="3"],#cctvlabels .cl[data-feed="7"]{left:18px;top:calc(50% + 14px)}
+#cctvlabels .cl[data-feed="4"],#cctvlabels .cl[data-feed="8"]{left:calc(50% + 18px);top:calc(50% + 14px)}
+#cctvlabels[data-page="0"] .cl[data-feed="5"],#cctvlabels[data-page="0"] .cl[data-feed="6"],
+#cctvlabels[data-page="0"] .cl[data-feed="7"],#cctvlabels[data-page="0"] .cl[data-feed="8"]{display:none}
+#cctvlabels[data-page="1"] .cl[data-feed="1"],#cctvlabels[data-page="1"] .cl[data-feed="2"],
+#cctvlabels[data-page="1"] .cl[data-feed="3"],#cctvlabels[data-page="1"] .cl[data-feed="4"]{display:none}
 #cctvlabels:not([data-channel="0"]) .cl{display:none}
 #cctvlabels[data-channel="1"] .cl[data-feed="1"],#cctvlabels[data-channel="2"] .cl[data-feed="2"],
-#cctvlabels[data-channel="3"] .cl[data-feed="3"],#cctvlabels[data-channel="4"] .cl[data-feed="4"]{display:block;left:18px;top:14px}
+#cctvlabels[data-channel="3"] .cl[data-feed="3"],#cctvlabels[data-channel="4"] .cl[data-feed="4"],
+#cctvlabels[data-channel="5"] .cl[data-feed="5"],#cctvlabels[data-channel="6"] .cl[data-feed="6"],
+#cctvlabels[data-channel="7"] .cl[data-feed="7"],#cctvlabels[data-channel="8"] .cl[data-feed="8"]{display:block;left:18px;top:14px}
 #cctvlabels .rec{position:absolute;right:22px;top:14px;display:flex;align-items:center;gap:9px;
   background:rgba(0,0,0,.56);color:#b6ffcb;padding:4px 7px;font:700 13px "Consolas",monospace}
 #cctvlabels .rec-dot{color:#ff3b30;animation:blink 1s steps(2) infinite}
@@ -271,6 +281,9 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
 #hp-txt{font-size:12px;font-weight:700;color:#aef5cc;margin-bottom:4px}
 #hp-bar{height:8px;background:rgba(255,255,255,.12);border-radius:5px;overflow:hidden}
 #hp-fill{height:100%;width:100%;background:linear-gradient(90deg,#30d158,#7aff9d);transition:width .15s}
+#minimap{display:block;position:fixed;left:16px;top:100px;width:220px;height:180px;border:1px solid rgba(214,221,229,.35);border-radius:8px;background:#0b0e12;box-shadow:0 6px 20px rgba(0,0,0,.45);image-rendering:auto;z-index:12;pointer-events:none}
+@media (max-width:760px){#minimap{width:150px;height:123px;left:8px;top:92px}}
+#hud.monitoring #minimap{visibility:hidden}
 #key-nav{display:none;position:fixed;top:56px;left:50%;transform:translateX(-50%);background:rgba(255,213,79,.92);color:#111;padding:6px 14px;border-radius:999px;font-size:13px;font-weight:800;z-index:14;pointer-events:none;box-shadow:0 4px 16px rgba(0,0,0,.4)}
 #key-nav.show{display:block}
 #ammo-hud{display:none;position:fixed;right:24px;bottom:48px;background:rgba(10,16,20,.82);border:1px solid rgba(255,213,79,.38);border-radius:10px;padding:10px 14px;color:#edf0ec;text-align:right;pointer-events:none;backdrop-filter:blur(4px);min-width:170px}
@@ -364,6 +377,7 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
     <div class="bar-wrap slime"><div id="boss-slime-fill"></div></div>
   </div>
   <div id="key-nav"></div>
+  <canvas id="minimap" width="220" height="180" aria-label="小地图"></canvas>
   <div id="wave-hud"><span id="wave-txt">第 1 波</span></div>
   <div id="scooter-hud"><div>小电驴极速跑路中（W加速 · A/D转向 · V切视角 · 空格喇叭）</div><div id="scooter-bar"><div id="scooter-fill"></div></div></div>
   <div id="rescue-hud"><span id="rescue-txt">倒地救援倒计时 20s</span></div>
@@ -383,7 +397,7 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
     <div id="ammo-switch">V 切换 · R 换弹 · U 牛奶陷阱</div>
   </div>
   <div id="keys">
-    <b>WASD</b>移动 &nbsp; <b>Shift</b>跑 &nbsp; <b>左键</b>开火 &nbsp; <b>R</b>换弹 &nbsp; <b>V</b>切武器 &nbsp; <b>E</b>互动/救人 &nbsp; <b>F</b>躲藏 &nbsp; <b>G</b>火箭救场 &nbsp; <b>B</b>表情轮盘 &nbsp; <b>T</b>手电 &nbsp; <b>Esc</b>暂停
+    <b>WASD</b>移动 &nbsp; <b>Shift</b>跑 &nbsp; <b>左键</b>开火 &nbsp; <b>R</b>换弹 &nbsp; <b>V</b>切武器 &nbsp; <b>E</b>互动/救人 &nbsp; <b>F</b>躲藏 &nbsp; <b>G</b>火箭救场 &nbsp; <b>B</b>表情轮盘 &nbsp; <b>T</b>手电 &nbsp; <b>N</b>小地图 &nbsp; <b>Esc</b>暂停
   </div>
 </div>
 
@@ -428,15 +442,19 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
   </div>
 </div>
 
-<div id="cctvlabels" class="layer" data-channel="0">
+<div id="cctvlabels" class="layer" data-channel="0" data-page="0">
   <div class="cl" data-feed="1">CAM 01 收银台</div>
   <div class="cl" data-feed="2">CAM 02 货架区</div>
   <div class="cl" data-feed="3">CAM 03 大门</div>
   <div class="cl" data-feed="4">CAM 04 仓库</div>
+  <div class="cl" data-feed="5">CAM 05 生鲜区</div>
+  <div class="cl" data-feed="6">CAM 06 冷冻区</div>
+  <div class="cl" data-feed="7">CAM 07 后区通道</div>
+  <div class="cl" data-feed="8">CAM 08 卸货区</div>
   <div class="rec"><span class="rec-dot">● REC</span><span id="cctv-time">00:00</span></div>
   <div class="exit">
-    <span class="quad-controls">1–4 放大单路</span>
-    <span class="single-controls">1–4 切换 · 0 四分屏 · A / D 转动镜头</span>
+    <span class="quad-controls">1–4 放大单路 · 5–8 新翼 · R 翻页</span>
+    <span class="single-controls">1–4 切换 · 5–8 新翼 · 0 四分屏 · A / D 转动镜头</span>
     <span>E / Esc 关闭</span>
   </div>
 </div>
