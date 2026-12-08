@@ -889,7 +889,8 @@
     });
 
     /* 灯具：6 盏吊着的日光灯，其中 1 盏坏了、1 盏接触不良 */
-    var FIX = [[-13.2, -9.6, 1], [-19.6, -9.6, 1], [-13.2, -15.6, 1], [-19.6, -15.6, 2], [-13.2, -21.8, 0], [-19.6, -21.8, 1]];
+    var FIX = [[-13.2, -9.6, 1], [-19.6, -9.6, 1], [-13.2, -15.6, 1], [-19.6, -15.6, 2], [-13.2, -21.8, 0], [-19.6, -21.8, 1],
+      [-10.4, -23.6, 1]];                                   // 第 7 盏：围笼正上方（之前这块是全仓最暗的角落，第三幕目标点）
     W.whFix = FIX; W.whPanels = [];
     FIX.forEach(function (f) {
       var x = f[0], z = f[1], y = 3.7;
@@ -1512,8 +1513,10 @@
     var led = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), new THREE.MeshBasicMaterial({ color: 0x35d07f }));
     led.position.set(-4.25, 1.35, -11.98); scene.add(led);
     W.rearDoor = { pivot: rdPivot, led: led.material };
-    var black = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.8), new THREE.MeshBasicMaterial({ color: 0x000000 }));
-    black.position.set(-4.7, 1.2, -14.2); scene.add(black);
+    /* 后门现在是真门：关门时挡路（col），敞开时门扇贴墙站（openCol）。默认敞开，贯通收货间与后区通道 */
+    W.rearDoor.col = [-5.6, -12.08, -4.4, -11.98];
+    W.rearDoor.openCol = [-5.95, -11.9, -5.62, -10.75];
+    W.colliders.push(W.rearDoor.col, W.rearDoor.openCol);
 
     /* ---------- 灯具 ----------
        注意：r128 非物理光照模式下，distance=0 的点光源不做任何距离衰减，
@@ -1630,8 +1633,8 @@
     ];
     var camFlangeGeo = new THREE.CylinderGeometry(0.065, 0.065, 0.026, 12);
     var camFlangeMat = NS.lam({ color: 0x8a8f96 });
-    W.camHeads = W.cams.map(function (c, i) {
-      var p = c.position, ceilY = i === 3 ? WHH : 3.2;
+    function addCamHead(c, i, ceilY) {
+      var p = c.position;
       b.box(p.x, (p.y + ceilY) / 2, p.z, 0.03, ceilY - p.y, 0.03, 0x8a8f96, 'paintMetal');
       var flange = new THREE.Mesh(camFlangeGeo, camFlangeMat);
       flange.position.set(p.x, ceilY - 0.013, p.z); scene.add(flange);
@@ -1646,7 +1649,8 @@
       var t = CAM_PRESETS[i][0];
       g.lookAt(t[0], t[1], t[2]);
       return { g: g, i: 0, idx: i };
-    });
+    }
+    W.camHeads = W.cams.map(function (c, i) { return addCamHead(c, i, i === 3 ? WHH : 3.2); });
     W.setCam = function (i, k) {
       var t = CAM_PRESETS[i][k];
       W.cams[i].lookAt(t[0], t[1], t[2]);
@@ -1655,6 +1659,21 @@
     };
 
     if (NS.buildMarket) NS.buildMarket(scene, W, b);
+    /* 新翼的 4 个探头从装饰升级成真机位：并进 W.cams / W.camHeads / CAM_PRESETS，装饰模型隐藏（否则和真探头叠模） */
+    if (NS.marketData && NS.marketData.cams) {
+      var mRooms = NS.marketData.rooms || [];
+      NS.marketData.cams.forEach(function (c) {
+        var mc = cam(c.pos[0], c.pos[1], c.pos[2], c.look[0], c.look[1], c.look[2]);
+        var idx = W.cams.length, cy = 3.2;
+        mRooms.forEach(function (rm) { var r = rm.rect; if (c.pos[0] >= r[0] && c.pos[0] <= r[2] && c.pos[2] >= r[1] && c.pos[2] <= r[3]) cy = rm.ceil; });
+        W.cams.push(mc);
+        /* 第二档预设：绕探头水平转约 50°，和原探头的「一转一档」手感一致 */
+        var dx = c.look[0] - c.pos[0], dz = c.look[2] - c.pos[2], cs = Math.cos(0.9), sn = Math.sin(0.9);
+        CAM_PRESETS.push([[c.look[0], c.look[1], c.look[2]], [c.pos[0] + dx * cs - dz * sn, c.look[1], c.pos[2] + dx * sn + dz * cs]]);
+        W.camHeads.push(addCamHead(mc, idx, cy));
+      });
+      (W.marketCamHeads || []).forEach(function (h) { h.g.visible = false; });
+    }
     var rooms = (NS.marketData ? NS.marketData.rooms : []).concat([
       { rect: [-8, -6, 8, 6], ceil: 3.2 }, { rect: [-8, -12, -2, -6], ceil: 3.2 },
       { rect: [-1.8, -11.8, 1.4, -7.6], ceil: 2.9 }, { rect: [WX0, WZ0, WX1, WZ1], ceil: WHH }

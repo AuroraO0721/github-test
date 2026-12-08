@@ -175,7 +175,11 @@
       if (showNav) {
         var tgtX = st.doorKicked ? -2.35 : 0, tgtZ = st.doorKicked ? 7.35 : 5.85;
         var distM = Math.round(Math.hypot(tgtX - host.P.x, tgtZ - host.P.z));
-        kn.textContent = (st.doorKicked ? '🛵 冲向门外小电驴（距 ' : '🔑 钥匙到手！冲向正门踹开（距 ') + distM + 'm）';
+        var fx = -Math.sin(host.P.yaw), fz = -Math.cos(host.P.yaw), dx = tgtX - host.P.x, dz = tgtZ - host.P.z;
+        var deg = Math.round(Math.atan2(fx * dz - fz * dx, fx * dx + fz * dz) * 180 / Math.PI);     // 目标相对视线的方位角，屏幕顺时针为正
+        var html = '<span style="display:inline-block;transform:rotate(' + deg + 'deg)">↑</span> ' +
+          (st.doorKicked ? '🛵 冲向门外小电驴（距 ' : '🔑 钥匙到手！冲向正门踹开（距 ') + distM + 'm）';
+        if (kn._h !== html) { kn._h = html; kn.innerHTML = html; }
       }
     }
   }
@@ -244,11 +248,37 @@
     syncHud();
   }
 
+  /* 敌人刷新点：房主在卖场就用原来的固定点；不在卖场（仓库 / 新翼 / 后区）就按所在区从 M.spawns 里挑一个
+     离玩家 6m 以上的路点。原先三个点写死在卖场，玩家躲进新翼时怪要横穿半张图。 */
+  function zoneKey(x, z) {
+    if (x < -8.2) return 'wh';
+    if (z < -14.2) return x < -2.7 ? 'lounge' : x < 4.3 ? 'office' : 'dock';
+    if (z < -12.3) return 'hall';
+    if (z < -6.3) return x >= 1.6 && x < 8.6 ? 'cctv' : x >= 8.6 ? 'hall' : 'back';
+    if (x >= 8.4) return z < -1.5 ? 'frozen' : 'fresh';
+    if (z < -5.9) return 'back';
+    return 'store';
+  }
+  function pickSpawn(x, z) {
+    var h = host; if (!h || !h.P) return [x, z];
+    var px = h.P.x, pz = h.P.z;
+    if (zoneKey(px, pz) === 'store') return [x, z];
+    var S = (NS.marketData && NS.marketData.spawns) || {};
+    var cands = (S[zoneKey(px, pz)] || []).concat(S.store || []);
+    var best = null, bs = 1e9;
+    cands.forEach(function (c) {
+      var d = Math.hypot(c[0] - px, c[1] - pz);
+      var score = d < 6 ? 100 + (6 - d) : Math.abs(d - 11);          // 贴脸的罚分，优先 6~16m
+      if (score < bs) { bs = score; best = c; }
+    });
+    return best || [x, z];
+  }
   function ensureEnemyReady(id, x, z) {
     if (!NS.npc) return null;
     var a = NS.npc.get(id);
     if (a) NS.npc.despawn(id);
-    a = NS.npc.spawn(id, { x: x, z: z, yaw: 0 });
+    var sp = pickSpawn(x, z);
+    a = NS.npc.spawn(id, { x: sp[0], z: sp[1], yaw: 0 });
     if (a) a.modeOwned = true;
     return a;
   }
