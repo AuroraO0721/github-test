@@ -1,32 +1,57 @@
-# 《夜班 · 67超市》核心游戏体验重构 — ChatGPT / Codex 超详细执行工作清单
+# 《夜班 · 67超市》核心游戏体验重构 — 进度综合与执行工作清单（v3）
 
-> **源码基线**：`main` 分支 `8d607a9`（已合入 `CODE_AUDIT.md` 缺陷修复，**严禁回退**已有修复）。
+> **当前源码基线**：`main` 分支 `cfe7493`（已合入 `CODE_AUDIT.md`、`WP-00`、`WP-01`、`WP-03` 底座及 `FIX-01 ~ FIX-09` 收口修复，**严禁回退**已有修复）。
 > **重构定位**：第一人称合作生存恐怖 ＋ 中国社区超市夜班模拟 ＋ MJ 宇宙荒诞喜剧。
 > **核心节奏原则**：**恐怖负责积累压力，荒诞喜剧负责释放压力，夜班工作负责串联全程。**
-> **适用对象**：可直接作为 ChatGPT / Codex 的逐包工程指令文档，按里程碑顺序分批执行与合入。
+> **适用对象**：人类开发者与 AI Agent（ChatGPT / Codex / Antigravity 等）的统一进度总表与逐包工程指令文档，按里程碑顺序分批执行与合入。
 
 ---
 
-## 0. 全局工程红线与防踩坑约束（每个 WP 必须遵守）
+## 0. 项目实时进度总览（截至 `main @ cfe7493`）
+
+### 整体进展：已完成约 20%（Batch 1A 运行底座全面落地并通过实玩/联机/EXE 验收）
+
+| 工作包 | 批次 | 状态 | 当前落地情况与下一步说明 |
+| --- | --- | --- | --- |
+| **WP-00** | Batch 1A | ✅ **已完成** | `tools/serve.js` 子目录白名单、`tools/exe/cmd/pack/main.go` 递归打包、`js/core/event-bus.js` 全部落地并验证。 |
+| **WP-01** | Batch 1A | ✅ **已完成** | `js/core/time-system.js` 7 域时钟（20/18/15 分钟三档，收发序号解耦）、移除 42s 强追 / 16s 强 Boss / 双倍发辣条、15 秒逾期宽限、办公室汇报 & 收银台对质（含联机客机协同）全部验收。 |
+| **WP-02** | **Batch 1B（下一站）** | ⬜ **待开发** | **1,344 m² 统一超市地图与 17 区域**（实体 67 餐厅、配电室、监控室、大型仓库、卸货区、停车场 + `InstancedMesh`）。 |
+| **WP-03** | Batch 1A / 1B | 🟡 **底座已完成，待新图收尾** | 已落地 `js/world/navigation.js`（2m 空间碰撞、O(1) 区域 Map、A* 寻路）、`js/world/lighting.js`（12 盏硬件 PointLight + 停电借槽 + 按 `dt` 淡入 + 按相机缓存）、`js/world/zone-batch.js`（分区裁剪）与 `weapons.js` 天花板查询。**待随 WP-02 迁移 140–180 新路点、统一门/隐藏点表，并清零剩余旧坐标硬编码**。 |
+| **WP-04** | Batch 2 | ⬜ **待开发** | Day 1 11 步沉浸式入职教学、威胁硬拦截、按行为消失提示、员工手册与多人教学同步。 |
+| **WP-05** | Batch 2 | ⬜ **待开发** | 动态恐怖导演（6 态张力 + 11 种环境异常）、复活旧恐怖机制、6 回路分区电力与舒适度设置。 |
+| **WP-06** | Batch 3 | ⬜ **待开发** | 七天完整剧情编排、`localStorage` 跨章节持久化存档、章节选择与自由夜班。 |
+| **WP-07** | Batch 3 | ⬜ **待开发** | 统一 10 态敌人 AI（整合王警卫、取消讲解师全知透视）、6 组 NPC 自主互动与火箭浣熊大图平衡。 |
+| **WP-08** | Batch 3 | ⬜ **待开发** | 12 种夜班工作、距离自适应时限、3 并发任务槽、统一辣条经济与休息室补给机。 |
+| **WP-09** | Batch 3 | ⬜ **待开发** | 6 应用员工手机（含 17 区实时平面图）、12 路 3 组分区监控（含雪花故障与 `R` 标点）与精简 HUD。 |
+| **WP-10** | Batch 4 | ⬜ **待开发** | 配音时长自动对齐、静默留白动态 BGM 与跨门声学衰减、NPC 动画、第一人称手部动画与写实超市美术。 |
+| **WP-11** | Batch 4 | ⬜ **待开发** | 全量房主权威世界状态同步（电力/门/任务/火箭/恐怖事件/投掷物/递物资）与 30s 断线重连。 |
+| **WP-12** | Batch 4 | ⬜ **待开发** | 无尽模式重构（100s 波次、40s 黑市 + 全队就绪跳过、5 种轮换目标、加班对赌与榜单）。 |
+| **WP-13** | Batch 4 | 🟡 **已建回归框架** | 已建立 `tools/verify_v2.mjs` 自动化单测 + Chromium 键盘实玩 + 双端 WebSocket 回归，且当前出生点 Draw Calls 达标（**171–173 `< 180`**）、硬件灯恒 **12 盏**。待收口 `game.js` 瘦身（`< 1,000` 行）与全量 7 天/联机自然通关验收。 |
+
+### 当前稳定基线指标（`cfe7493` 实测）
+- **自动化校验**：`node tools/verify_v2.mjs`（含 `NS_VERIFY_WORK=1`、`NS_VERIFY_IDLE=1` 及双端 WebSocket 测试）全部退出码 `0`。
+- **渲染与导航**：出生点 Draw Calls `171–173`（`< 180`）、实时 `THREE.PointLight === 12`（停电/猎杀 6 盏应急灯全亮）、`NS.nav.zoneCount() === 17`、`graphBad() === []`。
+- **桌面端打包**：`tools/build_exe.ps1` + `夜班.exe --smoke-test` 通过、`go test ./...` 与 `go vet -unsafeptr=false ./...` 通过（默认 `go vet` 仅余原有 9 条 Windows/WebView2 `unsafe.Pointer` 诊断）。
+
+---
+
+## 0.5 全局工程红线与防踩坑约束（每个 WP 必须遵守）
 
 > [!CAUTION]
-> 以下 5 条是直接从 `8d607a9` 源码审阅出来的真实工程地雷，违反任意一条都会导致运行崩溃、打包失效或联机断裂：
+> 以下 5 条红线贯穿全程，违反任意一条都会导致运行崩溃、打包失效、性能爆炸或联机断裂：
 
-1. **禁止直接新建 `js/<subdir>/*.js` 而不改静态白名单与 EXE 打包器**：
-   - `tools/serve.js:168` 当前正则仅放行扁平路径 `/^\/js\/[a-z0-9-]+\.js$/`，子目录 JS 会直接 **404**。
-   - `tools/exe/cmd/pack/main.go:106-117` 当前用 `os.ReadDir` 并显式跳过 `e.IsDir()`，子目录 JS 不会被打包进 `assets.zip`，会导致 `夜班.exe` 启动白屏。
-   - **必须先执行 WP-00** 解除这两处限制，并在 `index.html` 中按依赖顺序同步 `<script>` 标签（项目坚持无构建器纯浏览器脚本加载，**不要引入 Webpack/Vite**）。
-2. **禁止堆叠超过 12 盏硬件 `THREE.PointLight`**：
-   - `js/world.js:1514-1572` + `js/market-world.js:196-210` 当前已有 **34 盏 PointLight + 2 盏 SpotLight**。Three.js r128 `MeshPhongMaterial` 对每片元逐灯求值，1,300+ m² 地图若按面积线性加灯将直接触发 WebGL uniform 超限或掉帧崩溃。
-   - 必须改用**动态灯光池（硬件上限 ≤ 12 盏）+ 自发光灯管面板**。
-3. **禁止全局单批次合并和全局 `castShadow = true`**：
-   - `js/world.js:1658-1661` 将整个卖场按材质合为巨型单 `BufferGeometry` 并对所有子网格开启 `castShadow = true`，导致视锥剔除失效、监控渲染爆三角形、所有货架小商品都进阴影贴图。
-   - 扩图必须采用 **按区域分块 `ZoneBatch` + 货架/商品 `THREE.InstancedMesh` + 仅主要结构投射阴影**。
-4. **禁止回退 `8d607a9` 已修复的联机与资源安全项**：
-   - 保留 `modeOwned` 生命周期标记、`renderer.info.memory` 动态对象 `dispose()`、昵称/皮肤 `textContent` 防 XSS、WS 服务端权威校验及 64KB 消息上限。
+1. **严禁破坏 `js/<subdir>/*.js` 静态白名单与 EXE 递归打包（WP-00 已落地）**：
+   - `tools/serve.js` 已放行 `/^\/js\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.js$/` 并保留路径穿越拦截；`tools/exe/cmd/pack/main.go` 已用 `filepath.WalkDir` 递归打包 `js/`。
+   - 新增任何模块时必须在 `index.html` 中按依赖顺序同步 `<script>` 标签（项目坚持无构建器纯浏览器脚本加载，**不要引入 Webpack/Vite**）。
+2. **严禁堆叠超过 12 盏硬件 `THREE.PointLight`（WP-03 底座已落地）**：
+   - 必须通过 `W.lighting.source(...)` 接入 `js/world/lighting.js` 动态灯光池（9 常规 + 2 应急保底 + 1 枪口焰，停电自动借槽）+ 自发光灯管面板，绝不可直接向场景 `scene.add(new THREE.PointLight(...))`。
+3. **严禁回退为全局单批次合并或全局 `castShadow = true`**：
+   - 保持按区域分块 `ZoneBatch` + 仅主结构投射阴影；`WP-02` 扩图必须叠加 **货架/商品 `THREE.InstancedMesh`**，确保主视角 Draw Calls 持续保持 `< 180`。
+4. **严禁回退 `8d607a9` 与 `cfe7493` 已修复的安全、联机与收口项**：
+   - 保留 `modeOwned` 生命周期标记、动态对象 `dispose()`、昵称/皮肤/黑市 `textContent` 防 XSS、WS 服务端权威校验与 64KB 消息上限、以及 `FIX-01 ~ FIX-09` 全部修复（工作统计不重复、清洁超时清污渍、时钟收发序号分离等）。
    - 任何新增 WebSocket 消息类型，必须**同时写入** `tools/serve.js:32-34` 和 `tools/exe/server.go` 的角色白名单。
 5. **禁止用调试命令替代验收**：
-   - 保留 `?mode=story&stage=...` 和 `NS.debug.*` 供开发定位，但所有验收测试必须包含**零调试作弊的自然通关路径**。
+   - 保留 `?mode=story&stage=...` 和 `NS.debug.*` 供开发定位，但所有验收测试必须包含**零调试作弊的自然通关路径**，并在 `tools/verify_v2.mjs` 与 `docs/VERIFY.md` 中沉淀真实回归记录。
 
 ---
 
@@ -61,11 +86,12 @@ flowchart TD
     WP12 --> WP13
 ```
 
-### 推荐 4 批次合入策略（避免多线程改崩 `js/game.js`）
-- **Batch 1（P0 底座）**：`WP-00` → `WP-01` → `WP-02` → `WP-03`（先让新大地图+新时钟+寻路/碰撞稳定可玩）
-- **Batch 2（P0 体验闭环）**：`WP-04` → `WP-05`（新人 Day 1 体验 + 恐怖节奏导演 + 分区电力）
-- **Batch 3（P1 核心玩法）**：`WP-06` → `WP-07` → `WP-08` → `WP-09`（7 天主线 + AI/NPC 生态 + 12 项工作 + 手机/12 路监控）
-- **Batch 4（P1 联机/无尽/美术/收口）**：`WP-10` → `WP-11` → `WP-12` → `WP-13`
+### 推荐分批合入策略（避免单轮过大或改崩 `js/game.js`）
+- ✅ **Batch 1A（已完成 · `cfe7493`）**：`WP-00` + `WP-01` + `WP-03` 核心底座（空间碰撞/A* 寻路/12 灯池/分区网格）+ `FIX-01 ~ FIX-09` 收口
+- 👉 **Batch 1B（下一批 · P0 大地图）**：`WP-02`（1,344 m² 17 区统一超市）+ `WP-03` 新图收尾（140–180 路点、统一门/隐藏点表、清零旧坐标硬编码）
+- ⬜ **Batch 2（P0 体验闭环）**：`WP-04` → `WP-05`（新人 Day 1 体验 + 恐怖节奏导演 + 分区电力）
+- ⬜ **Batch 3（P1 核心玩法）**：`WP-06` → `WP-07` → `WP-08` → `WP-09`（7 天主线 + AI/NPC 生态 + 12 项工作 + 手机/12 路监控）
+- ⬜ **Batch 4（P1 联机/无尽/美术/收口）**：`WP-10` → `WP-11` → `WP-12` → `WP-13`
 
 ---
 
@@ -73,45 +99,37 @@ flowchart TD
 
 ---
 
-### WP-00 [前置基础]：模块目录解禁、EXE 打包适配与公共契约
+### WP-00 [前置基础]：模块目录解禁、EXE 打包适配与公共契约 — ✅ 已完成（`cfe7493`）
 
 - **目标**：为后续所有模块化重构铺平运行与打包路径，零破坏地支持 `js/<layer>/*.js`。
 - **涉及文件**：
   - 修改：[tools/serve.js](file:///f:/Projects/github-test/tools/serve.js#L166-L173)
   - 修改：[tools/exe/cmd/pack/main.go](file:///f:/Projects/github-test/tools/exe/cmd/pack/main.go#L105-L118)
-  - 新增：`js/core/event-bus.js`
+  - 新增：[js/core/event-bus.js](file:///f:/Projects/github-test/js/core/event-bus.js)
   - 修改：[index.html](file:///f:/Projects/github-test/index.html#L575-L601)
 - **具体改动清单**：
-  - [ ] **`tools/serve.js:168`**：将 `/^\/js\/[a-z0-9-]+\.js$/` 升级为允许子目录的白名单正则 `/^\/js\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.js$/`，并复用第 171 行的 `part !== '..' && part !== '.'` 路径穿越拦截。
-  - [ ] **`tools/exe/cmd/pack/main.go:105-117`**：将 `os.ReadDir(filepath.Join(rootDir, "js"))` 替换为 `filepath.WalkDir(filepath.Join(rootDir, "js"), ...)`，递归打包所有 `.js` 文件并用 `filepath.ToSlash` 写入 `js/<subpath>.js` 到 `assets.zip`。
-  - [ ] **新增 `js/core/event-bus.js`**：在 `window.NS.bus` 上提供统一事件总线 `{ on(ev, fn), off(ev, fn), once(ev, fn), emit(ev, payload), clear() }`，把 `js/game.js` 中零散的 `emit()`（供 `voice`、`npc`、`market`、`modes` 消费）桥接到 `NS.bus`，防止重复注册与内存泄漏。
-- **验收标准**：
-  - 在 `js/core/` 下放置 `event-bus.js` 后，`node tools/serve.js 8123` 访问 `/js/core/event-bus.js` 返回 `200`，访问 `/js/../package.json` 返回 `404`。
-  - `gofmt -e -l tools/exe/cmd/pack/main.go` 无报错，打包生成的 `assets.zip` 内包含 `js/core/event-bus.js`。
+  - [x] **`tools/serve.js:168`**：将 `/^\/js\/[a-z0-9-]+\.js$/` 升级为允许子目录的白名单正则 `/^\/js\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.js$/`，并复用路径穿越拦截。
+  - [x] **`tools/exe/cmd/pack/main.go:105-117`**：将 `os.ReadDir(filepath.Join(rootDir, "js"))` 替换为 `filepath.WalkDir(filepath.Join(rootDir, "js"), ...)`，递归打包所有 `.js` 文件并用 `filepath.ToSlash` 写入 `js/<subpath>.js` 到 `assets.zip`。
+  - [x] **新增 `js/core/event-bus.js`**：在 `window.NS.bus` 上提供统一事件总线 `{ on(ev, fn), off(ev, fn), once(ev, fn), observe(fn), emit(ev, payload), clear() }`，已桥接 `js/game.js` 中的 `emit()`。
+- **验收结果（已通过）**：
+  - 5 个子目录 JS 均返回 `200`，`/js/../package.json` 与 `/js/%2e%2e/package.json` 返回 `404`；`gofmt` 无报错、`assets.zip` 与 `夜班.exe --smoke-test` 通过。
 
 ---
 
-### WP-01 [P0]：统一时间系统、任务时序与条件驱动剧情推进
+### WP-01 [P0]：统一时间系统、任务时序与条件驱动剧情推进 — ✅ 已完成（`cfe7493`）
 
 - **目标**：彻底消除“1.5 秒=1 分钟、42 秒强追、做完一单立刻暴走、16 秒强进 Boss”的急促节奏，建立 7 域隔离时钟与条件驱动推进器。
-- **现状问题定位（`8d607a9`）**：
-  - [js/game.js](file:///f:/Projects/github-test/js/game.js#L85)：`var SEC = 1.5;`（40 倍速，一个夜班仅 9 分钟）。
-  - [js/modes.js](file:///f:/Projects/github-test/js/modes.js#L896-L902)：`st.act === 1 && st.actT > 42` 强制切 Act 2；`st.act === 3 && st.hasGun && st.actT > 16` 强制进 Boss。
-  - [js/game.js](file:///f:/Projects/github-test/js/game.js#L240) → [js/modes.js](file:///f:/Projects/github-test/js/modes.js#L949-L953)：完成任意 `mkt_*` 任务直接 `setAct(2)`，且与 [js/market.js](file:///f:/Projects/github-test/js/market.js#L176) 发生**双倍发辣条**（`earn(j.pay)` + `Rocket.giveSnacks(2)`）。
-  - [js/market.js](file:///f:/Projects/github-test/js/market.js#L32-L35)：`PLAN` 混用现实秒（`t: 12, t: 36`）和游戏分钟（`min: 70..175`）。
-- **新增 / 修改文件**：
-  - 新增：`js/core/time-system.js`（导出 `NS.time`）
-  - 修改：[js/game.js](file:///f:/Projects/github-test/js/game.js#L85-L136)、[L3587-L3644](file:///f:/Projects/github-test/js/game.js#L3587-L3644)
-  - 修改：[js/modes.js](file:///f:/Projects/github-test/js/modes.js#L890-L955)
-  - 修改：[js/market.js](file:///f:/Projects/github-test/js/market.js#L32-L69)、[L172-L182](file:///f:/Projects/github-test/js/market.js#L172-L182)、[L409-L435](file:///f:/Projects/github-test/js/market.js#L409-L435)
+- **已落地文件**：
+  - 新增：[js/core/time-system.js](file:///f:/Projects/github-test/js/core/time-system.js)（导出 `NS.time`，含独立收发序号 `sendSeq`/`recvSeq` 与兼容校验）
+  - 修改：[js/game.js](file:///f:/Projects/github-test/js/game.js)、[js/modes.js](file:///f:/Projects/github-test/js/modes.js)、[js/market.js](file:///f:/Projects/github-test/js/market.js)、[js/net.js](file:///f:/Projects/github-test/js/net.js)
 - **接口契约（`NS.time`）**：
   ```javascript
   NS.time = {
     // 7 个明确分离的时间域
     config: {
-      easy:   { secPerGameMin: 3.33 }, // 00:00-06:00 ≈ 20 分钟
-      normal: { secPerGameMin: 3.00 }, // 00:00-06:00 = 18 分钟（20x）
-      hard:   { secPerGameMin: 2.50 }  // 00:00-06:00 = 15 分钟
+      easy:   { secPerGameMin: 10 / 3 }, // 00:00-06:00 ≈ 20 分钟
+      normal: { secPerGameMin: 3.00 },   // 00:00-06:00 = 18 分钟（20x）
+      hard:   { secPerGameMin: 2.50 }    // 00:00-06:00 = 15 分钟
     },
     state: {
       day: 1,                  // 当前天数 1..7
@@ -121,7 +139,7 @@ flowchart TD
       uiSec: 0,                // 单调实时秒（替代 vClock，语音/菜单用）
       timeScale: 1.0,          // 慢动作等（替代 SPEED）
       taskFreeze: false,       // 教学/Boss 结算时冻结普通打工计时
-      serverSeq: 0             // 联机同步序号
+      serverSeq: 0             // 联机同步序号（内部已拆分 sendSeq/recvSeq）
     },
     tick(rawDt, flags),        // 返回 { realDt, shiftDeltaMin, taskDt, npcDt, storyDt, combatDt }
     scheduleGame(delaySec, fn, tag), // 随游戏暂停的定时器
@@ -133,16 +151,14 @@ flowchart TD
   };
   ```
 - **具体改动清单**：
-  - [ ] 实现 `js/core/time-system.js`，在 `js/game.js` 中让 `G.min` / `G.t` / `vClock` 代理或同步自 `NS.time.state`，保证旧引用零崩溃。
-  - [ ] 删除 `js/modes.js:896-897`（`actT > 42` 自动追逐）、`js/modes.js:900-902`（`actT > 16` 自动开 Boss）及 `js/modes.js:949-953`（完成一单直接 `setAct(2)` + 额外发 2 辣条）。
-  - [ ] 在 `js/modes.js` 建立 `evaluateStoryTransitions(ctx)` 条件评估器，推进必须同时校验：`day`、`shiftMin`、`tutorialDone`、`requiredTasksCompleted`、`bossMood`、`playerZone`、`activeThreat === false`、`storyFlags`。
-  - [ ] 改造 `js/market.js:32-35` 任务触发器：全部改为基于 `shiftMin` + `day` + `tutorialDone` 调度，彻底移除 `t: 12` 硬编码秒数。
-  - [ ] 改造任务超时机制（`js/market.js:423-425`）：改为三段容错——① 65% 时长提醒 → ② 到时进入 `15s` 宽限期（警告字幕/电话催促）→ ③ 宽限结束后扣 1 辣条绩效并提高老板怒气 `+12` / 影响 NPC 关系，**绝不直接判死或立刻触发追逐**。
-  - [ ] 修复双倍奖励：统一由 `NS.market.earn(amount, reason, txId)`（WP-08 升级为 `NS.economy`）按 `txId` 幂等发放，删除 `modes.js:951` 的重复发放。
-- **验收标准**：
-  - 正常难度下，现实运行 60 秒，`shiftMin` 前进恰好 `20.0 ± 0.2` 分钟；切到 `easy` 为 `18.0` 分钟，`hard` 为 `24.0` 分钟。
-  - 进入故事模式后站立不动 120 秒、或完成第 1 项理货工作，均**不会**强制进入追逐战或 Boss 战。
-  - 完成 1 次理货任务，钱包仅增加该任务配置的标准报酬，无双倍发奖。
+  - [x] 实现 `js/core/time-system.js`，在 `js/game.js` 中让 `G.min` / `G.t` / 语音时钟代理自 `NS.time.state`，新旧检查点均兼容。
+  - [x] 删除 `actT > 42` 自动追逐、`actT > 16` 自动开 Boss 及完成一单直接 `setAct(2)` + 额外发 2 辣条。
+  - [x] 在 `js/modes.js` 建立 `evaluateStoryTransitions(ctx)` 条件评估器，改为办公室汇报进 Act 2、拿枪回收银区对质进 Act 4（并支持联机客机发起 + 房主权威校验）。
+  - [x] 改造 `js/market.js` `PLAN` 为基于 `shiftMin` + `day` + `tutorialDone` 调度。
+  - [x] 改造任务超时为三段容错（65% 提醒 → 15s 宽限期 → 扣 1 辣条与 `+12` 老板怒气，并清理超时污渍），绝不直接判死。
+  - [x] 修复双倍奖励与 `failStats()` 重复统计，统一由 `NS.market.earn(amount, reason, txId)` 幂等发放。
+- **验收结果（已通过）**：
+  - 三档时钟速率精确达标；待机 120s 保持第一幕；键盘自然完成两单并汇报进第二幕、收银区对质进第四幕、双端联机校验均由 `tools/verify_v2.mjs` 实测通过。
 
 ---
 
@@ -196,34 +212,27 @@ flowchart TD
 
 ---
 
-### WP-03 [P0]：空间碰撞、A* 寻路、灯光池与全系统坐标解耦适配
+### WP-03 [P0]：空间碰撞、A* 寻路、灯光池与全系统坐标解耦适配 — 🟡 底座已完成（待 WP-02 新图收尾）
 
-- **目标**：彻底清剿分散在 `game.js`、`market.js`、`npc-data.js`、`rocket-data.js`、`modes.js` 中的旧便利店硬编码坐标，升级为空间哈希碰撞、A* 寻路与 12 灯动态池。
-- **现状硬编码黑名单（必须全部替换）**：
-  - [js/game.js](file:///f:/Projects/github-test/js/game.js#L417-L427)：`inWorld(x,z)` 硬编码 3 个旧矩形；`inWarehouse(x,z)` 硬编码 `x < -8.2 && z < -6.2`（被引用 15+ 处，含 `rocket.js:262, 680`）。
+- **当前完成度（`cfe7493`）**：
+  - ✅ 已建成 `js/world/navigation.js`（2m 空间碰撞网格、`Map` O(1) `isInZone`、带 `opts.radius`/`opts.avoidLockedDoors` 的 A* 寻路、`colliderAt` 子弹碰撞）、`js/world/lighting.js`（12 盏硬件 `PointLight` 池 + 停电借槽 + `dt` 淡入 + 按相机缓存）、`js/world/zone-batch.js`（分区域网格裁剪）与 `W.getCeilingAt(x, z)`。
+  - ⬜ 待随 `WP-02` 完成：全图 `140–180` 新路点迁移、统一 `W.doors` / `W.hideSpots`（≥12 处）注册表、清零 `market.js`/`game.js`/`modes.js`/`rocket-data.js`/`npc-data.js` 剩余旧坐标硬编码、电瓶车 40m 逃亡与实体 `restaurant_67` Boss 领域适配。
+- **剩余硬编码黑名单（随 WP-02 全部清零）**：
   - [js/market.js](file:///f:/Projects/github-test/js/market.js#L309)：`inSalesFloor(P)` 硬编码 `[-7.7..7.7, -6.1..6.1]`。
   - [js/game.js](file:///f:/Projects/github-test/js/game.js#L894-L904)：硬编码储物柜与收银台下隐藏框 `P.x ∈ [-5.2,-3.5]`。
   - [js/game.js](file:///f:/Projects/github-test/js/game.js#L2167)：前门自动感应 `|x| < 1.4 && z ∈ (4.5, 8.0)`；`npc-core.js:676` 同上。
-  - [js/modes.js](file:///f:/Projects/github-test/js/modes.js#L255-L277)、[L480-L618](file:///f:/Projects/github-test/js/modes.js#L480-L618)：Boss/敌人生成坐标、32m 逃亡终点硬编码。
+  - [js/modes.js](file:///f:/Projects/github-test/js/modes.js)：Boss/敌人生成坐标、32m 逃亡终点硬编码。
   - [js/rocket-data.js](file:///f:/Projects/github-test/js/rocket-data.js#L84-L136)：`MAP.zones / dance / safe / tattle / mischief / snacks` 全部硬编码旧坐标。
   - [js/npc-data.js](file:///f:/Projects/github-test/js/npc-data.js#L185-L751)：所有 NPC 出生点与旧路点名列表。
-- **新增 / 修改文件**：
-  - 新增：`js/world/navigation.js`（导出 `NS.nav`：2D 空间网格碰撞 + A* 寻路 + 门通行校验 + 射线 LOS）
-  - 新增：`js/world/lighting.js`（导出 `NS.lighting`：≤12 盏动态 PointLight 池 + 区域应急灯 + 闪烁/色温控制器）
-  - 修改：[js/game.js](file:///f:/Projects/github-test/js/game.js)、[js/npc-core.js](file:///f:/Projects/github-test/js/npc-core.js)、[js/npc-data.js](file:///f:/Projects/github-test/js/npc-data.js)、[js/rocket.js](file:///f:/Projects/github-test/js/rocket.js)、[js/rocket-data.js](file:///f:/Projects/github-test/js/rocket-data.js)、[js/market.js](file:///f:/Projects/github-test/js/market.js)、[js/modes.js](file:///f:/Projects/github-test/js/modes.js)、[js/weapons.js](file:///f:/Projects/github-test/js/weapons.js)
 - **具体改动清单**：
-  - [ ] **2D 均匀空间网格碰撞（`NS.nav.grid`）**：单元格 `2.0m × 2.0m`，注册全部静态墙/货架与动态门碰撞体。`collides(x, z, r)` 与 `clearWalk(x0, z0, x1, z1, r, doorsOpen)` 仅查询路径经过的格子，从 `O(N)` 降为 `O(1)`。
-  - [ ] **语义区域 API（取代全部硬编码矩形）**：提供 `getZoneAt(x, z)`、`isInZone(x, z, zoneId)`、`isWalkable(x, z)`、`getPoi(poiId)`、`getHideSpotsNear(x, z, r)`、`getZoneCenter(zoneId)`、`getRandomZoneNode(zoneId)`。
-  - [ ] **A* 寻路与门状态感知**：
-    - 全图建立约 `140–180` 个带 `zoneId` 标签的导航路点，覆盖全部 17 区域与全部门洞两侧。
-    - 升级 `findPath(fromId, toId, opts)` 为带欧氏启发式的 A*，支持 `opts.avoidLockedDoors`（锁住的门边权无穷大）和 `opts.radius`（大半径角色如轮椅讲解师 `r=0.55` 自动避开过窄缝隙）。
-    - 保留并强化 `NS.debug.graphBad()`：逐条边用 `clearWalk(..., 0.55, true)` 验证连通性，并校验所有 17 区域可从 `entrance` 互达。
-  - [ ] **统一门注册表（`W.doors`）**：所有门统一结构 `{ id, kind: 'slide'|'swing'|'shutter'|'curtain'|'cage', open, locked, autoCloseAt, zoneA, zoneB, pos, col, soundAtten, anim(dt) }`。NPC 和玩家均通过 `NS.nav.tryOpenDoor(id, actor)` 交互；玩家可主动按 `E` 关闭身后员工门/隔间门以拖延追兵（敌人开门需 `1.2s` 动作硬直）。
-  - [ ] **统一隐藏点注册表（`W.hideSpots`）**：全图布置至少 **12 处** 隐藏点（收银台下×2、员工休息室储物柜×3、卫生间隔间×2、仓库货架底×2、冷冻库角落×1、日用品清理柜×1、67餐厅卡座后×1），全部数据驱动，支持 `F` 进出。
-  - [ ] **动态灯光池（`NS.lighting`）**：
-    - 场景永久只维护 **10 盏通用 `PointLight` + 2 盏应急红灯 + 1 盏玩家手电 `SpotLight` + 1 盏环境光**（总计硬件 PointLight ≤ 12）。
-    - 每 `0.15s`（或视角切到监控摄像头时）按距离当前活跃相机的近远，将灯光池平滑分配给最近的通电区域，同时所有区域天花板灯管保留自发光视觉，彻底根治 Shader 过载。
-  - [ ] **子弹碰撞与逃亡路线适配**：更新 `js/weapons.js:605` 天花板高度查询改为 `getCeilingAt(x, z)`；更新电瓶车起点 `(-3.5, 0.06, 8.0)` 与逃亡距离 `40m`（拱门 `Z=48`）；Boss P2 67 餐厅领域范围改为 `isInZone(P.x, P.z, 'restaurant_67')`（并给予玩家 12s 跑入餐厅的明确路标指引）。
+  - [x] **2D 均匀空间网格碰撞（`js/world/navigation.js`）**：单元格 `2.0m × 2.0m`，已接入 `collides`、`clearWalk`、`colliderAt`（子弹命中）与动态门/士兵碰撞体。
+  - [x] **动态灯光池（`js/world/lighting.js`）**：硬件 `PointLight` 恒为 12 盏（9 常规 + 2 应急保底 + 1 枪口焰，停电自动借槽），支持按相机缓存与按 `dt` 平滑淡入。
+  - [x] **子弹天花板与碰撞查询（`js/weapons.js`）**：已接入 `W.getCeilingAt(x, z)` 与 `projectileCollider`。
+  - [ ] **扩展语义区域 API（随 WP-02）**：在 `NS.nav` 补齐 `getZoneAt(x, z)`、`getPoi(poiId)`、`getHideSpotsNear(x, z, r)`、`getZoneCenter(zoneId)`、`getRandomZoneNode(zoneId)`。
+  - [ ] **新图 A* 路点图（随 WP-02）**：全图建立约 `140–180` 个带 `zoneId` 标签的导航路点，覆盖全部 17 个新区域与门洞两侧；强化 `NS.debug.graphBad()` 用 `r=0.55` 验证连通性并校验 17 区从 `entrance` 互达。
+  - [ ] **统一门注册表（`W.doors`，随 WP-02）**：所有门统一结构 `{ id, kind: 'slide'|'swing'|'shutter'|'curtain'|'cage', open, locked, autoCloseAt, zoneA, zoneB, pos, col, soundAtten, anim(dt) }`；支持玩家按 `E` 关身后门拖延追兵（敌人开门 `1.2s` 硬直）。
+  - [ ] **统一隐藏点注册表（`W.hideSpots`，随 WP-02）**：全图布置至少 **12 处** 数据驱动隐藏点，支持 `F` 进出。
+  - [ ] **逃亡路线与 Boss 领域适配（随 WP-02）**：更新电瓶车起点 `(-3.5, 0.06, 8.0)` 与逃亡距离 `40m`（拱门 `Z=48`）；Boss P2 67 餐厅领域范围改为 `isInZone(P.x, P.z, 'restaurant_67')`（并给予玩家 12s 跑入餐厅的明确路标指引）。
 - **验收标准**：
   - `NS.debug.graphBad()` 返回空数组 `[]`；从 `entrance` 到其余 16 个区域任意路点 A* 均可找到合法路径。
   - 全局 `rg` 搜索旧硬编码坐标（如 `-8.2`、`-14.2`、`7.7`）在业务逻辑中清零。
@@ -632,14 +641,16 @@ flowchart TD
 > [!TIP]
 > **强烈建议不要把 WP-00 ~ WP-13 一次性全塞给 ChatGPT 在单轮改完**（上下文过长极易偷懒省略或改坏依赖）。按下面 4 批逐批验收合入，成功率最高！
 
-### 第一批指令（P0 底座：WP-00 + WP-01 + WP-02 + WP-03）
+### Batch 1A（✅ 已完成并合入 `cfe7493`）
+> `WP-00` + `WP-01` + `WP-03` 核心底座 + `FIX-01 ~ FIX-09` 收口修复已全部完成并通过验收，切勿重复实现或回退。
+
+### 👉 下一批指令：Batch 1B（P0 统一大地图：WP-02 + WP-03 新图收尾）
 ```text
-请严格基于当前仓库 main 分支（基线 8d607a9）以及附件《核心游戏体验重构工作清单》，执行 Batch 1（WP-00、WP-01、WP-02、WP-03）：
-1. 先改 tools/serve.js:168 与 tools/exe/cmd/pack/main.go:106-117 支持 js/<subdir>/*.js，并建 js/core/event-bus.js。
-2. 实现 js/core/time-system.js（7 域隔离时钟，normal 20x 即 3s=1分），彻底移除 modes.js 42s 强追、16s 强 Boss、onJobDone 强切 Act 2 与双倍发辣条 bug。
-3. 废除旧 192㎡ 便利店+双门洞拼接，按清单蓝图实现 48m×28m=1344㎡ 统一超市（全部 17 区域含实体 67 餐厅、配电室、监控室、大型仓库、卸货区、停车场），使用分区域 Batch + InstancedMesh。
-4. 实现 js/world/navigation.js（2D 空间网格碰撞 + A* 寻路 + 统一门/隐藏点表）与 js/world/lighting.js（硬件 PointLight 池上限 ≤ 12），清零所有旧坐标硬编码。
-完成后必须运行：全部 JS node --check、graphBad()===[]、实时 PointLight<=12 检查、17 区域步行可达检查，并汇报改动文件与自检结果。不要动还未开始的后批功能。
+请严格基于当前仓库 main 分支（基线 cfe7493）以及 docs/handoffs/2026-12-08_REFACTOR_WORKLIST_V3.md，执行 Batch 1B（WP-02 全部 + WP-03 剩余新图解耦项）：
+1. 废除旧 192㎡ 便利店+双门洞拼接，新增 js/world/supermarket-layout.js 与 js/world/supermarket-builder.js，按蓝图实现 48m×28m=1,344㎡ 统一社区超市（全部 17 区域含实体 67 餐厅、配电室、监控室、大型仓库、卸货区、停车场）。
+2. 复用现有的 js/world/zone-batch.js 与 js/world/lighting.js，叠加货架/商品/灯盘/购物车 THREE.InstancedMesh，严守硬件 PointLight <= 12 与主视角 Draw Calls < 180。
+3. 完成 WP-03 剩余项：迁移 140–180 新路点（确保 r=0.55 轮椅讲解师全 17 区无坏边互达）、建立统一门注册表 W.doors 与 ≥12 处隐藏点 W.hideSpots、清零 game.js / market.js / modes.js / rocket-data.js / npc-data.js 旧坐标硬编码、适配 40m 电瓶车逃亡与实体 restaurant_67 Boss 领域。
+4. 保持现有 WP-00 / WP-01 / 联机 / EXE 打包完全兼容，更新 tools/verify_v2.mjs 与 docs/VERIFY.md，完成全部实测与 tools/build_exe.ps1 + 夜班.exe --smoke-test 后汇报（不要擅自 git commit，也不要提前做 WP-04~WP-13）。
 ```
 
 ### 第二批指令（P0 新手与恐怖核心：WP-04 + WP-05）
