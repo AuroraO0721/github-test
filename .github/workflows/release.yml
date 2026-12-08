@@ -2,17 +2,26 @@ name: Release Windows EXE
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       tag:
-        description: '发布版本号标签（例如 v2.0）'
-        required: true
+        description: '发布版本号标签（留空则更新 latest 最新自动构建版，例如 v3.0）'
+        required: false
         type: string
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-windows-exe-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-and-release:
@@ -36,22 +45,60 @@ jobs:
           Copy-Item './夜班.exe' './NightShift-67Market-win64.exe' -Force
           Get-Item './NightShift-67Market-win64.exe' | Select-Object Name, Length
 
+      - name: Upload PR preview artifact
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: NightShift-67Market-win64-pr-${{ github.event.pull_request.number }}
+          path: NightShift-67Market-win64.exe
+          retention-days: 7
+
       - name: Publish GitHub Release
+        if: github.event_name != 'pull_request'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { $env:INPUT_TAG }
-          if ([string]::IsNullOrWhiteSpace($tag)) {
-            throw '未获取到版本号标签'
-          }
           $asset = 'NightShift-67Market-win64.exe#夜班 · 67超市 独立桌面版 (win64).exe'
-          $title = "《夜班 · 67超市》独立桌面版 $tag"
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $asset --clobber
+
+          $isVersionTag = ($env:GITHUB_REF_TYPE -eq 'tag') -or (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG))
+          if ($isVersionTag) {
+            $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { $env:INPUT_TAG.Trim() }
+            $title = "《夜班 · 67超市》独立桌面版 $tag"
+            gh release view $tag *> $null
+            if ($LASTEXITCODE -eq 0) {
+              gh release upload $tag $asset --clobber
+            } else {
+              gh release create $tag $asset --title $title --generate-notes
+            }
           } else {
-            gh release create $tag $asset --title $title --generate-notes
+            $tag = 'latest'
+            $shortSha = (git rev-parse --short HEAD).Trim()
+            $commitMsg = (git log -1 --pretty=%s).Trim()
+            $cnTime = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'China Standard Time').ToString('yyyy-MM-dd HH:mm')
+            $title = '《夜班 · 67超市》独立桌面版（最新自动构建）'
+            $notes = @(
+              '每次代码合入 `main` 分支后自动编译生成的最新 Windows 单文件成品，下载下方 `.exe` 双击即玩。',
+              '',
+              "- **构建时间**：$cnTime (UTC+8)",
+              "- **对应提交**：``$shortSha`` — $commitMsg"
+            ) -join "`n"
+            [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'release-notes.md'), $notes, [System.Text.UTF8Encoding]::new($false))
+
+            git tag -f $tag HEAD
+            git push origin "refs/tags/$tag" --force
+            if ($LASTEXITCODE -ne 0) { throw "推送标签 $tag 失败" }
+
+            gh release view $tag *> $null
+            if ($LASTEXITCODE -eq 0) {
+              gh release upload $tag $asset --clobber
+              if ($LASTEXITCODE -ne 0) { throw "上传 $tag 成品失败" }
+              gh release edit $tag --title $title --notes-file release-notes.md --latest
+              if ($LASTEXITCODE -ne 0) { throw "更新 $tag Release 信息失败" }
+            } else {
+              gh release create $tag $asset --title $title --notes-file release-notes.md --latest
+              if ($LASTEXITCODE -ne 0) { throw "创建 $tag Release 失败" }
+            }
           }
