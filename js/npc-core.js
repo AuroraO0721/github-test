@@ -337,7 +337,7 @@
     if (a.convWith) { a.convWith.conv = null; a.convWith.convH = null; a.convWith.convWith = null; }
     if (a.act && a.act.stop) a.act.stop(a, world());
     a.ints.forEach(function (it) { host.delInt(it); });
-    if (a.model) host.scene.remove(a.model.group);
+    if (a.model) NS.disposeModel(a.model.group);
     agents.splice(agents.indexOf(a), 1); delete byId[id];
     log.push({ t: Math.round(time * 10) / 10, id: id, ev: 'despawn' });
   }
@@ -360,7 +360,7 @@
       if (!has && G.min >= s.from && G.min < s.to) {
         var a = spawn(s.id, { x: s.at[0], z: s.at[1], yaw: s.yaw || 0 });
         if (a && s.init) s.init(a, world());
-      } else if (has && (G.min >= s.to || G.min < s.from - 0.01) && !byId[s.id].keep) despawn(s.id);
+      } else if (has && (G.min >= s.to || G.min < s.from - 0.01) && !byId[s.id].keep && !byId[s.id].modeOwned) despawn(s.id);
     }
     if (D.onTick) D.onTick(world());          // 角色数据每秒一次的全局逻辑（离场者返场、特殊事件）
   }
@@ -577,6 +577,10 @@
     time = host.now();
     if (!started) { if (!host.G.started || host.G.over) return; started = true; }
     var w = world(), i, j, a;
+    if (NS.net && NS.net.isGuestMatch()) {
+      agents.forEach(function (npc) { animate(npc, dt); });
+      return;
+    }
     sampleTrail(dt);
     schedT -= dt; if (schedT <= 0) { schedT = 1; runSchedule(); }
     if (slowUntil && time > slowUntil) { playerSlow = 1; slowUntil = 0; }
@@ -632,7 +636,8 @@
       agents: agents.map(function (a) {
         var d = {};
         Object.keys(a.d).forEach(function (k) { var v = a.d[k]; if (typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') d[k] = v; });
-        return { id: a.id, x: a.x, z: a.z, yaw: a.yaw, wallet: a.wallet, anger: a.anger, fear: a.fear, rel: a.rel, cd: a.cd, d: d, cart: a.cart, visible: a.visible, st: a.st, active: a.active, keep: !!a.keep };
+        return { id: a.id, x: a.x, z: a.z, yaw: a.yaw, wallet: a.wallet, anger: a.anger, fear: a.fear, rel: a.rel, cd: a.cd, d: d, cart: a.cart, visible: a.visible, st: a.st, active: a.active, keep: !!a.keep,
+          modeOwned: !!a.modeOwned, hp: a.hp, slime: a.slime, stunUntil: a.stunUntil, slipUntil: a.slipUntil };
       })
     };
   }
@@ -642,12 +647,15 @@
     soldiers = [];
     portals.slice().forEach(closePortal);
     playerSlow = 1; slowUntil = 0; trail = [];
+    time = host.now(); schedT = 0; started = false;
     if (!s || !s.agents) return;
     s.agents.forEach(function (r) {
       var a = spawn(r.id, { x: r.x, z: r.z, yaw: r.yaw }); if (!a) return;
       a.wallet = r.wallet || 0; a.anger = r.anger || 0; a.fear = r.fear || 0; a.rel = r.rel || {}; a.cd = r.cd || {}; a.cart = r.cart || [];
       a.visible = r.visible !== false; a.mood = moodOf(a);
       a.st = r.st || {}; a.active = r.active !== false; a.keep = !!r.keep;
+      a.modeOwned = !!r.modeOwned; a.hp = r.hp; a.slime = r.slime || 0;
+      a.stunUntil = r.stunUntil || 0; a.slipUntil = r.slipUntil || 0;
       if (a.model) a.model.group.visible = a.visible;
       if (a.def.onRestore) a.def.onRestore(a, r.d || {}, world());
     });

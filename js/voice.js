@@ -408,6 +408,7 @@
         return { id: id, dur: d, endAt: Math.max(t, cur.t0 + cur.dur) + d, queued: true, silent: !parts.length, variant: n };
       } else return null;
     }
+    stopCur(ch);
     start(ch, req);
     return { id: id, dur: d, endAt: t + d, silent: !parts.length, variant: n };
   }
@@ -419,9 +420,9 @@
     Object.keys(channels).forEach(function (name) {
       var ch = channels[name], cur = ch.cur;
       if (cur && t >= cur.t0 + cur.dur) {
-        ch.cur = null;
+        stopCur(ch);
         if (cur.onDone) cur.onDone();
-        if (ch.queue.length) start(ch, ch.queue.shift());
+        if (!ch.cur && ch.queue.length) start(ch, ch.queue.shift());
       }
       cur = ch.cur;
       if (cur && cur.nodes.length && cur.x !== undefined) {

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var NS = (window.NS = window.NS || {});
-  var host = null;
+  var host = null, matchSequence = 0;
 
   var st = {
     active: false,
@@ -10,6 +10,10 @@
     isHost: false,
     id: '',
     hostId: '',
+    matchId: '',
+    matchMode: '',
+    failed: false,
+    connectionAttempt: 0,
     room: '67',
     name: 'MJ',
     skin: 'classic',
@@ -20,7 +24,7 @@
     downed: false,
     downedLeft: 0,
     downedBy: '',
-    peers: {}          // id -> { id, name, skin, role, x, z, yaw, tx, tz, tyaw, crouch, downed, rescueLeft, hasGun, weapon, ride, model, label, bubble, bubbleUntil, shootUntil }
+    peers: Object.create(null)          // id -> { id, name, skin, role, x, z, yaw, tx, tz, tyaw, crouch, downed, rescueLeft, hasGun, weapon, ride, model, label, bubble, bubbleUntil, shootUntil }
   };
 
   function $(id) { return document.getElementById(id); }
@@ -76,7 +80,7 @@
 
   function ensurePeerVisual(p) {
     if (!host || !host.scene || p.model || !NS.npcModels || !NS.npcModels.player) return;
-    p.model = NS.npcModels.player(p.skin || 'classic');
+    p.model = NS.playerSkins.buildModel(p.skin);
     p.model.group.position.set(p.x || 0, 0, p.z || 4.8);
     p.model.group.rotation.y = p.yaw || 0;
     p.label = makeCanvasSprite((p.name || 'MJ') + (p.role === 'host' ? ' [房主]' : ''), 'rgba(18,22,30,0.8)', '#ffdf7a', 32);
@@ -95,8 +99,10 @@
 
   function removePeerVisual(p) {
     if (p && p.model && host && host.scene) {
-      host.scene.remove(p.model.group);
-      p.model = null;
+      if (p.label) p.label.tex.dispose();
+      if (p.bubble) p.bubble.tex.dispose();
+      NS.disposeModel(p.model.group);
+      p.model = p.label = p.bubble = null;
     }
   }
 
@@ -105,17 +111,17 @@
     var p = st.peers[info.id];
     if (!p) {
       p = {
-        id: info.id, name: info.name || 'MJ', skin: info.skin || 'classic', role: info.role || 'client',
+        id: info.id, name: String(info.name || 'MJ').slice(0, 12), skin: NS.playerSkins.get(info.skin).id, role: info.role || 'client',
         x: info.x !== undefined ? info.x : -0.6, z: info.z !== undefined ? info.z : 4.6, yaw: info.yaw || 0,
         tx: info.x !== undefined ? info.x : -0.6, tz: info.z !== undefined ? info.z : 4.6, tyaw: info.yaw || 0,
         crouch: false, downed: false, rescueLeft: 0, hasGun: false, weapon: 'm870', ride: false,
-        shootUntil: 0, bubbleUntil: 0, model: null
+        shootUntil: 0, bubbleUntil: 0, model: null, hp: 100, invulnUntil: 0, rescueUntil: 0, fireAt: 0
       };
       st.peers[info.id] = p;
       ensurePeerVisual(p);
     } else {
       if (info.name) p.name = info.name;
-      if (info.skin) p.skin = info.skin;
+      if (info.skin) p.skin = NS.playerSkins.get(info.skin).id;
       if (info.role) p.role = info.role;
     }
     renderLobbyPeers();
@@ -166,68 +172,77 @@
 
   function connectWS(url, isHost) {
     closeWS();
-    st.isHost = !!isHost;
     st.active = true;
+    st.isHost = !!isHost;
     try {
       var ws = new WebSocket(url);
       st.ws = ws;
-      setLobbyStatus(isHost ? '正在打开联机房间...' : '正在连接房主 ' + url + ' ...');
-
-      ws.onopen = function () {
-        st.connected = true;
-        setLobbyStatus(isHost ? ('房间已开启！分享地址给 Radmin 好友：' + (st.lanAddr || location.host)) : '已连接房主！等待房主发车...');
-        renderLobbyPeers();
-      };
-
+      setLobbyStatus(isHost ? '正在打开联机房间…' : '正在连接房主…');
       ws.onmessage = function (ev) {
+        if (st.ws !== ws) return;
         var msg;
         try { msg = JSON.parse(ev.data); } catch (e) { return; }
         handlePacket(msg);
       };
-
-      ws.onclose = function () {
-        st.connected = false;
-        setLobbyStatus('联机已断开');
-        renderLobbyPeers();
+      ws.onclose = function (ev) {
+        if (st.ws !== ws) return;
+        var inGame = !!st.matchId;
+        var message = ev.reason || '联机已断开，请重新加入房间。';
+        closeWS();
+        if (inGame && host) host.returnToLobby(message);
+        setLobbyStatus(message);
       };
-
       ws.onerror = function () {
-        setLobbyStatus('连接失败，请确认 Radmin VPN / IP端口是否正确');
+        if (st.ws === ws) setLobbyStatus('连接失败，请确认房间已开启以及 IP 和端口。');
       };
     } catch (e) {
+      closeWS();
       setLobbyStatus('WebSocket 初始化失败: ' + e.message);
     }
   }
 
   function closeWS() {
-    if (st.ws) {
-      try { st.ws.close(); } catch (e) {}
-      st.ws = null;
-    }
-    st.connected = false;
+    var ws = st.ws;
+    st.ws = null;
+    if (ws) ws.close();
+    st.active = st.isHost = st.connected = false;
+    st.id = st.hostId = st.matchId = st.matchMode = '';
+    Object.keys(st.peers).forEach(removePeer);
+    resetMatch();
+    renderLobbyPeers();
   }
 
   function sendPacket(obj) {
     if (!st.ws || st.ws.readyState !== 1) return;
-    try { st.ws.send(JSON.stringify(obj)); } catch (e) {}
+    if (st.matchId) obj.matchId = st.matchId;
+    st.ws.send(JSON.stringify(obj));
   }
 
   function createRoom() {
+    if (st.active || st.opening) return;
+    st.opening = true;
     readLobbyInputs();
+    var attempt = ++st.connectionAttempt;
     return fetch('/api/room/open', { method: 'POST' })
       .then(function (r) { return r.json(); })
       .then(function (d) {
-        if (d && d.addr) st.lanAddr = d.addr;
-        var ipEl = $('lan-ip'); if (ipEl && st.lanAddr) ipEl.textContent = st.lanAddr;
+        if (attempt !== st.connectionAttempt) {
+          if (d.ok) fetch('/api/room/close', { method: 'POST' }).catch(function () {});
+          return;
+        }
+        if (!d.ok) throw new Error(d.error || '房间开启失败');
+        st.lanAddr = d.addr;
+        var ipEl = $('lan-ip'); if (ipEl) ipEl.textContent = st.lanAddr;
         connectWS(buildWsUrl(location.host, 'host'), true);
-        return d;
       })
-      .catch(function () {
-        connectWS(buildWsUrl(location.host, 'host'), true);
-      });
+      .catch(function (err) {
+        if (attempt === st.connectionAttempt) setLobbyStatus(err.message);
+      }).finally(function () { st.opening = false; });
   }
 
   function joinRoom(addrInput) {
+    if (st.isHost) leaveRoom();
+    st.connectionAttempt++;
     readLobbyInputs();
     var target = (addrInput || ($('lan-join-ip') ? $('lan-join-ip').value : '') || location.host).trim();
     if (!target) target = location.host;
@@ -236,13 +251,21 @@
   }
 
   function leaveRoom() {
+    st.connectionAttempt++;
     closeWS();
-    if (st.isHost) fetch('/api/room/close', { method: 'POST' }).catch(function () {});
-    st.active = false;
-    st.isHost = false;
-    Object.keys(st.peers).forEach(removePeer);
     setLobbyStatus('单人模式（未开启联机）');
-    renderLobbyPeers();
+  }
+
+  function isGuestMatch() { return !!st.matchId && !st.isHost; }
+
+  function beginGuestMatch(m) {
+    if (st.matchId === m.matchId) return;
+    st.matchId = m.matchId;
+    st.matchMode = m.mode === 'endless' ? 'endless' : 'story';
+    st.ffMilk = m.ffMilk !== false;
+    var ffChk = $('opt-ff-milk'); if (ffChk) ffChk.checked = st.ffMilk;
+    resetMatch();
+    host.startFromNet(st.matchMode, true);
   }
 
   /* ================= 数据包处理 ================= */
@@ -251,12 +274,16 @@
     if (m.t === 'welcome') {
       st.id = m.id;
       st.hostId = m.hostId || '';
+      st.isHost = st.id === st.hostId;
+      st.connected = true;
+      setLobbyStatus(st.isHost ? '房间已开启！分享地址给好友：' + st.lanAddr : '已加入房间，等待房主开局。');
       (m.peers || []).forEach(addOrUpdatePeer);
       renderLobbyPeers();
       return;
     }
     if (m.t === 'peer_join') {
       addOrUpdatePeer(m.peer);
+      if (st.isHost) publishState();
       if (host && host.toast) host.toast((m.peer.name || 'MJ') + ' 加入了夜班！');
       return;
     }
@@ -266,61 +293,27 @@
       removePeer(m.id);
       return;
     }
-    if (m.t === 'start_match') {
-      st.ffMilk = m.ffMilk !== false;
-      var ffChk = $('opt-ff-milk'); if (ffChk) ffChk.checked = st.ffMilk;
-      if (host && host.startFromNet) host.startFromNet(m.mode || 'story');
+    if (!st.connected) return;
+    if (m.t === 'start_match' || m.t === 'state') {
+      if (st.isHost || m.from !== st.hostId || !m.matchId) return;
+      beginGuestMatch(m);
+      if (m.t === 'state') applyWorld(m);
       return;
     }
-    if (m.t === 'cstate' && m.from) {
-      var p = st.peers[m.from];
-      if (!p) p = addOrUpdatePeer({ id: m.from, name: m.name || 'MJ', skin: m.skin || 'classic', role: 'client' });
-      if (p) {
-        p.tx = m.x; p.tz = m.z; p.tyaw = m.yaw;
-        p.crouch = !!m.crouch;
-        if (!p.downedLockUntil || performance.now() > p.downedLockUntil) { p.downed = !!m.downed; p.rescueLeft = m.rescueLeft || 0; }
-        p.hasGun = !!m.hasGun; p.weapon = m.weapon || 'shotgun'; p.ride = !!m.ride;
-      }
+    if (!st.matchId || m.matchId !== st.matchId) return;
+    var peer = st.peers[m.from];
+    if (m.t === 'cstate' && st.isHost && peer) {
+      if (![m.x, m.z, m.yaw].every(Number.isFinite)) return;
+      peer.tx = m.x; peer.tz = m.z; peer.tyaw = m.yaw;
+      peer.crouch = !!m.crouch; peer.hidden = !!m.hidden;
+      peer.weapon = m.weapon;
       return;
     }
-    if (m.t === 'state' && !st.isHost) {
-      if (m.players) {
-        Object.keys(m.players).forEach(function (pid) {
-          if (pid === st.id) return;
-          var d = m.players[pid];
-          var p = st.peers[pid] || addOrUpdatePeer({ id: pid, name: d.name, skin: d.skin, role: d.role });
-          if (p) {
-            p.tx = d.x; p.tz = d.z; p.tyaw = d.yaw;
-            p.crouch = !!d.crouch; p.downed = !!d.downed; p.rescueLeft = d.rescueLeft || 0;
-            p.hasGun = !!d.hasGun; p.weapon = d.weapon || 'm870'; p.ride = !!d.ride;
-          }
-        });
-      }
-      if (m.npcs && NS.npc && NS.npc.get) {
-        m.npcs.forEach(function (ns) {
-          var a = NS.npc.get(ns.id);
-          if (!a && NS.npc.spawn) a = NS.npc.spawn(ns.id, { x: ns.x, z: ns.z, yaw: ns.yaw });
-          if (a) {
-            a.active = ns.active; a.visible = ns.visible;
-            a.x = ns.x; a.z = ns.z; a.yaw = ns.yaw;
-            a.pose = ns.pose || 'idle'; a.slime = ns.slime || 0;
-          }
-        });
-      }
-      if (m.modes && NS.modes && NS.modes.applySnapshot) {
-        NS.modes.applySnapshot(m.modes);
-      }
-      if (m.door && host && host.W && host.W.frontDoor) {
-        host.W.frontDoor.open = !!m.door.open;
-        host.W.frontDoor.locked = !!m.door.locked;
-      }
-      return;
-    }
-    if (m.t === 'fire') {
-      var shooter = st.peers[m.from];
-      if (shooter) shooter.shootUntil = performance.now() + 260;
-      if (NS.weapons && NS.weapons.playRemoteFire) NS.weapons.playRemoteFire(m.weapon, m.ox, m.oz, m.rays);
-      return;
+    if (m.t === 'fire' && peer) receiveFire(m, peer);
+    if (m.t === 'melee' && peer && st.isHost && canAttack(peer, 'mop_melee') &&
+        Number.isFinite(m.dx) && Number.isFinite(m.dz) && Math.hypot(m.dx, m.dz) <= 1.01) {
+      peer.fireAt = performance.now() + 450;
+      NS.weapons.remoteMelee(peer.tx, peer.tz, m.dx, m.dz);
     }
     if (m.t === 'meme') {
       var who = st.peers[m.from];
@@ -335,74 +328,162 @@
       if (host && host.toast) host.toast('队友给你糊了一脸过期牛奶！');
       return;
     }
-    if (m.t === 'downed' && m.from) {
-      var dp = st.peers[m.from];
-      if (dp) {
-        dp.downed = !!m.downed;
-        dp.downedLockUntil = performance.now() + 1200;
-        dp.rescueLeft = m.downed ? 20.0 : 0;
-        if (m.x !== undefined) { dp.x = dp.tx = m.x; dp.z = dp.tz = m.z; }
-        syncRescueHud();
+    if (m.t === 'hurt' && m.from === st.hostId && m.targetId === st.id) {
+      if (m.kx || m.kz) host.applyKnockback(m.kx, m.kz);
+      if (m.splash && NS.slimeFX) NS.slimeFX.splashScreen(0.55, 2);
+    }
+    if (m.t === 'hit_credit' && m.from === st.hostId && m.targetId === st.id) {
+      if (m.hitType === 'enemy' || m.hitType === 'boss') {
+        NS.modes.state().stats.hits++;
+        if (m.sausage) NS.modes.state().stats.sausageHits++;
       }
-      return;
+      if (m.hitType === 'teammate') NS.modes.onMilkFaceHit();
+      NS.weapons.confirmHit(m.label || '糊脸！');
     }
-    if (m.t === 'revive') {
-      if (m.targetId === st.id && st.downed) {
-        reviveLocal();
-      } else if (st.peers[m.targetId]) {
-        st.peers[m.targetId].downed = false;
-        st.peers[m.targetId].rescueLeft = 0;
+    if (m.t === 'rescued' && m.from === st.hostId && m.targetId === st.id) {
+      NS.modes.onRescueDone();
+      host.toast('已拉起队友！');
+    }
+    if (m.t === 'rescue' && st.isHost && peer) rescue(peer, m.targetId);
+    if (m.t === 'interact' && st.isHost && peer && !peer.downed && !st.failed) {
+      var W = host.W, action = null, pos = null, range = 0;
+      if (m.kind === 'cage' && W.cageDoor) { action = NS.modes.openCage; pos = W.cageDoor.pos; range = 2.8; }
+      if (m.kind === 'gun' && W.cageDoor && W.cageDoor.open) { action = NS.modes.pickupGun; pos = W.cageGunPos; range = 2.5; }
+      if (m.kind === 'door' && NS.modes.state().hasKey) { action = NS.modes.kickDoor; pos = { x: 0, z: 6 }; range = 3.1; }
+      if (m.kind === 'scooter' && W.scooter) { action = NS.modes.mountScooter; pos = W.scooter.home; range = 3.2; }
+      if (m.kind === 'bowl' && NS.market) {
+        var food = NS.market.foodPos();
+        action = NS.market.flipBowl; pos = { x: food[0], z: food[1] }; range = 2.3;
       }
-      return;
+      if (action && pos && Math.hypot(pos.x - peer.tx, pos.z - peer.tz) <= range) action();
     }
-    if (m.t === 'interact' && st.isHost && NS.modes) {
-      if (m.kind === 'cage') NS.modes.openCage();
-      else if (m.kind === 'gun') NS.modes.pickupGun();
-      else if (m.kind === 'door') NS.modes.kickDoor();
-      else if (m.kind === 'scooter') NS.modes.mountScooter();
-      return;
+  }
+
+  function applyWorld(m) {
+    host.applyNetClock(m.minute);
+    if (m.players) {
+      Object.keys(st.peers).forEach(function (id) { if (!m.players[id]) removePeer(id); });
+      Object.keys(m.players).forEach(function (id) {
+        var d = m.players[id];
+        if (id === st.id) {
+          var wasDowned = st.downed;
+          st.downed = !!d.downed; st.downedLeft = d.rescueLeft;
+          setLocalHp(d.hp);
+          if (st.downed && !wasDowned) callForHelp();
+          if (!st.downed && wasDowned) celebrateRevive();
+          return;
+        }
+        var p = st.peers[id] || addOrUpdatePeer({ id: id, name: d.name, skin: d.skin, role: d.role });
+        p.tx = d.x; p.tz = d.z; p.tyaw = d.yaw;
+        p.crouch = !!d.crouch; p.downed = !!d.downed; p.rescueLeft = d.rescueLeft || 0;
+        p.hasGun = !!d.hasGun; p.weapon = d.weapon; p.ride = !!d.ride;
+      });
     }
-    if (m.t === 'all_downed' && host && host.failNow) {
-      host.failNow(m.by || 'clown');
+    if (m.npcs && NS.npc) {
+      var ids = new Set(m.npcs.map(function (npc) { return npc.id; }));
+      NS.npc.list().forEach(function (a) { if (!ids.has(a.id)) NS.npc.despawn(a.id); });
+      m.npcs.forEach(function (npc) {
+        var a = NS.npc.get(npc.id) || NS.npc.spawn(npc.id, npc);
+        if (!a) return;
+        a.active = npc.active; a.visible = npc.visible;
+        a.x = npc.x; a.z = npc.z; a.yaw = npc.yaw;
+        a.pose = npc.pose || 'idle'; a.slime = npc.slime || 0;
+      });
     }
+    if (NS.market) NS.market.applyDomain(m.domain);
+    if (m.modes) NS.modes.applySnapshot(m.modes);
+    if (m.failed && !st.failed) {
+      st.failed = true;
+      host.failNow(m.failed);
+    }
+    syncRescueHud();
+  }
+
+  function canAttack(peer, weapon) {
+    var def = NS.weapons.defs[weapon];
+    return def && NS.modes.state().hasGun && !NS.modes.state().finished && !st.failed &&
+      !peer.downed && !peer.hidden && performance.now() >= peer.fireAt;
+  }
+
+  function receiveFire(m, peer) {
+    if (!Object.hasOwn(NS.weapons.defs, m.weapon) || m.weapon === 'mop_melee' || !Array.isArray(m.rays)) return;
+    var def = NS.weapons.defs[m.weapon];
+    var rays = m.rays.slice(0, Math.max(14, def.pellets)).filter(function (ray) {
+      return Array.isArray(ray) && ray.length === 6 && ray.every(Number.isFinite) &&
+        Math.hypot(ray[3], ray[4], ray[5]) <= 1.01 &&
+        ray[1] > 0 && ray[1] < 3 && Math.hypot(ray[0] - peer.tx, ray[2] - peer.tz) < 2.4;
+    });
+    if (!rays.length || (st.isHost && !canAttack(peer, m.weapon))) return;
+    peer.fireAt = performance.now() + def.fireCd * 480;
+    peer.shootUntil = performance.now() + 260;
+    NS.weapons.playRemoteFire(m.weapon, peer.tx, peer.tz, rays, st.isHost ? peer.id : null);
   }
 
   /* ================= 倒地 20s 救援与全灭判定 ================= */
-  function triggerLocalDowned(by) {
-    if (st.downed) return;
-    st.downed = true;
-    st.downedLeft = 20.0;
-    st.downedBy = by || 'clown';
-    if (NS.modes && NS.modes.state) NS.modes.state().stats.downedCount++;
-    if (NS.voice) NS.voice.say('mj_rescue_call', { prio: 4, force: true });
-    sendPacket({ t: 'downed', downed: true, by: st.downedBy, x: host ? host.P.x : 0, z: host ? host.P.z : 0 });
-    sendPacket({ t: 'meme', lineId: 'mj_rescue_call', text: '我倒了！20秒内按E拉我一把！' });
-    syncRescueHud();
+  function setLocalHp(hp) {
+    if (Number.isFinite(hp)) NS.modes.state().hp = hp;
   }
 
-  function reviveLocal() {
-    st.downed = false;
-    st.downedLeft = 0;
-    sendPacket({ t: 'downed', downed: false, x: host ? host.P.x : 0, z: host ? host.P.z : 0 });
+  function callForHelp() {
+    NS.modes.state().stats.downedCount++;
+    if (NS.voice) NS.voice.say('mj_rescue_call', { prio: 4, force: true });
+  }
+
+  function triggerLocalDowned(by) {
+    if (st.downed || !st.isHost) return false;
+    st.downed = true;
+    st.downedLeft = 20;
+    st.rescueUntil = performance.now() + 20000;
+    st.downedBy = by || 'clown';
+    setLocalHp(0);
+    callForHelp();
+    publishState();
+    return true;
+  }
+
+  function damagePeer(id, amount, kx, kz, splash) {
+    var p = st.peers[id], now = performance.now();
+    if (!st.isHost || !st.matchId || !p || p.downed || p.invulnUntil > now) return false;
+    p.hp = Math.max(0, p.hp - (amount || 100));
+    p.invulnUntil = now + 900;
+    if (!p.hp) {
+      p.downed = true; p.rescueLeft = 20; p.rescueUntil = now + 20000;
+    }
+    sendPacket({ t: 'hurt', targetId: id, to: id, kx: kx || 0, kz: kz || 0, splash: !!splash });
+    publishState();
+    return true;
+  }
+
+  function celebrateRevive() {
     if (NS.voice) NS.voice.say('mj_rescue_ok', { prio: 3, force: true });
     if (host && host.toast) host.toast('被蜘蛛侠队友拉起来了！');
-    syncRescueHud();
+  }
+
+  function rescue(rescuer, targetId) {
+    var target = targetId === st.id ? st : st.peers[targetId];
+    if (!target || !target.downed || rescuer.downed || performance.now() >= target.rescueUntil) return false;
+    var tx = target === st ? host.P.x : target.tx, tz = target === st ? host.P.z : target.tz;
+    if (Math.hypot(tx - rescuer.tx, tz - rescuer.tz) > 2.8) return false;
+    target.downed = false; target.rescueUntil = 0;
+    if (target === st) {
+      st.downedLeft = 0;
+      setLocalHp(35);
+      NS.modes.state().invulnUntil = host.now() + 2;
+      celebrateRevive();
+    } else {
+      target.hp = 35; target.rescueLeft = 0; target.invulnUntil = performance.now() + 2000;
+    }
+    if (rescuer.id === st.id) NS.modes.onRescueDone();
+    else sendPacket({ t: 'rescued', to: rescuer.id, targetId: rescuer.id });
+    publishState();
+    return true;
   }
 
   function rescueNearest() {
-    if (!host || st.downed) return false;
-    var best = null, bd = 2.6;
-    Object.keys(st.peers).forEach(function (id) {
-      var p = st.peers[id];
-      if (!p.downed) return;
-      var d = Math.hypot(p.x - host.P.x, p.z - host.P.z);
-      if (d < bd) { bd = d; best = p; }
-    });
-    if (!best) return false;
-    best.downed = false;
-    sendPacket({ t: 'revive', targetId: best.id });
-    if (NS.modes && NS.modes.onRescueDone) NS.modes.onRescueDone();
-    if (host.toast) host.toast('你成功拉起了 ' + best.name + '！');
+    var p = nearestDownedPeer();
+    if (!p) return false;
+    if (!st.isHost) sendPacket({ t: 'rescue', targetId: p.id });
+    else rescue({ id: st.id, tx: host.P.x, tz: host.P.z, downed: st.downed }, p.id);
     return true;
   }
 
@@ -411,7 +492,7 @@
     var best = null, bd = 2.6;
     Object.keys(st.peers).forEach(function (id) {
       var p = st.peers[id];
-      if (!p.downed) return;
+      if (!p.downed || p.rescueLeft <= 0) return;
       var d = Math.hypot(p.x - host.P.x, p.z - host.P.z);
       if (d < bd) { bd = d; best = p; }
     });
@@ -424,9 +505,9 @@
     var show = st.downed;
     var txt = '';
     if (st.downed) {
-      txt = '你已被击倒！等待队友救援：' + Math.max(0, Math.ceil(st.downedLeft)) + 's';
+      txt = st.downedLeft <= 0 ? '救援时间已过，等待队友完成撤离。' : '你已被击倒！等待队友救援：' + Math.ceil(st.downedLeft) + 's';
     } else {
-      var downPeers = Object.keys(st.peers).filter(function (id) { return st.peers[id].downed; });
+      var downPeers = Object.keys(st.peers).filter(function (id) { return st.peers[id].downed && st.peers[id].rescueLeft > 0; });
       if (downPeers.length) {
         show = true;
         var p = st.peers[downPeers[0]];
@@ -439,15 +520,19 @@
   }
 
   /* ================= 友军牛奶糊脸检测 ================= */
-  function checkMilkHit(x, z) {
+  function checkMilkHit(x, z, shooterId) {
     if (!st.active || !st.ffMilk) return null;
+    if (shooterId && !st.downed && Math.hypot(host.P.x - x, host.P.z - z) < 0.55) {
+      NS.weapons.triggerMilkFace(2.6);
+      return { type: 'teammate', id: st.id };
+    }
     var ids = Object.keys(st.peers);
     for (var i = 0; i < ids.length; i++) {
       var p = st.peers[ids[i]];
-      if (p.downed) continue;
-      if (Math.hypot(p.x - x, p.z - z) < 0.55) {
-        sendPacket({ t: 'milkface', targetId: p.id });
-        if (NS.modes && NS.modes.onMilkFaceHit) NS.modes.onMilkFaceHit();
+      if (p.downed || p.id === shooterId) continue;
+      if (Math.hypot(p.tx - x, p.tz - z) < 0.55) {
+        sendPacket({ t: 'milkface', targetId: p.id, to: p.id });
+        if (!shooterId) NS.modes.onMilkFaceHit();
         return { type: 'teammate', id: p.id };
       }
     }
@@ -457,21 +542,22 @@
   /* ================= 每帧更新与 20Hz 状态同步 ================= */
   function update(dt) {
     if (!host) return;
-    if (st.downed) {
-      st.downedLeft -= dt;
-      if (st.downedLeft <= 0 && (!st.active || st.isHost || Object.keys(st.peers).length === 0)) {
-        // 检查是否还有活着的队友
-        var anyAlive = Object.keys(st.peers).some(function (id) { return !st.peers[id].downed; });
-        if (!anyAlive && host.failNow) {
-          sendPacket({ t: 'all_downed', by: st.downedBy });
-          host.failNow(st.downedBy);
-          return;
-        }
+    if (st.matchId && st.isHost && !st.failed && !NS.modes.state().finished) {
+      var now = performance.now();
+      if (st.downed) st.downedLeft = Math.max(0, (st.rescueUntil - now) / 1000);
+      var peers = Object.values(st.peers);
+      peers.forEach(function (p) {
+        if (p.downed) p.rescueLeft = Math.max(0, (p.rescueUntil - now) / 1000);
+      });
+      var everybodyDown = st.downed && peers.every(function (p) { return p.downed; });
+      var expired = st.downedLeft <= 0 || peers.some(function (p) { return p.rescueLeft <= 0; });
+      if (everybodyDown && expired) {
+        st.failed = st.downedBy || 'clown';
+        publishState();
+        host.failNow(st.failed);
       }
-      syncRescueHud();
-    } else if (st.active) {
-      syncRescueHud();
     }
+    if (st.matchId) syncRescueHud();
 
     var nowMs = performance.now();
     var mState = NS.modes && NS.modes.state ? NS.modes.state() : null;
@@ -481,9 +567,10 @@
       var p = st.peers[id];
       ensurePeerVisual(p);
       if (!p.model) return;
+      p.model.group.visible = !!st.matchId;
 
       // 如果正在电驴撤离：队友自动坐进小电驴后面挂载的购物车朝后喷奶！
-      if (mState && mState.scooterOn && W && W.scooter) {
+      if (p.role !== 'host' && mState && mState.scooterOn && W && W.scooter) {
         var idx = Object.keys(st.peers).indexOf(id);
         var scG = W.scooter.group;
         var sy = scG.rotation.y;
@@ -521,48 +608,49 @@
       }
     });
 
-    if (!st.active || !st.connected) return;
+    if (!st.matchId || !st.connected) return;
     st.syncAccum += dt;
-    if (st.syncAccum < 0.05) return; // 20Hz
+    if (st.syncAccum < 0.05) return;
     st.syncAccum = 0;
+    if (st.isHost) publishState();
+    else sendPacket({
+      t: 'cstate', x: host.P.x, z: host.P.z, yaw: host.P.yaw,
+      crouch: !!host.G.crouch, hidden: host.playerHidden(), weapon: NS.weapons.state().cur
+    });
+  }
 
-    var wState = NS.weapons && NS.weapons.state ? NS.weapons.state() : { unlocked: false, cur: 'shotgun' };
-    if (st.isHost) {
-      var players = {};
-      players[st.id || 'host'] = {
-        name: st.name, skin: st.skin, role: 'host',
-        x: host.P.x, z: host.P.z, yaw: host.P.yaw,
-        crouch: !!(host.G && host.G.crouch), downed: st.downed, rescueLeft: st.downedLeft,
-        hasGun: !!wState.unlocked, weapon: wState.cur, ride: !!(mState && mState.scooterOn)
+  function publishState() {
+    if (!st.isHost || !st.matchId || !st.connected) return;
+    var mState = NS.modes.state(), players = {};
+    players[st.id] = {
+      name: st.name, skin: st.skin, role: 'host', x: host.P.x, z: host.P.z, yaw: host.P.yaw,
+      crouch: !!host.G.crouch, downed: st.downed, rescueLeft: st.downedLeft, hp: mState.hp,
+      hasGun: mState.hasGun, weapon: NS.weapons.state().cur, ride: mState.scooterOn
+    };
+    Object.values(st.peers).forEach(function (p) {
+      players[p.id] = {
+        name: p.name, skin: p.skin, role: p.role,
+        x: p.tx, z: p.tz, yaw: p.tyaw, crouch: p.crouch, downed: p.downed,
+        rescueLeft: p.rescueLeft, hp: p.hp, hasGun: mState.hasGun, weapon: p.weapon, ride: mState.scooterOn
       };
-      Object.keys(st.peers).forEach(function (pid) {
-        var pr = st.peers[pid];
-        players[pid] = {
-          name: pr.name, skin: pr.skin, role: pr.role,
-          x: pr.tx, z: pr.tz, yaw: pr.tyaw,
-          crouch: pr.crouch, downed: pr.downed, rescueLeft: pr.rescueLeft,
-          hasGun: pr.hasGun, weapon: pr.weapon, ride: pr.ride
-        };
-      });
-      var npcs = (NS.npc && NS.npc.list ? NS.npc.list() : []).map(function (a) {
-        return { id: a.id, x: a.x, z: a.z, yaw: a.yaw, pose: a.pose, active: a.active, visible: a.visible, slime: a.slime || 0 };
-      });
-      sendPacket({
-        t: 'state',
-        players: players,
-        npcs: npcs,
-        modes: NS.modes && NS.modes.snapshot ? NS.modes.snapshot() : null,
-        door: W && W.frontDoor ? { open: W.frontDoor.open, locked: W.frontDoor.locked } : null
-      });
-    } else {
-      sendPacket({
-        t: 'cstate',
-        name: st.name, skin: st.skin,
-        x: host.P.x, z: host.P.z, yaw: host.P.yaw,
-        crouch: !!(host.G && host.G.crouch), downed: st.downed, rescueLeft: st.downedLeft,
-        hasGun: !!wState.unlocked, weapon: wState.cur, ride: !!(mState && mState.scooterOn)
-      });
-    }
+    });
+    var npcs = NS.npc.list().map(function (a) {
+      return { id: a.id, x: a.x, z: a.z, yaw: a.yaw, pose: a.pose, active: a.active, visible: a.visible, slime: a.slime || 0 };
+    });
+    sendPacket({
+      t: 'state', mode: st.matchMode, ffMilk: st.ffMilk, minute: host.G.min,
+      players: players, npcs: npcs, modes: NS.modes.snapshot(), domain: NS.market.domainSnapshot(), failed: st.failed
+    });
+  }
+
+  function resetMatch() {
+    st.downed = false; st.downedLeft = 0; st.downedBy = ''; st.rescueUntil = 0;
+    st.failed = false; st.syncAccum = 0;
+    Object.values(st.peers).forEach(function (p) {
+      p.hp = 100; p.downed = false; p.hidden = false; p.invulnUntil = 0;
+      p.rescueLeft = p.rescueUntil = p.fireAt = 0;
+    });
+    syncRescueHud();
   }
 
   /* ================= 联机大厅 UI 绑定 ================= */
@@ -580,9 +668,13 @@
     if (!box) return;
     var list = [{ id: st.id || 'local', name: st.name + ' (我)', skin: st.skin, role: st.isHost ? 'host' : 'client' }];
     Object.keys(st.peers).forEach(function (id) { list.push(st.peers[id]); });
-    box.innerHTML = list.map(function (p) {
-      return '<span class="peer-chip">' + (p.role === 'host' ? '👑 ' : '🕷️ ') + p.name + ' [' + p.skin + ']</span>';
-    }).join('');
+    box.replaceChildren();
+    list.forEach(function (p) {
+      var chip = document.createElement('span');
+      chip.className = 'peer-chip';
+      chip.textContent = (p.role === 'host' ? '👑 ' : '🕷️ ') + p.name + ' [' + p.skin + ']';
+      box.appendChild(chip);
+    });
   }
 
   function bindLobbyUI() {
@@ -615,15 +707,18 @@
     startMatch: function (gameMode) {
       readLobbyInputs();
       if (st.active && st.connected && st.isHost) {
+        st.matchId = st.id + '-' + Date.now() + '-' + (++matchSequence);
+        st.matchMode = gameMode;
+        resetMatch();
         sendPacket({ t: 'start_match', mode: gameMode, ffMilk: st.ffMilk });
+        publishState();
       }
     },
-    sendFire: function (weaponId, ox, oz, rays) {
-      if (st.active && st.connected) sendPacket({ t: 'fire', weapon: weaponId, ox: ox, oz: oz, rays: rays });
+    sendMelee: function (dx, dz) {
+      if (st.matchId) sendPacket({ t: 'melee', dx: dx, dz: dz });
     },
     sendEvent: function (ev, data) {
-      if (!st.active || !st.connected) return;
-      if (ev === 'weapon:fire' && data) sendPacket({ t: 'fire', weapon: data.weapon, rays: data.rays });
+      if (st.matchId && ev === 'weapon:fire' && data) sendPacket({ t: 'fire', weapon: data.weapon, rays: data.rays });
     },
     sendMeme: function (lineId, text) {
       if (st.active && st.connected) sendPacket({ t: 'meme', lineId: lineId, text: text });
@@ -633,7 +728,11 @@
     },
     checkMilkHit: checkMilkHit,
     triggerLocalDowned: triggerLocalDowned,
-    reviveLocal: reviveLocal,
+    creditHit: function (id, hit, sausage) {
+      sendPacket({ t: 'hit_credit', to: id, targetId: id, hitType: hit.type, label: hit.label, sausage: sausage });
+    },
+    damagePeer: damagePeer,
+    publishState: publishState,
     rescueNearest: rescueNearest,
     nearestDownedPeer: nearestDownedPeer,
     playersListForAI: function () {
@@ -647,12 +746,19 @@
       }];
       Object.keys(st.peers).forEach(function (id) {
         var p = st.peers[id];
-        arr.push({ id: id, x: p.x, z: p.z, hidden: false, crouch: p.crouch, flashOn: true, downed: p.downed });
+        arr.push({ id: id, x: p.tx, z: p.tz, hidden: p.hidden, crouch: p.crouch, flashOn: true, downed: p.downed });
       });
       return arr;
     },
     isActive: function () { return st.active && st.connected; },
-    isHost: function () { return !st.active || !st.connected || st.isHost; },
+    isHost: function () { return !st.active || st.isHost; },
+    inMatch: function () { return !!st.matchId; },
+    isGuestMatch: isGuestMatch,
+    waitingForHost: function () {
+      if (!st.opening && (!st.active || (st.isHost && st.connected))) return false;
+      setLobbyStatus(st.opening || st.isHost ? '正在开启联机房间…' : '等待房主开局。');
+      return true;
+    },
     isDowned: function () { return st.downed; },
     peerCount: function () { return Object.keys(st.peers).length; },
     players: function () {
@@ -663,9 +769,6 @@
     localName: function () { return st.name || 'MJ'; },
     ffEnabled: function () { return st.ffMilk; },
     refreshNetInfo: refreshNetInfo,
-    reset: function () {
-      st.downed = false; st.downedLeft = 0; st.downedBy = '';
-      syncRescueHud();
-    }
+    reset: resetMatch
   };
 })();

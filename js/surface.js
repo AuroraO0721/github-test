@@ -11,6 +11,19 @@
 
   /* r128 的 Lambert 是逐顶点光照，大平面会严重失真；
      统一改用逐像素的 Phong（关掉高光），效果等同漫反射 */
+  // These models own their geometry and materials. Texture caches retain their maps.
+  NS.disposeModel = function (root) {
+    root.userData.disposed = true;
+    if (root.parent) root.parent.remove(root);
+    var geometries = new Set(), materials = new Set();
+    root.traverse(function (obj) {
+      if (obj.geometry && obj.isMesh) geometries.add(obj.geometry);
+      if (obj.material) [].concat(obj.material).forEach(function (mat) { materials.add(mat); });
+    });
+    geometries.forEach(function (geo) { geo.dispose(); });
+    materials.forEach(function (mat) { mat.dispose(); });
+  };
+
   NS.lam = function (p) {
     p = p || {};
     p.specular = 0x000000; p.shininess = 0;

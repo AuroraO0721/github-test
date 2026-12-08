@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -198,14 +199,6 @@ func main() {
 	}
 	app.smokeTest = smokeTest
 
-	srv, err := startLocalServer()
-	if err != nil {
-		showMsgBox("启动失败", "无法启动本地资源服务："+err.Error(), mbOK|mbIconWarning)
-		os.Exit(1)
-	}
-	app.server = srv
-	defer srv.Close()
-
 	smokeLogPath := os.Getenv("NS_SMOKE_LOG")
 	writeSmokeLog := func(line string) {
 		if smokeLogPath == "" {
@@ -218,15 +211,26 @@ func main() {
 		}
 	}
 
+	var onHit func(string, int)
+	if smokeTest {
+		onHit = func(rel string, status int) {
+			writeSmokeLog(fmt.Sprintf("REQ %d %s", status, rel))
+		}
+	}
+	srv, err := startLocalServer(onHit)
+	if err != nil {
+		showMsgBox("启动失败", "无法启动本地资源服务："+err.Error(), mbOK|mbIconWarning)
+		os.Exit(1)
+	}
+	app.server = srv
+	defer srv.Close()
+
 	if smokeTest {
 		if err := runSmokeHTTPCheck(srv.baseURL); err != nil {
 			writeSmokeLog("HTTP_FAIL: " + err.Error())
 			os.Exit(2)
 		}
 		writeSmokeLog("HTTP_OK: " + srv.baseURL)
-		srv.onHit = func(rel string, status int) {
-			writeSmokeLog(fmt.Sprintf("REQ %d %s", status, rel))
-		}
 	}
 
 	hwnd, err := createMainWindow(!smokeTest)
@@ -245,7 +249,7 @@ func main() {
 			if smokeTest {
 				writeSmokeLog("WV2_READY: controller+webview initialized")
 				go func() {
-					time.Sleep(10 * time.Second)
+					time.Sleep(25 * time.Second)
 					writeSmokeLog("SMOKE_TIMEOUT")
 					_, _, _ = procPostMessageW.Call(hwnd, wmAppQuit, 4, 0)
 				}()
@@ -302,7 +306,8 @@ func main() {
         D.startHunt(true);
         D.execute();
         for (var j = 0; j < 45; j++) D.update(0.05);
-        tests.dieOk = D.G.over && document.getElementById('dead').style.display === 'flex' && !document.body.classList.contains('tired');
+        var failureShown = document.getElementById('dead').style.display === 'flex' || (NS.failShow && NS.failShow.active());
+        tests.dieOk = D.G.over && failureShown && !document.body.classList.contains('tired');
         A.radioOff();
       }
     } catch (ex) {
@@ -336,7 +341,12 @@ func main() {
 		onMessage: func(msg string) {
 			if smokeTest && strings.HasPrefix(msg, "SMOKE_REPORT:") {
 				writeSmokeLog(msg)
-				_, _, _ = procPostMessageW.Call(hwnd, wmAppQuit, 0, 0)
+				code := uintptr(0)
+				if err := checkSmokeReport(strings.TrimPrefix(msg, "SMOKE_REPORT:")); err != nil {
+					writeSmokeLog("SMOKE_FAIL: " + err.Error())
+					code = 6
+				}
+				_, _, _ = procPostMessageW.Call(hwnd, wmAppQuit, code, 0)
 				return
 			}
 			switch msg {
@@ -393,6 +403,32 @@ func main() {
 	if exitCode != 0 {
 		os.Exit(exitCode)
 	}
+}
+
+func checkSmokeReport(raw string) error {
+	var report struct {
+		IsExe, DesktopClass, HasThree, HasDebug bool
+		CanvasW, CanvasH, ExitButtons           int
+		GraphBad, Caught                        []string
+		ErrText                                 string
+		Tests                                   map[string]bool
+	}
+	if err := json.Unmarshal([]byte(raw), &report); err != nil {
+		return err
+	}
+	if !report.IsExe || !report.DesktopClass || !report.HasThree || !report.HasDebug ||
+		report.CanvasW <= 0 || report.CanvasH <= 0 || report.ExitButtons <= 0 {
+		return fmt.Errorf("desktop rendering did not initialize")
+	}
+	if report.ErrText != "" || len(report.Caught) != 0 || len(report.GraphBad) != 0 {
+		return fmt.Errorf("page errors=%q, JS exceptions=%v, blocked paths=%v", report.ErrText, report.Caught, report.GraphBad)
+	}
+	for _, name := range []string{"diffOk", "hideOk", "huntStarted", "huntEnded", "cpOk", "dieOk"} {
+		if !report.Tests[name] {
+			return fmt.Errorf("check failed: %s", name)
+		}
+	}
+	return nil
 }
 
 func runSmokeHTTPCheck(baseURL string) error {

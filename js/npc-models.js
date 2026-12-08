@@ -1294,21 +1294,6 @@
     });
   }
 
-  /* ==================== 无面的人：直接包一层 NS.makeHunter(2.2) ==================== */
-  function buildFaceless() {
-    var h = NS.makeHunter(2.2);
-    return {
-      group: h.group, height: 2.2, radius: 0.42, placeholder: false,
-      parts: { head: h.head, torso: h.torso, armL: h.armL, armR: h.armR, legL: h.legL, legR: h.legR },
-      animate: function (dt, st) {
-        st = st || {};
-        dt = clamp(dt || 0, 0, 0.05);
-        if ((st.speed || 0) > 0.05) NS.walkHuman(h, dt, st.speed);
-        else NS.idleHuman(h, dt);
-      }
-    };
-  }
-
   /* ==================== MJ 蜘蛛侠（玩家联机外观：不同配色头套 + 67超市围裙 + 可持枪） ==================== */
   var PLAYER_SKINS = {
     classic:        { name: '经典红蓝 MJ',       suit: 0xb8241e, accent: 0x1a3d7a, apron: 0xf4c430, eye: 0xf4f6f8 },
@@ -1420,7 +1405,6 @@
     clown: function () { return buildClown(); },
     antman: function () { return buildAntman(); },
     dario: function () { return buildDario(); },
-    faceless: function () { return buildFaceless(); },
     player: function (skin) { return buildPlayer(skin); },
     skins: PLAYER_SKINS
   };

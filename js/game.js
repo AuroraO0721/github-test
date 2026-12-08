@@ -51,6 +51,7 @@
     var psx = SET.qual === 'psx', scale = psx ? Math.min(1, 480 / h) : 1;
     renderer.setPixelRatio(psx ? 1 : Math.min(window.devicePixelRatio || 1, SET.qual === 'high' ? 2 : 1.25));
     renderer.setSize(Math.round(w * scale), Math.round(h * scale), false);
+    cctvRenderedAt = -Infinity;
     canvas.classList.toggle('psx', psx);
     fxT = 0;
     camera.aspect = w / h; camera.updateProjectionMatrix();
@@ -1448,6 +1449,7 @@
   // 原版 4 具恐怖假人已按精简方案移除
 
   function countMannequin(m) {
+    if (!m) return;
     A.click();
     if (m.fifth) {
       if (!G.fifthCounted) {
@@ -1476,8 +1478,7 @@
     G.fifth = addMannequin([s], false, true);
     G.fifth.born = G.t;
     if (G.countStarted) killWhLight();
-    var fourth = MANN[3].h.group.position;
-    A.joint(0.55, panOf(fourth.x, fourth.z));
+    A.joint(0.55, panOf(s[0], s[1]));
   }
   function killWhLight() {
     var bi = -1, bd = 0;
@@ -1960,7 +1961,6 @@
   function updatePlayer(dt) {
     var ms = NS.modes && NS.modes.state ? NS.modes.state() : null;
     if (ms && ms.scooterOn) {
-      var sySc = W.scooter ? W.scooter.group.rotation.y : 0;
       camera.position.set(P.x, 1.38, P.z);
       camera.rotation.set(P.pitch, P.yaw, 0);
       camera.updateMatrixWorld();
@@ -2193,7 +2193,7 @@
   }
   var lastPrompt = '';
   function updateInteract(dt) {
-    var free = !G.hide && !G.cctvOpen && !G.phoneOpen && !G.rulesOpen && !G.receiptOpen && !G.noteOpen && !(G.hunt && G.hunt.exec);
+    var free = !(NS.net && NS.net.isDowned()) && !(NS.modes && NS.modes.panelOpen()) && !G.hide && !G.cctvOpen && !G.phoneOpen && !G.rulesOpen && !G.receiptOpen && !G.noteOpen && !(G.hunt && G.hunt.exec);
     var cur = free ? findTarget('E') : null, curF = free ? findTarget('F') : null,
       curG = free ? findTarget('G') : null, curX = free ? findTarget('X') : null;
     var txt = '';
@@ -2318,6 +2318,7 @@
       mop.rotation.x = 0.5;
     }
     // 六点前离店会被送回门内。
+    if (NS.modes && NS.modes.state().doorKicked) return;
     if (!G.over && P.z > 6.95 && G.min < 360) {
       violate(S.incident.earlyExit);
       P.x = 0; P.z = 4.4; G.doorOpen = false; A.door(); A.thud();
@@ -3105,6 +3106,7 @@
     var H = G.hunt; if (!H) return;
     if (H.exec) { updateExec(H, dt); return; }
     if (H.tattle) { updateTattle(H, dt); return; }        // 告老师暂退：统一仲裁，不走下面的视线检测
+    if (G.t < (H.stunUntil || 0)) { hIdle(H, dt); return; }
     H.t += dt;
     var pos = H.h.group.position, d = Math.hypot(pos.x - P.x, pos.z - P.z);
     var h = G.hide;
@@ -3273,10 +3275,9 @@
   }
   /* NPC 框架抓住玩家：多人联机进入 20s 倒地救援，单人直接触发失败演出 */
   function caughtByNPC(id) {
-    if (G.over || (G.hunt && G.hunt.exec) || G.caughtBy || G.noCatch) return false;                      // G.noCatch：自动化验证时关掉「被抓」
-    if (NS.net && NS.net.isActive && NS.net.isActive() && NS.net.peerCount() > 0 && !NS.net.isDowned()) {
-      NS.net.triggerLocalDowned(id);
-      return true;
+    if (G.over || (NS.modes && NS.modes.panelOpen()) || (G.hunt && G.hunt.exec) || G.caughtBy || G.noCatch) return false;                      // G.noCatch：自动化验证时关掉「被抓」
+    if (NS.net && NS.net.inMatch() && NS.net.peerCount() > 0) {
+      return NS.net.isHost() && NS.net.triggerLocalDowned(id);
     }
     G.caughtBy = { id: id };
     closePanels(true);
@@ -3305,7 +3306,7 @@
   /* ================= 检查点：每个整点存一次，被抓后从最近一次重来 ================= */
   function snapshot() {
     return {
-      v: 3, timeline: 2, t: G.t, min: G.min, si: G.si, notice: G.notice, violations: G.violations.slice(),
+      v: 4, modeName: selectedMode, timeline: 2, t: G.t, min: G.min, si: G.si, notice: G.notice, violations: G.violations.slice(),
       routineDone: G.routineDone, sales: G.sales, notesRead: G.notesRead, noteSeen: G.noteSeen.slice(), flags: JSON.parse(JSON.stringify(G.flags)),
       rearState: G.rearState, carrying: G.carrying, hasMop: G.hasMop, lightsOff: G.lightsOff,
       restLight: G.restLight, doorOpen: G.doorOpen, flashOn: G.flashOn,
@@ -3330,11 +3331,14 @@
       rocket: NS.Rocket ? NS.Rocket.snapshot() : null,      // 辣条库存 / 关系 / 首遇 / 已领取 / 已损坏 / 冷却与关键状态
       mktDoors: MKT_DOORS.map(function (d) { return { open: d.open, locked: !!d.locked }; }),
       npc: NS.npc ? NS.npc.snapshot() : null,
-      market: NS.market ? NS.market.snapshot() : null
+      market: NS.market ? NS.market.snapshot() : null,
+      mode: NS.modes ? NS.modes.save() : null,
+      weapons: NS.weapons ? NS.weapons.save() : null
     };
   }
   function takeCheckpoint() {
-    if (G.over || G.hunt || G.hide || G.cust || G.it || G.rain || G.outside || G.wander || G.blackout || G.invHunt ||
+    if ((NS.net && NS.net.inMatch()) || (NS.modes && (NS.modes.state().scooterOn || NS.modes.state().finished)) ||
+      G.over || G.hunt || G.hide || G.cust || G.it || G.rain || G.outside || G.wander || G.blackout || G.invHunt ||
       G.arrival || peek || G.cctvOpen || G.typingUntil > G.t || G.stockFall !== undefined ||
       G.t < (G.emptyDoorUntil || 0) || G.microState === 2 || CS.on) return false;
     G.cp = snapshot();
@@ -3346,6 +3350,8 @@
       !Array.isArray(c.msgs) || !Array.isArray(c.mann) || !Array.isArray(c.violations)) throw new Error('检查点数据不完整');
     c = JSON.parse(JSON.stringify(c));
     closePanels(true);
+    if (NS.modes) NS.modes.reset();
+    pauseGame(false);
     if (NS.failShow) NS.failShow.stop();
     if (NS.voice) NS.voice.stopAll();
     if (G.hide) leaveHide();
@@ -3397,6 +3403,8 @@
     tasks.length = 0; c.tasks.forEach(function (t) { tasks.push(Object.assign({}, t)); });
     msgs.length = 0; c.msgs.forEach(function (m) { msgs.push(Object.assign({}, m)); });
     P.x = c.P.x; P.z = c.P.z; P.yaw = c.P.yaw; P.pitch = c.P.pitch;
+    P.y = EYE; P.step = 0;
+    camera.fov = 72; camera.updateProjectionMatrix();
     W.backDoor.open = c.W.backDoor; W.wcDoor.open = c.W.wcDoor; W.stallDoor.open = c.W.stallDoor;
     W.wcDoor.pivot.visible = W.stallDoor.pivot.visible = true;
     W.lockers.forEach(function (d, i) { d.open = !!(c.W.lockers && c.W.lockers[i]); d.pivot.visible = true; });
@@ -3433,7 +3441,7 @@
     }
     W.radioDial.color.setHex(0x1a1a1a);
     if (c.W.radio) { A.radioOn(c.cold ? 'eerie' : 'mellow'); W.radioDial.color.setHex(0xff5533); }
-    G.dread = Math.max(dreadFloor(), 45); G.dreadStage = 0;      // 重来时恶意度回落到 45，足够让你再紧张一次
+    G.dread = c.mode && c.mode.active ? Math.max(dreadFloor(), 45) : 0; G.dreadStage = 0;      // 重来时恶意度回落到 45，足够让你再紧张一次
     if (NS.Rocket) NS.Rocket.restore(c.rocket);           // 旧存档没有 rocket 字段时用默认值；库存、拾取、破坏与冷却一起回到快照
     if (NS.npc) NS.npc.restore(c.npc);
     if (NS.market) NS.market.restore(c.market);
@@ -3441,6 +3449,11 @@
       var s = c.mktDoors && c.mktDoors[i];
       d.open = !!(s && s.open); d.locked = !!(s && s.locked); d.a = d.open ? 1 : 0; d.until = 0;
     });
+    if (c.mode && c.mode.active && NS.modes) {
+      selectedMode = c.mode.mode;
+      NS.modes.restore(c.mode);
+      if (NS.weapons) NS.weapons.restore(c.weapons);
+    }
     G.cp = c; G.cpNext = (Math.floor(G.min / 60) + 1) * 60;
     TIMERS.length = 0;
     updateDoors(1); updateLights(0); updatePlayer(0); paintClock();
@@ -3472,52 +3485,67 @@
       if (ev === 'npc:drop_snack' && NS.Rocket && NS.Rocket.giveSnacks) NS.Rocket.giveSnacks(1, '轰飞鸭鸭');
     },
     caught: caughtByNPC,
-    keys: keys,
+    getKeys: function () { return keys; },
+    checkpoint: takeCheckpoint,
+    lock: lock,
     toast: function (txt) { toast(txt); },
     playersList: function () { return NS.net && NS.net.playersListForAI ? NS.net.playersListForAI() : null; },
-    damageTarget: function (targetId, by) {
-      if (targetId === 'mj') return caughtByNPC(by);
-      if (NS.net && NS.net.isHost && NS.net.isHost()) {
-        // 房主通知客户端进入倒地（或由客户端本地同步判定）
-        return true;
+    damageTarget: function (targetId, by, amount, kx, kz, splash) {
+      if (NS.modes && NS.modes.panelOpen()) return false;
+      if (targetId !== 'mj') return NS.net && NS.net.damagePeer(targetId, amount, kx, kz, splash);
+      if (amount && NS.modes && NS.modes.isActive()) {
+        var applied = NS.modes.damagePlayer(amount, by, splash);
+        if (applied && (kx || kz)) rocketHost.applyKnockback(kx, kz);
+        return applied;
       }
-      return false;
+      return caughtByNPC(by);
     },
     applyKnockback: function (kx, kz) { G.knockVx = (G.knockVx || 0) + kx; G.knockVz = (G.knockVz || 0) + kz; },
     flickerLights: function (sec) { flicker(sec || 4); },
     startGuardAssist: function () { if (!G.hunt) startHunt(false); },
     endHunt: endHunt,
-    resetPlayerPos: function () { P.x = -0.5; P.z = 4.6; P.yaw = 0; P.pitch = 0; },
     setSpeed: function (s) { SPEED = s; },
     healSelf: function () {
       G.stam = 1; G.exhausted = false;
       if (NS.modes && NS.modes.healPlayer) NS.modes.healPlayer(50);
-      if (NS.net && NS.net.isDowned && NS.net.isDowned()) NS.net.reviveLocal();
     },
     failNow: function (by) {
       G.caughtBy = { id: by || 'clown' };
       die();
     },
-    startFromNet: function (modeName) {
-      $('start').style.display = 'none';
-      A.init(); A.resume(); A.setDread(0);
-      G.started = true;
-      $('hud').style.opacity = 1;
-      P.yaw = Math.atan2(-4, -4.1); P.pitch = -0.045;
-      if (NS.modes) NS.modes.start(modeName || selectedMode);
-      G.cp = snapshot();
+    applyNetClock: function (minute) {
+      if (!Number.isFinite(minute)) return;
+      var changed = Math.floor(minute) !== Math.floor(G.min);
+      G.min = minute;
+      if (changed) paintClock();
+    },
+    startFromNet: function (modeName, guest) {
+      startFreshRun(modeName, guest);
+      A.init(); A.resume();
       lock();
     },
+    returnToLobby: function (message) {
+      applyCheckpoint(freshRun);
+      G.started = false; G.cp = null;
+      $('hud').style.opacity = 0;
+      $('start').style.display = '';
+      if ($('lan-status')) $('lan-status').textContent = message;
+      if (document.pointerLockElement) document.exitPointerLock();
+    },
     onWeaponHit: function (hit) {
+      if (NS.net && NS.net.isGuestMatch()) return null;
+      function reachable(x, z) {
+        return hit.fromX === undefined || clearWalk(hit.fromX, hit.fromZ, x, z, 0.01, false, 0.1);
+      }
       if (NS.market && NS.market.domainOn && NS.market.domainOn() && NS.market.foodPos) {
         var fp = NS.market.foodPos();
-        if (Math.hypot(hit.x - fp[0], hit.z - fp[1]) < 0.9) {
+        if (Math.hypot(hit.x - fp[0], hit.z - fp[1]) < 0.9 && reachable(fp[0], fp[1])) {
           NS.market.damageBowl(hit.damage || 20);
           return { type: 'bowl', label: '轰拌面!' };
         }
       }
       if (NS.net && NS.net.checkMilkHit && hit.slime > 0 && !hit.melee) {
-        var ff = NS.net.checkMilkHit(hit.x, hit.z);
+        var ff = NS.net.checkMilkHit(hit.x, hit.z, hit.remotePlayer);
         if (ff) return ff;
       }
       if (NS.npc && NS.npc.list) {
@@ -3525,7 +3553,7 @@
         for (var i = 0; i < list.length; i++) {
           var a = list[i];
           if (!a.active || !a.visible) continue;
-          if (Math.hypot(a.x - hit.x, a.z - hit.z) <= (hit.radius || 0.72)) {
+          if (Math.hypot(a.x - hit.x, a.z - hit.z) <= (hit.radius || 0.72) && reachable(a.x, a.z)) {
             if (NS.modes && NS.modes.onWeaponHitEnemy) return NS.modes.onWeaponHitEnemy(a.id, hit);
             NS.npc.hitAgent(a, hit);
             return { type: 'enemy', id: a.id };
@@ -3534,8 +3562,8 @@
       }
       if (G.hunt && G.hunt.h && G.hunt.h.group) {
         var hp = G.hunt.h.group.position;
-        if (Math.hypot(hp.x - hit.x, hp.z - hit.z) <= (hit.radius || 0.75)) {
-          G.hunt.tattle = { until: G.t + 3.5, left: true };
+        if (Math.hypot(hp.x - hit.x, hp.z - hit.z) <= (hit.radius || 0.75) && reachable(hp.x, hp.z)) {
+          G.hunt.stunUntil = G.t + 3.5;
           toast('王警卫被白奶轰退！');
           return { type: 'guard' };
         }
@@ -3577,7 +3605,7 @@
       }
     }
     var prev = Math.floor(G.min);
-    if (!stuck) {
+    if (!stuck && !(NS.net && NS.net.isGuestMatch())) {
       G.min += dt / SEC;
       if (gate && G.min > gate.at) G.min = gate.at;     // 不让时间一帧跨过节点、把 06:00 的事件放出去
     }
@@ -3589,7 +3617,7 @@
     }
     if (!G.keysFaded && G.t > 20) { G.keysFaded = true; refreshKeys(); }
     while (G.si < SCRIPT.length && SCRIPT[G.si][0] <= G.min) { SCRIPT[G.si][1](); G.si++; if (G.over) return; }
-    checks();
+    if (!NS.net || !NS.net.isGuestMatch()) checks();
     if (G.min >= G.cpNext) takeCheckpoint();
     updateStoreDetails();
     updatePlayer(dt);
@@ -3616,6 +3644,11 @@
   }
 
   function render() {
+    var overview = G.cctvOpen && !G.cctvChannel;
+    var now = performance.now();
+    // 四路总览沿用上次提交的画面，选中单路即时重绘。
+    if (overview && now - cctvRenderedAt < 100) return;
+    cctvRenderedAt = overview ? now : -Infinity;
     renderer.getSize(renderSize);
     var w = renderSize.x, h = renderSize.y;
     if (G.cctvOpen) {
@@ -3646,7 +3679,7 @@
     }
   }
 
-  var renderSize = new THREE.Vector2();
+  var renderSize = new THREE.Vector2(), cctvRenderedAt = -Infinity;
   var last = performance.now(), SPEED = 1, menuT = 0;
   var steadyMenu = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   function updateMenu(dt) {
@@ -3661,7 +3694,10 @@
     vClock += raw;
     if (CS.on) { updateCutscene(raw); if (NS.voice) NS.voice.update(raw); }
     else if (!G.started) updateMenu(raw);
-    else if (!G.paused && !G.over) update(raw * SPEED);
+    else if (G.over || (NS.modes && NS.modes.state().finished)) {
+      if (NS.net) NS.net.update(raw);
+    } else if (!G.paused) update(raw * SPEED);
+    else if (NS.net && NS.net.inMatch()) NS.net.update(raw);
     W.updateWeather(steadyMenu && !G.started ? 0 : raw, !powerOut() && !G.lightsOff);
     if (NS.opening && NS.opening.active()) NS.opening.update(raw);
     if (NS.failShow && NS.failShow.active()) { NS.failShow.update(raw); if (G.over && NS.voice) NS.voice.update(raw); }
@@ -3686,6 +3722,7 @@
       return;
     }
     if (!G.started || G.over) return;
+    if (NS.modes && NS.modes.panelOpen() && code === 'Escape') return;
     if (code === 'F11') {
       if (window.NS_DESKTOP && window.NS_DESKTOP.toggleFullscreen) {
         window.NS_DESKTOP.toggleFullscreen();
@@ -3703,7 +3740,8 @@
       if (document.pointerLockElement !== canvas && performance.now() - unlockT > 120 && !closePanels(false)) pauseGame(!G.paused);
       return;
     }
-    if (G.paused || (G.hunt && G.hunt.exec)) return;
+    if (G.paused || (NS.modes && NS.modes.panelOpen()) || (G.hunt && G.hunt.exec)) return;
+    if (NS.net && NS.net.isDowned()) return;
     if (code === 'KeyT') {
       G.flashOn = !G.flashOn; A.click();
       if (!G.flashOn) peekMsg('fl');
@@ -3848,6 +3886,7 @@
     if (locked) { hadLock = true; lockT = performance.now(); lastMX = lastMY = 0; pauseGame(false); return; }
     unlockT = performance.now();
     dragging = false; keys = {}; lastMX = null; lastMY = null;
+    if (NS.modes && NS.modes.panelOpen()) return;
     if (closePanels(false)) return;
     if (hadLock && G.started && !G.over && !CS.on) pauseGame(true);
   });
@@ -3870,7 +3909,9 @@
     try {
       var raw = cpParam === '1' ? sessionStorage.getItem(CP_KEY) : cpParam;
       if (!raw) throw new Error('这个标签页没有可恢复的检查点');
-      applyCheckpoint(JSON.parse(raw));
+      var saved = JSON.parse(raw);
+      if (saved && saved.mode && saved.mode.active) applyCheckpoint(saved);
+      else startFreshRun(saved && saved.modeName || selectedMode, false);
       sub(cpClock(G.min) + '，从这里继续。', false, 3000);
       return true;
     } catch (e) {
@@ -3892,6 +3933,7 @@
     skinSel.addEventListener('change', function () { NS.playerSkins.set(skinSel.value); });
   }
   $('gobtn').addEventListener('click', function () {
+    if (NS.net && NS.net.waitingForHost()) return;
     A.init(); A.resume(); A.setDread(0);
     if (NS.voice) NS.voice.preload();
     $('start').style.display = 'none';
@@ -3900,26 +3942,52 @@
     window.focus(); lock();
     if (APP) { try { document.documentElement.requestFullscreen(); } catch (e) { } }
     if (!restoreSavedRun()) {
-      if (NS.net) NS.net.startMatch(selectedMode);
       cutscene(NS.opening && NS.opening.steps ? NS.opening.steps(INTRO) : INTRO, function () {
         emit('shift:start', {});
         P.yaw = Math.atan2(-4, -4.1); P.pitch = -0.045;
         $('hud').style.opacity = 1;
         if (NS.modes) NS.modes.start(selectedMode);
+        if (NS.net) NS.net.startMatch(selectedMode);
         G.cp = snapshot();
       });
     }
   });
-  function restartShift() { location.assign(location.href.split(/[?#]/)[0] + location.hash); }
+  var freshRun = snapshot();
+  function startFreshRun(modeName, guest) {
+    selectedMode = modeName === 'endless' ? 'endless' : 'story';
+    applyCheckpoint(freshRun);
+    P.yaw = Math.atan2(-4, -4.1); P.pitch = -0.045;
+    if (!guest && NS.modes) NS.modes.start(selectedMode);
+    G.cp = snapshot();
+  }
+  function restartShift() {
+    if (NS.net && NS.net.inMatch()) {
+      NS.net.leaveRoom();
+      rocketHost.returnToLobby('单人模式（未开启联机）');
+      return;
+    }
+    location.assign(location.href.split(/[?#]/)[0] + location.hash);
+  }
   $('againbtn').addEventListener('click', restartShift);
   var awReplay = $('awards-replay'), awMenu = $('awards-menu');
   if (awReplay) awReplay.addEventListener('click', function () {
-    $('awards').classList.remove('show');
-    if (NS.modes) NS.modes.start(selectedMode);
-    lock();
+    replayShift();
   });
   if (awMenu) awMenu.addEventListener('click', restartShift);
+  function replayShift() {
+    if (NS.net && NS.net.isGuestMatch()) {
+      var waiting = '等待房主开始新一局。';
+      $('awards-sub').textContent = waiting;
+      $('dead-time').textContent = waiting;
+      sub(waiting, false, 3000);
+      return;
+    }
+    startFreshRun(selectedMode, false);
+    if (NS.net) NS.net.startMatch(selectedMode);
+    lock();
+  }
   function retryFromCheckpoint() {
+    if (NS.net && NS.net.inMatch()) { replayShift(); return; }
     if (!G.cp) { restartShift(); return; }
     try {
       sessionStorage.setItem(CP_KEY, JSON.stringify(G.cp));
@@ -3998,7 +4066,7 @@
     if (/[?&]fifth=1/.test(location.search)) spawnFifth();
     var fa = /[?&]fifthat=([-\d.,]+)/.exec(location.search);   // 调试：把第五具直接钉在某个位置
     if (fa) { var fv = fa[1].split(',').map(Number); G.fifth = addMannequin([fv], false, true); G.fifth.born = G.t; }
-    if (/[?&]count=1/.test(location.search)) { addTask('count', '清点仓库的假人（0 / 4）'); schedule(0.8, function () { countMannequin(MANN[0]); }); }
+    if (MANN.length && /[?&]count=1/.test(location.search)) { addTask('count', '清点仓库的假人（0 / 4）'); schedule(0.8, function () { countMannequin(MANN[0]); }); }
     var dfp = /[?&]diff=(easy|normal|hard)/.exec(location.search);
     if (dfp) setDiff(dfp[1]);
     if (/[?&]hunt=1/.test(location.search)) startHunt();

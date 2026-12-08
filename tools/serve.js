@@ -22,8 +22,16 @@ var MIME = {
   '.json': 'application/json; charset=utf-8'
 };
 
-var hosting = false;
-var rooms = new Map();
+var MAX_MESSAGE = 64 * 1024;
+var peers = new Map();
+var roomHost = null;
+var lanServer = null;
+var lanAddress = '';
+var roomOpening = null;
+var roomGeneration = 0;
+var hostOnly = new Set(['start_match', 'state', 'hurt', 'rescued', 'hit_credit']);
+var guestOnly = new Set(['cstate', 'interact', 'rescue', 'melee']);
+var shared = new Set(['fire', 'meme', 'milkface']);
 var seq = 0;
 
 function detectLanIPs() {
@@ -51,7 +59,6 @@ function detectLanIPs() {
 function writeJSON(res, code, obj) {
   res.writeHead(code, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
     'Cache-Control': 'no-store'
   });
   res.end(JSON.stringify(obj));
@@ -70,91 +77,132 @@ function sendWS(socket, str) {
     hdr = Buffer.alloc(10);
     hdr[0] = 0x81; hdr[1] = 127; hdr.writeBigUInt64BE(BigInt(len), 2);
   }
-  try { socket.write(Buffer.concat([hdr, payload])); } catch (e) {}
+  writeSocket(socket, Buffer.concat([hdr, payload]));
 }
 
 function sendControl(socket, op, buf) {
   if (!socket || socket.destroyed) return;
   var b = buf ? buf.slice(0, 125) : Buffer.alloc(0);
   var hdr = Buffer.from([0x80 | (op & 0x0f), b.length]);
-  try { socket.write(Buffer.concat([hdr, b])); } catch (e) {}
+  writeSocket(socket, Buffer.concat([hdr, b]));
 }
 
-var server = http.createServer(function (req, res) {
-  var u = new URL(req.url || '/', 'http://127.0.0.1');
-  var reqPath = decodeURIComponent(u.pathname);
+function writeSocket(socket, data) {
+  if (socket.destroyed) return;
+  if (socket.writableLength + data.length > MAX_MESSAGE * 4) {
+    socket.destroy();
+    return;
+  }
+  socket.write(data);
+}
 
+function loopback(address) {
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+}
+
+function openRoom() {
+  if (lanServer) return Promise.resolve(lanAddress);
+  if (roomOpening) return roomOpening;
+  var generation = roomGeneration;
+  roomOpening = (async function () {
+    for (var ip of detectLanIPs().ips) {
+      var candidate = makeServer();
+      var port = await new Promise(function (resolve) {
+        candidate.once('error', function () { resolve(0); });
+        candidate.listen(0, ip, function () { resolve(candidate.address().port); });
+      });
+      if (!port) continue;
+      if (generation !== roomGeneration) { candidate.close(); return ''; }
+      lanServer = candidate;
+      lanAddress = ip + ':' + port;
+      return lanAddress;
+    }
+    return '';
+  })().finally(function () { roomOpening = null; });
+  return roomOpening;
+}
+
+function closeRoom() {
+  roomGeneration++;
+  if (lanServer) lanServer.close();
+  lanServer = null;
+  lanAddress = '';
+  roomHost = null;
+  var connected = Array.from(peers.values());
+  peers.clear();
+  connected.forEach(function (peer) { peer.socket.destroy(); });
+}
+
+function request(req, res) {
+  var reqPath;
+  try {
+    reqPath = decodeURIComponent(new URL(req.url || '/', 'http://localhost').pathname);
+  } catch (e) {
+    return writeJSON(res, 400, { ok: false, error: '无效请求路径' });
+  }
   if (reqPath === '/api/netinfo') {
     var net = detectLanIPs();
-    return writeJSON(res, 200, { ok: true, ips: net.ips, preferred: net.preferred, port: PORT, hosting: hosting, addr: net.preferred + ':' + PORT });
+    return writeJSON(res, 200, { ok: true, ips: net.ips, hosting: !!lanServer, addr: lanAddress || '127.0.0.1:' + PORT });
   }
-  if (reqPath === '/api/room/open') {
-    hosting = true;
-    var netOpen = detectLanIPs();
-    return writeJSON(res, 200, { ok: true, ips: netOpen.ips, preferred: netOpen.preferred, port: PORT, hosting: true, addr: netOpen.preferred + ':' + PORT });
+  if (reqPath === '/api/room/open' || reqPath === '/api/room/close') {
+    if (req.method !== 'POST') return writeJSON(res, 405, { ok: false });
+    if (!loopback(req.socket.remoteAddress) || (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host)) {
+      return writeJSON(res, 403, { ok: false, error: '请在本机游戏页面管理房间' });
+    }
+    if (reqPath.endsWith('/close')) {
+      closeRoom();
+      return writeJSON(res, 200, { ok: true, hosting: false });
+    }
+    if (roomHost) return writeJSON(res, 409, { ok: false, error: '已经有房主在游戏中' });
+    openRoom().then(function (addr) {
+      if (!addr) return writeJSON(res, 503, { ok: false, error: '没有可用于联机的局域网地址' });
+      writeJSON(res, 200, { ok: true, hosting: true, addr: addr });
+    });
+    return;
   }
-  if (reqPath === '/api/room/close') {
-    hosting = false;
-    return writeJSON(res, 200, { ok: true, hosting: false });
-  }
-
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
   if (reqPath === '/favicon.ico') { res.writeHead(204); res.end(); return; }
   if (reqPath === '/') reqPath = '/index.html';
-  var full = path.normalize(path.join(ROOT, reqPath));
-  if (full.indexOf(ROOT) !== 0) { res.writeHead(403); res.end('Forbidden'); return; }
-  fs.readFile(full, function (err, data) {
+  var ext = path.extname(reqPath).toLowerCase();
+  var allowed = reqPath === '/index.html' || reqPath === '/three.min.js' ||
+    /^\/js\/[a-z0-9-]+\.js$/.test(reqPath) ||
+    ((/^\/assets\/(?:tex|audio|voice)\/[a-z0-9_./-]+$/i.test(reqPath) ||
+      (loopback(req.socket.remoteAddress) && /^\/assets\/voice_dev\/[a-z0-9_./-]+$/i.test(reqPath))) &&
+      reqPath.split('/').every(function (part) { return part !== '..' && part !== '.'; }) && MIME[ext]);
+  if (!allowed) { res.writeHead(404); res.end(); return; }
+  fs.readFile(path.join(ROOT, reqPath), function (err, data) {
     if (err) { res.writeHead(404); res.end('Not Found'); return; }
-    var ext = path.extname(full).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
-    res.end(data);
+    res.writeHead(200, { 'Content-Type': MIME[ext], 'Cache-Control': 'no-store' });
+    res.end(req.method === 'HEAD' ? undefined : data);
   });
-});
+}
 
-server.on('upgrade', function (req, socket) {
-  var u = new URL(req.url || '/', 'http://127.0.0.1');
-  if (u.pathname !== '/ws') { socket.destroy(); return; }
-  var key = req.headers['sec-websocket-key'];
-  if (!key) { socket.destroy(); return; }
-  var accept = crypto.createHash('sha1').update(String(key).trim() + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
-  socket.write(
-    'HTTP/1.1 101 Switching Protocols\r\n' +
-    'Upgrade: websocket\r\n' +
-    'Connection: Upgrade\r\n' +
-    'Sec-WebSocket-Accept: ' + accept + '\r\n\r\n'
-  );
+function route(peer, payload) {
+  var msg;
+  try { msg = JSON.parse(payload.toString('utf8')); } catch (e) { return; }
+  if (!msg || Array.isArray(msg) || typeof msg !== 'object') return;
+  var fromHost = peer === roomHost;
+  if (!shared.has(msg.t) && !(fromHost ? hostOnly : guestOnly).has(msg.t)) return;
+  msg.from = peer.id;
+  var out = JSON.stringify(msg);
+  if (Object.hasOwn(msg, 'to')) {
+    var target = peers.get(msg.to);
+    if (target) sendWS(target.socket, out);
+    return;
+  }
+  peers.forEach(function (target) { if (target !== peer) sendWS(target.socket, out); });
+}
 
-  var room = u.searchParams.get('room') || '67';
-  var name = u.searchParams.get('name') || 'MJ';
-  var skin = u.searchParams.get('skin') || 'classic';
-  var role = u.searchParams.get('role') || 'client';
-  var id = 'p' + (++seq);
-
-  if (!rooms.has(room)) rooms.set(room, new Map());
-  var rm = rooms.get(room);
-  var existing = [];
-  var hostId = '';
-  rm.forEach(function (p) {
-    if (p.role === 'host') hostId = p.id;
-    existing.push({ id: p.id, name: p.name, skin: p.skin, role: p.role });
-  });
-  if (role === 'host') hostId = id;
-
-  var client = { id: id, room: room, name: name, skin: skin, role: role, socket: socket };
-  rm.set(id, client);
-
-  sendWS(socket, JSON.stringify({ t: 'welcome', id: id, room: room, hostId: hostId, peers: existing }));
-  var joinMsg = JSON.stringify({ t: 'peer_join', peer: { id: id, name: name, skin: skin, role: role } });
-  rm.forEach(function (p) { if (p.id !== id) sendWS(p.socket, joinMsg); });
-
-  var buf = Buffer.alloc(0);
-  var frag = [];
-  socket.on('data', function (chunk) {
+function receiveFrames(peer, head) {
+  var socket = peer.socket, buf = Buffer.alloc(0), message = [], size = 0;
+  function receive(chunk) {
+    if (socket.destroyed) return;
     buf = Buffer.concat([buf, chunk]);
     while (buf.length >= 2) {
       var b0 = buf[0], b1 = buf[1];
-      var fin = (b0 & 0x80) !== 0, op = b0 & 0x0f;
-      var masked = (b1 & 0x80) !== 0;
+      var fin = !!(b0 & 0x80), op = b0 & 0x0f;
       var len = b1 & 0x7f, off = 2;
+      if ((b0 & 0x70) || !(b1 & 0x80)) { socket.destroy(); return; }
       if (len === 126) {
         if (buf.length < 4) return;
         len = buf.readUInt16BE(2); off = 4;
@@ -162,50 +210,79 @@ server.on('upgrade', function (req, socket) {
         if (buf.length < 10) return;
         len = Number(buf.readBigUInt64BE(2)); off = 10;
       }
-      var maskLen = masked ? 4 : 0;
-      if (buf.length < off + maskLen + len) return;
-      var payload = buf.slice(off + maskLen, off + maskLen + len);
-      if (masked) {
-        var mask = buf.slice(off, off + 4);
-        var unmasked = Buffer.allocUnsafe(len);
-        for (var i = 0; i < len; i++) unmasked[i] = payload[i] ^ mask[i & 3];
-        payload = unmasked;
-      }
-      buf = buf.slice(off + maskLen + len);
-
-      if (op === 0x8) { sendControl(socket, 0x8); socket.end(); return; }
-      if (op === 0x9) { sendControl(socket, 0xA, payload); continue; }
-      if (op === 0xA) continue;
-
-      if (op === 0x1 || op === 0x0) frag.push(payload);
-      if (fin && frag.length) {
-        var raw = Buffer.concat(frag).toString('utf8');
-        frag = [];
-        try {
-          var msg = JSON.parse(raw);
-          msg.from = id;
-          var out = JSON.stringify(msg);
-          if (msg.to && rm.has(msg.to)) sendWS(rm.get(msg.to).socket, out);
-          else rm.forEach(function (p) { if (p.id !== id) sendWS(p.socket, out); });
-        } catch (e) {}
+      var control = op >= 8;
+      if (len > MAX_MESSAGE || (control && (!fin || len > 125)) ||
+          (!control && size + len > MAX_MESSAGE)) { socket.destroy(); return; }
+      if (buf.length < off + 4 + len) return;
+      var payload = Buffer.allocUnsafe(len);
+      for (var i = 0; i < len; i++) payload[i] = buf[off + 4 + i] ^ buf[off + (i & 3)];
+      buf = buf.subarray(off + 4 + len);
+      if (op === 8) { sendControl(socket, 8, payload); socket.end(); return; }
+      if (op === 9) { sendControl(socket, 10, payload); continue; }
+      if (op === 10) continue;
+      if (op !== (message.length ? 0 : 1)) { socket.destroy(); return; }
+      message.push(payload); size += payload.length;
+      if (fin) {
+        route(peer, Buffer.concat(message, size));
+        message = []; size = 0;
       }
     }
-  });
-
-  function cleanup() {
-    if (!rm.has(id)) return;
-    rm.delete(id);
-    if (rm.size === 0) rooms.delete(room);
-    var leaveMsg = JSON.stringify({ t: 'peer_leave', id: id });
-    rm.forEach(function (p) { sendWS(p.socket, leaveMsg); });
   }
-  socket.on('close', cleanup);
-  socket.on('error', cleanup);
-});
+  socket.on('data', receive);
+  if (head.length) receive(head);
+}
 
-server.listen(PORT, '0.0.0.0', function () {
-  var net = detectLanIPs();
-  console.log('夜班 · 67超市 已启动：http://localhost:' + PORT + '/');
-  if (net.ips.length) console.log('局域网 / Radmin 联机地址：' + net.preferred + ':' + PORT);
-  console.log('游玩期间请不要关闭这个黑窗口，关掉窗口即可退出服务。');
+function upgrade(req, socket, head) {
+  var u;
+  try { u = new URL(req.url || '/', 'http://localhost'); } catch (e) { socket.destroy(); return; }
+  var key = String(req.headers['sec-websocket-key'] || '').trim();
+  if (u.pathname !== '/ws' || req.method !== 'GET' ||
+      String(req.headers.upgrade).toLowerCase() !== 'websocket' ||
+      !String(req.headers.connection).toLowerCase().split(/,\s*/).includes('upgrade') ||
+      req.headers['sec-websocket-version'] !== '13' || !/^[A-Za-z0-9+/]{22}==$/.test(key)) {
+    socket.destroy();
+    return;
+  }
+
+  var wantHost = u.searchParams.get('role') === 'host';
+  var canJoin = lanServer && (wantHost ? !roomHost && loopback(socket.remoteAddress) : roomHost);
+  var accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+  socket.on('error', function () { socket.destroy(); });
+  if (!canJoin || peers.size >= 4) {
+    var reason = peers.size >= 4 ? '房间已满' : (wantHost ? '房主已存在或房间未开启' : '房间未开启或房主尚未连接');
+    var status = Buffer.from([0x03, 0xf0]);
+    sendControl(socket, 8, Buffer.concat([status, Buffer.from(reason)]));
+    socket.end();
+    return;
+  }
+  var info = {
+    id: 'p' + (++seq), name: (u.searchParams.get('name') || 'MJ').slice(0, 12),
+    skin: (u.searchParams.get('skin') || 'classic').slice(0, 32), role: wantHost ? 'host' : 'client'
+  };
+  var client = { id: info.id, info: info, socket: socket };
+  if (wantHost) roomHost = client;
+  var existing = Array.from(peers.values(), function (p) { return p.info; });
+  peers.set(client.id, client);
+  sendWS(socket, JSON.stringify({ t: 'welcome', id: client.id, hostId: roomHost.id, peers: existing }));
+  peers.forEach(function (p) {
+    if (p !== client) sendWS(p.socket, JSON.stringify({ t: 'peer_join', peer: info }));
+  });
+  socket.on('close', function () {
+    if (!peers.delete(client.id)) return;
+    if (client === roomHost) { closeRoom(); return; }
+    peers.forEach(function (p) { sendWS(p.socket, JSON.stringify({ t: 'peer_leave', id: client.id })); });
+  });
+  receiveFrames(client, head);
+}
+
+function makeServer() {
+  var server = http.createServer(request);
+  server.on('upgrade', upgrade);
+  return server;
+}
+
+makeServer().listen(PORT, '127.0.0.1', function () {
+  console.log('夜班 · 67超市 已启动：http://127.0.0.1:' + PORT + '/');
+  console.log('在游戏大厅开启房间后，才会显示可分享的局域网地址。');
 });

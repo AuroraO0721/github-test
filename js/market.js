@@ -175,6 +175,7 @@
     s.state = 'done'; st.done++;
     host.doneTask('mkt_' + id);                       // 走游戏自己的待办系统：计入工作完成度并发 task:done
     if (j.pay) earn(j.pay, 'job');
+    if (j.kind === 'clean') { spills[j.to] = false; fx.setSpill(j.to, false); }
     if (j.kind === 'carry') restock(id === 'unload' ? 'unloading' : j.zone);
     bossSay('clown_task_done', 'phone');
     host.sub('完成：' + j.name + '　+' + j.pay + ' 包棍母辣条', false, 3200);
@@ -235,7 +236,7 @@
     host.scene.add(g);
     food = { g: g, noodle: nd };
   }
-  function removeFood() { if (food) { host.scene.remove(food.g); food = null; } }
+  function removeFood() { if (food) { NS.disposeModel(food.g); food = null; } }
   function startDomain(bossMode) {
     st.domain = { on: true, t: 0, left: bossMode ? 35 : 80, bites: 0, need: 5, out: 0, warned: false, biteCd: 0, bossMode: !!bossMode, bowlHp: 80, maxBowlHp: 80 };
     st.domainTried = true;
@@ -248,17 +249,25 @@
   function damageBowl(dmg) {
     if (!st.domain || !st.domain.bossMode) return false;
     st.domain.bowlHp = Math.max(0, st.domain.bowlHp - (dmg || 20));
-    if (food && food.noodle) {
-      var sc = Math.max(0.2, st.domain.bowlHp / st.domain.maxBowlHp);
-      food.noodle.scale.set(sc, sc, sc);
-    }
+    scaleBowl();
     if (st.domain.bowlHp <= 0) {
       endDomain('flipped');
     }
     return true;
   }
+  function scaleBowl() {
+    if (!food) return;
+    var sc = Math.max(0.2, st.domain.bowlHp / st.domain.maxBowlHp);
+    food.noodle.scale.set(sc, sc, sc);
+  }
+  function applyDomain(saved) {
+    st.domain = saved ? Object.assign({}, saved) : null;
+    if (st.domain) { buildFood(); scaleBowl(); }
+    else { removeFood(); host.removeTask('mkt_domain'); }
+  }
   function flipBowl() {
     if (!st.domain) return;
+    if (NS.net && NS.net.isGuestMatch()) { NS.net.sendInteract('bowl'); return; }
     endDomain('flipped');
   }
   function endDomain(how) {
@@ -364,6 +373,7 @@
   }
 
   /* ---------- 存档 ---------- */
+  function domainSnapshot() { return st.domain ? Object.assign({}, st.domain) : null; }
   function snapshot() {
     var it = {}, sp = {}, jb = {}, fc = {};
     Object.keys(items).forEach(function (k) { it[k] = items[k].state; });
@@ -371,16 +381,16 @@
     Object.keys(jobs).forEach(function (k) { jb[k] = { s: jobs[k].state, t: jobs[k].t, n: jobs[k].nag }; });
     Object.keys(fac).forEach(function (k) { fc[k] = !!fac[k]; });
     return { v: 1, loss: st.loss, done: st.done, fails: st.fails, assigned: st.assigned, settled: st.settled, fined: st.fined, pi: st.pi, pa: st.pa,
-      items: it, spills: sp, jobs: jb, fac: fc, domainDone: st.domainDone, domainTried: st.domainTried };
+      items: it, spills: sp, jobs: jb, fac: fc, carry: st.carry, domain: domainSnapshot(), domainDone: st.domainDone, domainTried: st.domainTried };
   }
   function restore(c) {
     c = c || {};
     st.loss = c.loss || 0; st.done = c.done || 0; st.fails = c.fails || 0; st.assigned = c.assigned || 0;
     st.settled = !!c.settled; st.fined = c.fined || 0; st.pi = c.pi || 0; st.pa = c.pa || 0;
     st.domainDone = !!c.domainDone; st.domainTried = !!c.domainTried;
-    st.carry = null; st.domain = null;
-    if (carryMesh) carryMesh.visible = false;
-    removeFood();
+    st.carry = c.carry && c.jobs && c.jobs[c.carry] && c.jobs[c.carry].s === 'active' ? c.carry : null;
+    if (carryMesh) carryMesh.visible = !!st.carry;
+    applyDomain(c.domain);
     Object.keys(items).forEach(function (k) { setItem(k, (c.items && c.items[k]) || 'ok'); });
     Object.keys(spills).forEach(function (k) { spills[k] = !!(c.spills && c.spills[k]); fx.setSpill(k, spills[k]); });
     Object.keys(jobs).forEach(function (k) {
@@ -415,7 +425,7 @@
       var left = Math.ceil(j.sec - s.t);
       if (left !== s.left) { s.left = left; host.setTaskText('mkt_' + id, j.name + '（剩 ' + left + ' 秒）'); }
     }
-    if (st.domain) updateDomain(dt);
+    if (st.domain && !(NS.net && NS.net.isGuestMatch())) updateDomain(dt);
     else if (!st.domainDone && !st.domainTried && !(NS.modes && NS.modes.isActive && NS.modes.isActive()) && G.min > 30 && G.min < 345 && (st.fails >= 3 || st.loss >= 8 || G.min >= 270)) startDomain(false);
     if (!st.pa && G.min >= 330) { st.pa = 1; pa('clown_pa_closing'); }
   }
@@ -441,7 +451,7 @@
     broken: broken, firstBroken: firstBroken, facPos: facPos, breakFac: breakFac, repair: repair,
     manned: manned, sale: sale, assign: assign, complete: complete, fail: fail, jobs: function () { return jobs; },
     domainOn: function () { return !!(st.domain && st.domain.on); },
-    startDomain: startDomain, flipBowl: flipBowl, damageBowl: damageBowl, foodPos: function () { return S.food; }, endDomain: endDomain, settle: settle,
+    domainSnapshot: domainSnapshot, applyDomain: applyDomain, startDomain: startDomain, flipBowl: flipBowl, damageBowl: damageBowl, foodPos: function () { return S.food; }, endDomain: endDomain, settle: settle,
     debug: function () { return { st: st, fac: fac, jobs: jobs, items: items, spills: spills }; }
   };
 })();

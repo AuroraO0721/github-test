@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 //go:embed assets.zip
@@ -39,13 +40,11 @@ type assetEntry struct {
 }
 
 type wsClient struct {
-	id   string
-	room string
-	name string
-	skin string
-	role string
-	conn net.Conn
-	wmu  sync.Mutex
+	id, name, skin, role string
+	conn                 net.Conn
+	out                  chan wsFrame
+	done                 chan struct{}
+	stopOnce             sync.Once
 }
 
 type localServer struct {
@@ -53,17 +52,18 @@ type localServer struct {
 	mux      *http.ServeMux
 	baseURL  string
 	port     int
-	lanPort  int
 	exeDir   string
 	entries  map[string]assetEntry
 	bootTime time.Time
 	onHit    func(rel string, status int)
 
-	mu       sync.Mutex
-	lanLns   []net.Listener
-	hosting  bool
-	rooms    map[string]map[string]*wsClient
-	seq      int
+	mu      sync.Mutex
+	lanLns  []net.Listener
+	hosting bool
+	lanAddr string
+	hostID  string
+	peers   map[string]*wsClient
+	seq     int
 }
 
 var mimeTypes = map[string]string{
@@ -82,7 +82,7 @@ var mimeTypes = map[string]string{
 	".txt":  "text/plain; charset=utf-8",
 }
 
-func startLocalServer() (*localServer, error) {
+func startLocalServer(onHit func(string, int)) (*localServer, error) {
 	zr, err := zip.NewReader(bytes.NewReader(embeddedAssetsZip), int64(len(embeddedAssetsZip)))
 	if err != nil {
 		return nil, fmt.Errorf("open embedded assets: %w", err)
@@ -124,11 +124,11 @@ func startLocalServer() (*localServer, error) {
 		mux:      mux,
 		baseURL:  "http://" + ln.Addr().String(),
 		port:     portNum,
-		lanPort:  portNum,
 		exeDir:   exeDir,
 		entries:  entries,
 		bootTime: time.Now(),
-		rooms:    make(map[string]map[string]*wsClient),
+		onHit:    onHit,
+		peers:    make(map[string]*wsClient),
 	}
 
 	mux.HandleFunc("/api/netinfo", ls.handleNetInfo)
@@ -179,7 +179,9 @@ func (ls *localServer) handleRequest(w http.ResponseWriter, r *http.Request) {
 
 	// Optional external override for assets/ placed next to 夜班.exe
 	// (e.g. dropping assets/audio/radio.mp3 or assets/tex/real_prod/01.jpg beside the EXE).
-	if strings.HasPrefix(rel, "assets/") && ls.exeDir != "" {
+	runtimeAsset := strings.HasPrefix(rel, "assets/tex/") || strings.HasPrefix(rel, "assets/audio/") || strings.HasPrefix(rel, "assets/voice/")
+	localVoiceAsset := isLoopback(r.RemoteAddr) && strings.HasPrefix(rel, "assets/voice_dev/")
+	if (runtimeAsset || localVoiceAsset) && mimeTypes[ext] != "" && ls.exeDir != "" {
 		diskPath := filepath.Join(ls.exeDir, filepath.FromSlash(rel))
 		relCheck, err := filepath.Rel(ls.exeDir, diskPath)
 		if err == nil && !strings.HasPrefix(relCheck, "..") {
@@ -287,27 +289,20 @@ func ipPriority(ip string) int {
 
 func writeJSON(w http.ResponseWriter, code int, v interface{}) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
 }
 
 func (ls *localServer) handleNetInfo(w http.ResponseWriter, r *http.Request) {
-	ips, pref := detectLanIPs()
+	ips, _ := detectLanIPs()
 	ls.mu.Lock()
-	hosting := ls.hosting
-	port := ls.lanPort
+	addr, hosting := ls.lanAddr, ls.hosting
 	ls.mu.Unlock()
-	if port == 0 {
-		port = ls.port
+	if addr == "" {
+		addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(ls.port))
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"ok":        true,
-		"ips":       ips,
-		"preferred": pref,
-		"port":      port,
-		"hosting":   hosting,
-		"addr":      fmt.Sprintf("%s:%d", pref, port),
+		"ok": true, "ips": ips, "hosting": hosting, "addr": addr,
 	})
 }
 
@@ -317,59 +312,69 @@ func (ls *localServer) closeLanListenersLocked() {
 	}
 	ls.lanLns = nil
 	ls.hosting = false
-	ls.lanPort = ls.port
+	ls.lanAddr = ""
+	ls.hostID = ""
+	for id, peer := range ls.peers {
+		delete(ls.peers, id)
+		peer.stop()
+	}
+}
+
+func isLoopback(remote string) bool {
+	ip, _, err := net.SplitHostPort(remote)
+	return err == nil && net.ParseIP(ip).IsLoopback()
+}
+
+func roomRequest(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]interface{}{"ok": false})
+		return false
+	}
+	if origin := r.Header.Get("Origin"); !isLoopback(r.RemoteAddr) || (origin != "" && origin != "http://"+r.Host) {
+		writeJSON(w, http.StatusForbidden, map[string]interface{}{"ok": false, "error": "请在本机游戏页面管理房间"})
+		return false
+	}
+	return true
 }
 
 func (ls *localServer) handleRoomOpen(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost && r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+	if !roomRequest(w, r) {
 		return
 	}
-	ips, pref := detectLanIPs()
+	ips, _ := detectLanIPs()
 	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	if ls.hostID != "" {
+		writeJSON(w, http.StatusConflict, map[string]interface{}{"ok": false, "error": "已经有房主在游戏中"})
+		return
+	}
 	if !ls.hosting {
-		var opened []net.Listener
-		usePort := ls.port
 		for _, ip := range ips {
-			if ln, err := net.Listen("tcp", net.JoinHostPort(ip, strconv.Itoa(ls.port))); err == nil {
-				opened = append(opened, ln)
+			ln, err := net.Listen("tcp", net.JoinHostPort(ip, strconv.Itoa(ls.port)))
+			if err != nil {
+				ln, err = net.Listen("tcp", net.JoinHostPort(ip, "0"))
 			}
-		}
-		if len(opened) == 0 {
-			if ln, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", ls.port+1)); err == nil {
-				opened = append(opened, ln)
-				usePort = ls.port + 1
-			} else if ln, err := net.Listen("tcp", "0.0.0.0:0"); err == nil {
-				opened = append(opened, ln)
-				_, ps, _ := net.SplitHostPort(ln.Addr().String())
-				if p, err := strconv.Atoi(ps); err == nil {
-					usePort = p
-				}
+			if err != nil {
+				continue
 			}
-		}
-		ls.lanLns = opened
-		ls.lanPort = usePort
-		ls.hosting = true
-		for _, ln := range opened {
-			l := ln
-			go func() {
-				_ = ls.srv.Serve(l)
-			}()
+			ls.lanLns = append(ls.lanLns, ln)
+			ls.lanAddr = ln.Addr().String()
+			ls.hosting = true
+			go func() { _ = ls.srv.Serve(ln) }()
+			break
 		}
 	}
-	port := ls.lanPort
-	ls.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"ok":        true,
-		"ips":       ips,
-		"preferred": pref,
-		"port":      port,
-		"hosting":   true,
-		"addr":      fmt.Sprintf("%s:%d", pref, port),
-	})
+	if !ls.hosting {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]interface{}{"ok": false, "error": "没有可用于联机的局域网地址"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "hosting": true, "addr": ls.lanAddr})
 }
 
 func (ls *localServer) handleRoomClose(w http.ResponseWriter, r *http.Request) {
+	if !roomRequest(w, r) {
+		return
+	}
 	ls.mu.Lock()
 	ls.closeLanListenersLocked()
 	ls.mu.Unlock()
@@ -377,112 +382,139 @@ func (ls *localServer) handleRoomClose(w http.ResponseWriter, r *http.Request) {
 }
 
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+const maxMessage = 64 * 1024
 
-func (c *wsClient) sendText(payload []byte) error {
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-	n := len(payload)
-	var hdr []byte
-	if n < 126 {
-		hdr = []byte{0x81, byte(n)}
-	} else if n < 65536 {
-		hdr = []byte{0x81, 126, byte(n >> 8), byte(n)}
-	} else {
-		hdr = make([]byte, 10)
-		hdr[0] = 0x81
-		hdr[1] = 127
-		binary.BigEndian.PutUint64(hdr[2:], uint64(n))
+type wsFrame struct {
+	fin  bool
+	op   byte
+	data []byte
+}
+
+func (c *wsClient) stop() {
+	c.stopOnce.Do(func() {
+		close(c.done)
+		_ = c.conn.Close()
+	})
+}
+
+func (c *wsClient) enqueue(frame wsFrame) {
+	select {
+	case <-c.done:
+	case c.out <- frame:
+	default:
+		c.stop()
 	}
-	if _, err := c.conn.Write(hdr); err != nil {
+}
+
+func (c *wsClient) writeLoop() {
+	defer c.stop()
+	for {
+		select {
+		case <-c.done:
+			return
+		case f := <-c.out:
+			if err := writeWS(c.conn, f.op, f.data); err != nil {
+				return
+			}
+		}
+	}
+}
+
+func writeWS(conn net.Conn, op byte, data []byte) error {
+	n := len(data)
+	hdr := []byte{0x80 | op, byte(n)}
+	if n >= 65536 {
+		hdr = make([]byte, 10)
+		hdr[0], hdr[1] = 0x80|op, 127
+		binary.BigEndian.PutUint64(hdr[2:], uint64(n))
+	} else if n >= 126 {
+		hdr = []byte{0x80 | op, 126, byte(n >> 8), byte(n)}
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	if _, err := conn.Write(hdr); err != nil {
 		return err
 	}
-	_, err := c.conn.Write(payload)
+	_, err := conn.Write(data)
 	return err
 }
 
-func (c *wsClient) sendControl(op byte, payload []byte) {
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-	if len(payload) > 125 {
-		payload = payload[:125]
+func readWSFrame(br *bufio.Reader) (wsFrame, error) {
+	var header [2]byte
+	if _, err := io.ReadFull(br, header[:]); err != nil {
+		return wsFrame{}, err
 	}
-	hdr := []byte{0x80 | (op & 0x0f), byte(len(payload))}
-	_, _ = c.conn.Write(hdr)
-	if len(payload) > 0 {
-		_, _ = c.conn.Write(payload)
+	f := wsFrame{fin: header[0]&0x80 != 0, op: header[0] & 0xf}
+	ln := uint64(header[1] & 0x7f)
+	if header[0]&0x70 != 0 || header[1]&0x80 == 0 || (f.op >= 8 && (!f.fin || ln > 125)) {
+		return wsFrame{}, fmt.Errorf("invalid frame header")
 	}
+	if ln == 126 {
+		var ext [2]byte
+		if _, err := io.ReadFull(br, ext[:]); err != nil {
+			return wsFrame{}, err
+		}
+		ln = uint64(binary.BigEndian.Uint16(ext[:]))
+	} else if ln == 127 {
+		var ext [8]byte
+		if _, err := io.ReadFull(br, ext[:]); err != nil {
+			return wsFrame{}, err
+		}
+		ln = binary.BigEndian.Uint64(ext[:])
+	}
+	if ln > maxMessage {
+		return wsFrame{}, fmt.Errorf("frame too large")
+	}
+	var mask [4]byte
+	if _, err := io.ReadFull(br, mask[:]); err != nil {
+		return wsFrame{}, err
+	}
+	f.data = make([]byte, int(ln))
+	if _, err := io.ReadFull(br, f.data); err != nil {
+		return wsFrame{}, err
+	}
+	for i := range f.data {
+		f.data[i] ^= mask[i&3]
+	}
+	return f, nil
 }
 
-func readWSFrame(br *bufio.Reader) (byte, []byte, error) {
-	var msg []byte
-	var firstOp byte
-	for {
-		b0, err := br.ReadByte()
-		if err != nil {
-			return 0, nil, err
-		}
-		b1, err := br.ReadByte()
-		if err != nil {
-			return 0, nil, err
-		}
-		fin := (b0 & 0x80) != 0
-		op := b0 & 0x0f
-		if firstOp == 0 || op != 0 {
-			firstOp = op
-		}
-		masked := (b1 & 0x80) != 0
-		ln := uint64(b1 & 0x7f)
-		if ln == 126 {
-			var ext [2]byte
-			if _, err := io.ReadFull(br, ext[:]); err != nil {
-				return 0, nil, err
-			}
-			ln = uint64(binary.BigEndian.Uint16(ext[:]))
-		} else if ln == 127 {
-			var ext [8]byte
-			if _, err := io.ReadFull(br, ext[:]); err != nil {
-				return 0, nil, err
-			}
-			ln = binary.BigEndian.Uint64(ext[:])
-		}
-		if ln > 4*1024*1024 {
-			return 0, nil, fmt.Errorf("frame too large")
-		}
-		var mask [4]byte
-		if masked {
-			if _, err := io.ReadFull(br, mask[:]); err != nil {
-				return 0, nil, err
-			}
-		}
-		buf := make([]byte, int(ln))
-		if ln > 0 {
-			if _, err := io.ReadFull(br, buf); err != nil {
-				return 0, nil, err
-			}
-			if masked {
-				for i := range buf {
-					buf[i] ^= mask[i&3]
-				}
-			}
-		}
-		if op == 0x8 || op == 0x9 || op == 0xA {
-			return op, buf, nil
-		}
-		msg = append(msg, buf...)
-		if fin {
-			return firstOp, msg, nil
+func wsJSON(value interface{}) wsFrame {
+	data, _ := json.Marshal(value)
+	return wsFrame{op: 1, data: data}
+}
+
+func memberInfo(p *wsClient) map[string]string {
+	return map[string]string{"id": p.id, "name": p.name, "skin": p.skin, "role": p.role}
+}
+
+func headerHasToken(value, token string) bool {
+	for _, part := range strings.Split(value, ",") {
+		if strings.EqualFold(strings.TrimSpace(part), token) {
+			return true
 		}
 	}
+	return false
+}
+
+func clientText(value, fallback string, limit int) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback
+	}
+	runes := []rune(value)
+	if len(runes) > limit {
+		runes = runes[:limit]
+	}
+	return string(runes)
 }
 
 func (ls *localServer) handleWS(w http.ResponseWriter, r *http.Request) {
-	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-		http.Error(w, "Expected WebSocket", http.StatusUpgradeRequired)
-		return
-	}
 	key := strings.TrimSpace(r.Header.Get("Sec-WebSocket-Key"))
-	if key == "" {
-		http.Error(w, "Bad WebSocket Key", http.StatusBadRequest)
+	keyBytes, err := base64.StdEncoding.DecodeString(key)
+	if err != nil || len(keyBytes) != 16 || r.Method != http.MethodGet ||
+		!headerHasToken(r.Header.Get("Connection"), "upgrade") ||
+		!strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || r.Header.Get("Sec-WebSocket-Version") != "13" {
+		http.Error(w, "Expected WebSocket", http.StatusBadRequest)
 		return
 	}
 	hj, ok := w.(http.Hijacker)
@@ -494,144 +526,150 @@ func (ls *localServer) handleWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-
+	defer conn.Close()
 	h := sha1.Sum([]byte(key + wsGUID))
 	accept := base64.StdEncoding.EncodeToString(h[:])
-	resp := "HTTP/1.1 101 Switching Protocols\r\n" +
-		"Upgrade: websocket\r\n" +
-		"Connection: Upgrade\r\n" +
-		"Sec-WebSocket-Accept: " + accept + "\r\n\r\n"
+	_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	resp := "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n"
 	if _, err := conn.Write([]byte(resp)); err != nil {
-		_ = conn.Close()
 		return
 	}
 
 	q := r.URL.Query()
-	room := q.Get("room")
-	if room == "" {
-		room = "67"
+	wantHost := q.Get("role") == "host"
+	ls.mu.Lock()
+	reason := ""
+	switch {
+	case !ls.hosting:
+		reason = "房间尚未开启"
+	case wantHost && (!isLoopback(r.RemoteAddr) || ls.hostID != ""):
+		reason = "房主已存在或请从本机开房"
+	case !wantHost && ls.hostID == "":
+		reason = "房主尚未连接"
+	case len(ls.peers) >= 4:
+		reason = "房间已满"
 	}
-	name := q.Get("name")
-	if name == "" {
-		name = "MJ"
-	}
-	skin := q.Get("skin")
-	if skin == "" {
-		skin = "classic"
-	}
-	role := q.Get("role")
-	if role == "" {
-		role = "client"
+	if reason != "" {
+		ls.mu.Unlock()
+		_ = writeWS(conn, 8, append([]byte{0x03, 0xf0}, []byte(reason)...))
+		return
 	}
 
-	ls.mu.Lock()
 	ls.seq++
-	cid := fmt.Sprintf("p%d", ls.seq)
-	c := &wsClient{id: cid, room: room, name: name, skin: skin, role: role, conn: conn}
-	rm := ls.rooms[room]
-	if rm == nil {
-		rm = make(map[string]*wsClient)
-		ls.rooms[room] = rm
+	c := &wsClient{
+		id: fmt.Sprintf("p%d", ls.seq), name: clientText(q.Get("name"), "MJ", 12),
+		skin: clientText(q.Get("skin"), "classic", 32), role: "client",
+		conn: conn, out: make(chan wsFrame, 32), done: make(chan struct{}),
 	}
-	var existing []map[string]string
-	hostID := ""
-	for _, p := range rm {
-		if p.role == "host" {
-			hostID = p.id
-		}
-		existing = append(existing, map[string]string{"id": p.id, "name": p.name, "skin": p.skin, "role": p.role})
+	if wantHost {
+		c.role = "host"
+		ls.hostID = c.id
 	}
-	if role == "host" {
-		hostID = cid
+	existing := make([]map[string]string, 0, len(ls.peers))
+	for _, p := range ls.peers {
+		existing = append(existing, memberInfo(p))
 	}
-	rm[cid] = c
-	others := make([]*wsClient, 0, len(rm))
-	for _, p := range rm {
-		if p.id != cid {
-			others = append(others, p)
-		}
+	c.enqueue(wsJSON(map[string]interface{}{"t": "welcome", "id": c.id, "hostId": ls.hostID, "peers": existing}))
+	joined := wsJSON(map[string]interface{}{"t": "peer_join", "peer": memberInfo(c)})
+	for _, p := range ls.peers {
+		p.enqueue(joined)
 	}
+	ls.peers[c.id] = c
 	ls.mu.Unlock()
 
-	if wb, err := json.Marshal(map[string]interface{}{
-		"t": "welcome", "id": cid, "room": room, "hostId": hostID, "peers": existing,
-	}); err == nil {
-		_ = c.sendText(wb)
-	}
-	if jb, err := json.Marshal(map[string]interface{}{
-		"t": "peer_join",
-		"peer": map[string]string{"id": cid, "name": name, "skin": skin, "role": role},
-	}); err == nil {
-		for _, p := range others {
-			_ = p.sendText(jb)
-		}
-	}
-
-	defer func() {
-		_ = conn.Close()
-		ls.mu.Lock()
-		var leftPeers []*wsClient
-		if rm2 := ls.rooms[room]; rm2 != nil {
-			delete(rm2, cid)
-			for _, p := range rm2 {
-				leftPeers = append(leftPeers, p)
-			}
-			if len(rm2) == 0 {
-				delete(ls.rooms, room)
-			}
-		}
-		ls.mu.Unlock()
-		if lb, err := json.Marshal(map[string]interface{}{"t": "peer_leave", "id": cid}); err == nil {
-			for _, p := range leftPeers {
-				_ = p.sendText(lb)
-			}
-		}
-	}()
-
+	go c.writeLoop()
+	defer ls.removePeer(c)
+	var message []byte
+	var fragmented bool
 	for {
-		op, payload, err := readWSFrame(brw.Reader)
+		f, err := readWSFrame(brw.Reader)
 		if err != nil {
 			return
 		}
-		if op == 0x8 {
-			c.sendControl(0x8, nil)
+		switch f.op {
+		case 8:
+			return
+		case 9:
+			c.enqueue(wsFrame{op: 10, data: f.data})
+			continue
+		case 10:
+			continue
+		case 1, 0:
+			if (f.op == 0) != fragmented || len(message)+len(f.data) > maxMessage {
+				return
+			}
+		default:
 			return
 		}
-		if op == 0x9 {
-			c.sendControl(0xA, payload)
-			continue
+		message = append(message, f.data...)
+		fragmented = !f.fin
+		if f.fin {
+			if !utf8.Valid(message) {
+				return
+			}
+			ls.route(c, message)
+			message = message[:0]
 		}
-		if op != 0x1 {
-			continue
+	}
+}
+
+func (ls *localServer) removePeer(c *wsClient) {
+	c.stop()
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	if ls.peers[c.id] != c {
+		return
+	}
+	delete(ls.peers, c.id)
+	if c.id == ls.hostID {
+		ls.closeLanListenersLocked()
+		return
+	}
+	left := wsJSON(map[string]string{"t": "peer_leave", "id": c.id})
+	for _, p := range ls.peers {
+		p.enqueue(left)
+	}
+}
+
+func (ls *localServer) route(c *wsClient, data []byte) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(data, &m); err != nil || m == nil {
+		return
+	}
+	var kind string
+	_ = json.Unmarshal(m["t"], &kind)
+	switch kind {
+	case "start_match", "state", "hurt", "rescued", "hit_credit":
+		if c.role != "host" {
+			return
 		}
-		var m map[string]interface{}
-		if err := json.Unmarshal(payload, &m); err != nil {
-			continue
+	case "cstate", "interact", "rescue", "melee":
+		if c.role != "client" {
+			return
 		}
-		m["from"] = cid
-		to, _ := m["to"].(string)
-		out, err := json.Marshal(m)
-		if err != nil {
-			continue
-		}
-		ls.mu.Lock()
-		var targets []*wsClient
-		if rm2 := ls.rooms[room]; rm2 != nil {
-			if to != "" {
-				if p := rm2[to]; p != nil {
-					targets = append(targets, p)
-				}
-			} else {
-				for _, p := range rm2 {
-					if p.id != cid {
-						targets = append(targets, p)
-					}
-				}
+	case "fire", "meme", "milkface":
+	default:
+		return
+	}
+	m["from"], _ = json.Marshal(c.id)
+	msg := wsJSON(m)
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	if ls.peers[c.id] != c || len(msg.data) > maxMessage {
+		return
+	}
+	if raw, directed := m["to"]; directed {
+		var id string
+		if json.Unmarshal(raw, &id) == nil {
+			if p := ls.peers[id]; p != nil {
+				p.enqueue(msg)
 			}
 		}
-		ls.mu.Unlock()
-		for _, p := range targets {
-			_ = p.sendText(out)
+		return
+	}
+	for id, p := range ls.peers {
+		if id != c.id {
+			p.enqueue(msg)
 		}
 	}
 }

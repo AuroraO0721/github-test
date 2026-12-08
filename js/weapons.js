@@ -73,6 +73,9 @@
     stats: { shots: 0, hits: 0, enemySlime: 0, ffHits: 0 }
   };
 
+  var initialState = JSON.stringify(st);
+  var ammoByWeapon = {};
+
   /* 对象池：飞行弹丸 / 飞出空弹壳 / 奶白泼溅贴花 / 地面奶渍陷阱 */
   var bullets = [], casings = [], decals = [], traps = [];
   var MAX_DECALS = 56;
@@ -311,7 +314,7 @@
     if (!host || !host.scene) return;
     if (decals.length >= MAX_DECALS) {
       var old = decals.shift();
-      host.scene.remove(old.mesh);
+      NS.disposeModel(old.mesh);
     }
     var sz = (0.34 + Math.random() * 0.28) * (scale || 1);
     var mesh = new THREE.Mesh(
@@ -329,7 +332,7 @@
     decals.push({ mesh: mesh, age: 0, maxAge: 28 });
   }
 
-  function spawnPellet(ox, oy, oz, dx, dy, dz, def, isRemote) {
+  function spawnPellet(ox, oy, oz, dx, dy, dz, def, isRemote, remotePlayer) {
     var mesh = def.sausage ? getSausageMesh() : new THREE.Mesh(getPelletGeo(), getPelletMat());
     mesh.position.set(ox, oy, oz);
     host.scene.add(mesh);
@@ -337,22 +340,23 @@
       mesh: mesh, x: ox, y: oy, z: oz,
       vx: dx * def.speed, vy: dy * def.speed, vz: dz * def.speed,
       grav: def.grav, damage: def.damage, slime: def.slime, knock: def.knock,
-      sausage: !!def.sausage, bounce: 0, life: 1.8, remote: !!isRemote
+      sausage: !!def.sausage, bounce: 0, life: 1.8, remote: !!isRemote, remotePlayer: remotePlayer
     });
   }
 
   /* ---------- 对外开火 / 远程复现 ---------- */
   function fire(isRemoteInput) {
+    if ((NS.modes && NS.modes.panelOpen()) || (NS.net && NS.net.isDowned())) return false;
     if (!st.unlocked || host.G.over || host.G.paused || host.G.cctvOpen || host.playerHidden()) return false;
     if (host.G.hunt && host.G.hunt.exec) return false;
     if (st.fireT > 0) return false;
     var def = curDef();
     if (def.melee) {
+      if (NS.modes) NS.modes.onShotFired();
       st.fireT = def.fireCd;
       st.meleeT = 1;
       if (host.A && host.A.door) host.A.door();
       doMeleeHit(def);
-      if (NS.net && NS.net.sendEvent) NS.net.sendEvent('weapon:melee', {});
       return true;
     }
     if (!st.infiniteAmmo && st.mag <= 0) {
@@ -370,6 +374,7 @@
     st.kickPitch = def.recoil * 0.42 * st.recoilMul;
     st.flashT = 0.07;
     st.stats.shots++;
+    if (NS.modes) NS.modes.onShotFired();
 
     if (host.G) host.G.shake = Math.max(host.G.shake || 0, 0.16 * st.recoilMul);
     if (host.A) {
@@ -400,7 +405,7 @@
       var sx = origin.x + dir.x * 0.45 + right.x * (0.14 * (1 - st.ads * 0.85));
       var sy = origin.y + dir.y * 0.45 - 0.07 * (1 - st.ads * 0.5);
       var sz = origin.z + dir.z * 0.45 + right.z * (0.14 * (1 - st.ads * 0.85));
-      spawnPellet(sx, sy, sz, d.x, d.y, d.z, def, false);
+      spawnPellet(sx, sy, sz, d.x, d.y, d.z, def, NS.net && NS.net.isGuestMatch());
       rays.push([Math.round(sx * 100) / 100, Math.round(sy * 100) / 100, Math.round(sz * 100) / 100,
         Math.round(d.x * 1000) / 1000, Math.round(d.y * 1000) / 1000, Math.round(d.z * 1000) / 1000]);
     }
@@ -411,21 +416,29 @@
     return true;
   }
 
-  function playRemoteFire(weaponId, ox, oz, rays) {
-    var def = WEAPONS[weaponId] || WEAPONS.shotgun;
+  function playRemoteFire(weaponId, ox, oz, rays, remotePlayer) {
+    var def = WEAPONS[weaponId];
     if (host.A && host.A.shotgunFire) host.A.shotgunFire(weaponId === 'super_milk', host.panOf ? host.panOf(ox, oz) : 0, 0.55);
     (rays || []).forEach(function (r) {
-      spawnPellet(r[0], r[1], r[2], r[3], r[4], r[5], def, true);
+      spawnPellet(r[0], r[1], r[2], r[3], r[4], r[5], def, !remotePlayer, remotePlayer);
     });
   }
 
   function doMeleeHit(def) {
     var cam = host.camera;
     var fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    if (NS.net && NS.net.isGuestMatch()) {
+      NS.net.sendMelee(fwd.x, fwd.z);
+    } else {
+      hitMelee(def, host.P.x, host.P.z, fwd.x, fwd.z);
+    }
+  }
+
+  function hitMelee(def, x, z, dx, dz) {
     if (host.onWeaponHit) {
       host.onWeaponHit({
-        x: host.P.x + fwd.x * 1.35, y: 1.0, z: host.P.z + fwd.z * 1.35,
-        vx: fwd.x * 10, vz: fwd.z * 10,
+        x: x + dx * 1.35, y: 1.0, z: z + dz * 1.35,
+        vx: dx * 10, vz: dz * 10, fromX: x, fromZ: z,
         damage: def.damage, slime: def.slime, knock: def.knock, radius: 1.75, melee: true
       });
     }
@@ -460,12 +473,16 @@
   }
 
   function unlockWeapon(id) {
+    var def = WEAPONS[id];
+    if (!def) return;
+    var first = !st.unlocked;
     st.unlocked = true;
     if (st.owned.indexOf(id) < 0) st.owned.push(id);
     switchWeapon(id);
-    var def = curDef();
-    st.mag = curMagMax();
-    st.reserve = def.reserveMax;
+    if (first) {
+      st.mag = curMagMax();
+      st.reserve = def.reserveMax;
+    }
     syncActiveMesh();
     updateWeaponHud();
   }
@@ -477,11 +494,13 @@
       id = st.owned[idx];
     }
     if (id === st.cur && st.unlocked) return false;
+    ammoByWeapon[st.cur] = { mag: st.mag, reserve: st.reserve };
     st.cur = id;
     st.reloading = false;
     if (loadShell) loadShell.visible = false;
-    var def = curDef();
-    if (!def.melee) st.mag = Math.min(curMagMax(), st.mag || curMagMax());
+    var ammo = ammoByWeapon[id];
+    st.mag = ammo ? Math.min(curMagMax(), ammo.mag) : curMagMax();
+    st.reserve = ammo ? ammo.reserve : curDef().reserveMax;
     syncActiveMesh();
     updateWeaponHud();
     return true;
@@ -490,18 +509,22 @@
   function placeTrap() {
     if (st.trapsLeft <= 0 || !host || !host.scene) return false;
     st.trapsLeft--;
-    var mesh = new THREE.Mesh(
-      new THREE.CircleGeometry(0.75, 16),
-      new THREE.MeshBasicMaterial({ map: makeSplatterTex(), transparent: true, opacity: 0.92, depthWrite: false })
-    );
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(host.P.x, 0.018, host.P.z);
-    host.scene.add(mesh);
-    traps.push({ mesh: mesh, x: host.P.x, z: host.P.z, until: host.now() + 35, used: false });
+    spawnTrap(host.P.x, host.P.z, host.now() + 35, 0.75, 0.92);
     if (host.A && host.A.milkSplat) host.A.milkSplat(0, 0.7);
     host.sub('布置了强力奶渍陷阱！', false, 1800);
     updateWeaponHud();
     return true;
+  }
+
+  function spawnTrap(x, z, until, radius, opacity) {
+    var mesh = new THREE.Mesh(
+      new THREE.CircleGeometry(radius, 16),
+      new THREE.MeshBasicMaterial({ map: makeSplatterTex(), transparent: true, opacity: opacity, depthWrite: false })
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, 0.018, z);
+    host.scene.add(mesh);
+    traps.push({ mesh: mesh, x: x, z: z, until: until, radius: radius, opacity: opacity, used: false });
   }
 
   function triggerMilkFace(sec, intensity) {
@@ -711,15 +734,27 @@
       b.vy -= b.grav * dt;
       var nx = b.x + b.vx * dt, ny = b.y + b.vy * dt, nz = b.z + b.vz * dt;
 
-      var hitInfo = !b.remote && host.onWeaponHit ? host.onWeaponHit({
-        x: nx, y: ny, z: nz, vx: b.vx, vz: b.vz,
-        damage: b.damage, slime: b.slime, knock: b.knock, radius: b.sausage ? 0.9 : 0.65, sausage: b.sausage
-      }) : null;
+      var hitInfo = null, wh = null;
+      var steps = Math.max(1, Math.ceil(Math.hypot(nx - b.x, ny - b.y, nz - b.z) / 0.25));
+      for (var si = 1; si <= steps; si++) {
+        var px = b.x + (nx - b.x) * si / steps;
+        var py = b.y + (ny - b.y) * si / steps;
+        var pz = b.z + (nz - b.z) * si / steps;
+        wh = checkWorldHit(px, py, pz);
+        if (!wh && !b.remote && host.onWeaponHit && py <= 2.2) {
+          hitInfo = host.onWeaponHit({
+            x: px, y: py, z: pz, vx: b.vx, vz: b.vz, fromX: b.x, fromZ: b.z,
+            damage: b.damage, slime: b.slime, knock: b.knock, radius: b.sausage ? 0.9 : 0.65,
+            sausage: b.sausage, remotePlayer: b.remotePlayer
+          });
+        }
+        if (wh || hitInfo) { nx = px; ny = py; nz = pz; break; }
+      }
 
       if (hitInfo) {
-        st.stats.hits++;
-        if (hitInfo.type === 'teammate') { st.stats.ffHits++; showHitmarker('友伤糊脸！'); }
-        else { st.stats.enemySlime++; showHitmarker(hitInfo.label || (hitInfo.type === 'boss' ? '粘液轰Boss!' : '糊脸！')); }
+        if (b.remotePlayer) NS.net.creditHit(b.remotePlayer, hitInfo, b.sausage);
+        else if (hitInfo.type === 'teammate') { st.stats.hits++; st.stats.ffHits++; showHitmarker('友伤糊脸！'); }
+        else { st.stats.hits++; st.stats.enemySlime++; showHitmarker(hitInfo.label || '糊脸！'); }
         if (host.A && host.A.milkSplat) host.A.milkSplat(host.panOf ? host.panOf(nx, nz) : 0, 0.55);
         spawnDecal(nx, Math.max(0.05, ny), nz, 0, 1, 0, b.sausage ? 1.5 : 0.9);
         host.scene.remove(b.mesh);
@@ -727,17 +762,9 @@
         continue;
       }
 
-      var wh = checkWorldHit(nx, ny, nz);
       if (wh) {
         if (wh.ny > 0.7 && traps.length < 18 && !b.remote) {
-          var tm = new THREE.Mesh(
-            new THREE.CircleGeometry(1.15, 14),
-            new THREE.MeshBasicMaterial({ map: makeSplatterTex(), transparent: true, opacity: 0.75, depthWrite: false })
-          );
-          tm.rotation.x = -Math.PI / 2;
-          tm.position.set(nx, 0.016, nz);
-          host.scene.add(tm);
-          traps.push({ mesh: tm, x: nx, z: nz, until: host.now() + 8, used: false });
+          spawnTrap(nx, nz, host.now() + 8, 1.15, 0.75);
         }
         if (b.sausage && b.bounce < 2) {
           b.bounce++;
@@ -778,7 +805,7 @@
       c.mesh.rotation.x += c.vr * dt;
       c.mesh.rotation.z += c.vr * 0.7 * dt;
       if (c.mesh.position.y < 0.02) { c.mesh.position.y = 0.02; c.vy = Math.abs(c.vy) * 0.35; c.vx *= 0.6; c.vz *= 0.6; }
-      if (c.life <= 0) { host.scene.remove(c.mesh); casings.splice(ci, 1); }
+      if (c.life <= 0) { NS.disposeModel(c.mesh); casings.splice(ci, 1); }
     }
 
     // 贴花老化淡出
@@ -786,14 +813,14 @@
       var d = decals[di];
       d.age += dt;
       if (d.age > d.maxAge - 4) d.mesh.material.opacity = Math.max(0, (d.maxAge - d.age) / 4 * 0.9);
-      if (d.age >= d.maxAge) { host.scene.remove(d.mesh); decals.splice(di, 1); }
+      if (d.age >= d.maxAge) { NS.disposeModel(d.mesh); decals.splice(di, 1); }
     }
 
     // 奶渍陷阱过期
     var tNow = host.now();
     for (var ti = traps.length - 1; ti >= 0; ti--) {
       if (traps[ti].used || tNow > traps[ti].until) {
-        host.scene.remove(traps[ti].mesh);
+        NS.disposeModel(traps[ti].mesh);
         traps.splice(ti, 1);
       }
     }
@@ -802,7 +829,7 @@
   function checkTraps(x, z) {
     for (var i = 0; i < traps.length; i++) {
       var tp = traps[i];
-      if (!tp.used && Math.hypot(x - tp.x, z - tp.z) < 0.95) {
+      if (!tp.used && tp.until >= host.now() && Math.hypot(x - tp.x, z - tp.z) < tp.radius + 0.2) {
         tp.used = true;
         return true;
       }
@@ -823,9 +850,9 @@
 
   function clearAll() {
     bullets.forEach(function (b) { host.scene.remove(b.mesh); }); bullets = [];
-    casings.forEach(function (c) { host.scene.remove(c.mesh); }); casings = [];
-    decals.forEach(function (d) { host.scene.remove(d.mesh); }); decals = [];
-    traps.forEach(function (t) { host.scene.remove(t.mesh); }); traps = [];
+    casings.forEach(function (c) { NS.disposeModel(c.mesh); }); casings = [];
+    decals.forEach(function (d) { NS.disposeModel(d.mesh); }); decals = [];
+    traps.forEach(function (t) { NS.disposeModel(t.mesh); }); traps = [];
     st.reloading = false; st.pumpT = 0; st.fireT = 0; st.milkFaceT = 0;
     var mf = document.getElementById('milkface'); if (mf) { mf.classList.remove('on'); mf.style.opacity = 0; }
     updateWeaponHud();
@@ -860,14 +887,28 @@
     },
     decalsCount: function () { return decals.length; },
     clearAll: clearAll,
+    confirmHit: showHitmarker,
+    remoteMelee: function (x, z, dx, dz) { hitMelee(WEAPONS.mop_melee, x, z, dx, dz); },
+    save: function () {
+      var active = traps.filter(function (trap) { return !trap.used; }).map(function (trap) {
+        return { x: trap.x, z: trap.z, until: trap.until, radius: trap.radius, opacity: trap.opacity };
+      });
+      return JSON.parse(JSON.stringify({ state: st, ammo: ammoByWeapon, traps: active }));
+    },
+    restore: function (saved) {
+      if (!saved || !saved.state) return;
+      Object.assign(st, saved.state, { adsWant: false, milkFaceT: 0 });
+      ammoByWeapon = saved.ammo || {};
+      (saved.traps || []).forEach(function (trap) {
+        if (trap.until >= host.now()) spawnTrap(trap.x, trap.z, trap.until, trap.radius, trap.opacity);
+      });
+      syncActiveMesh(); updateWeaponHud();
+    },
     reset: function () {
       clearAll();
-      st.unlocked = false; st.owned = ['shotgun']; st.cur = 'shotgun';
-      st.mag = 6; st.reserve = 18; st.magBonus = 0; st.reloadSpeedMul = 1;
-      st.infiniteAmmo = false; st.recoilMul = 1; st.trapsLeft = 0;
-      st.ads = 0; st.adsWant = false; st.overclockUntil = 0; st.mopCdUntil = 0;
+      Object.assign(st, JSON.parse(initialState));
+      ammoByWeapon = {};
       slimeBlobs = [];
-      st.stats = { shots: 0, hits: 0, enemySlime: 0, ffHits: 0 };
       syncActiveMesh(); updateWeaponHud();
     },
     state: function () { return st; },

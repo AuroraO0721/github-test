@@ -75,13 +75,19 @@
   var bossProjectiles = [];
   var scooterObstacles = [];
   var riderMesh = null;
-  var doorKeyMesh = null;
-  var shopTimer = 0;
+  var initialState = JSON.stringify(st);
+
+  function isGuest() { return NS.net && NS.net.isGuestMatch(); }
+
+  function panelOpen() {
+    return st.finished || (st.active && !isGuest() && st.mode === 'endless' &&
+      !st.scooterOn && (st.endless.phase === 'shop' || st.endless.phase === 'extract'));
+  }
 
   function $(id) { return document.getElementById(id); }
 
   function damagePlayer(amount, by, doSplash) {
-    if (!st.active || st.finished || !host) return false;
+    if (!st.active || panelOpen() || !host || (NS.net && NS.net.isDowned())) return false;
     var nowT = host.now ? host.now() : 0;
     if (nowT < st.invulnUntil) return false;
     if (st.buffs.armor > 0) {
@@ -162,7 +168,7 @@
     }
     var kn = $('key-nav');
     if (kn) {
-      var showNav = st.active && st.hasKey && !st.scooterOn && host && host.P;
+      var showNav = st.active && !st.finished && st.hasKey && !st.scooterOn && host && host.P;
       kn.classList.toggle('show', !!showNav);
       if (showNav) {
         var tgtX = st.doorKicked ? -2.35 : 0, tgtZ = st.doorKicked ? 7.35 : 5.85;
@@ -193,32 +199,10 @@
       sr.mesh.scale.set(sr.r, 1, sr.r);
       sr.mesh.material.opacity = Math.max(0, sr.life * 0.85);
       if (sr.life <= 0) {
-        if (host && host.scene) host.scene.remove(sr.mesh);
+        NS.disposeModel(sr.mesh);
         shockRings.splice(i, 1);
       }
     }
-  }
-
-  /* ================= 发光铜钥匙模型 ================= */
-  function spawnDoorKey(x, z) {
-    if (!host || !host.THREE || !host.scene) return;
-    removeDoorKey();
-    var THREE = host.THREE;
-    var g = new THREE.Group();
-    var mat = new THREE.MeshBasicMaterial({ color: 0xffd54f });
-    var ring = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.035, 8, 20), mat);
-    var shaft = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.34), mat);
-    shaft.position.z = 0.24;
-    var tooth = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.04, 0.05), mat);
-    tooth.position.set(0.05, 0, 0.36);
-    g.add(ring, shaft, tooth);
-    g.position.set(x, 0.72, z);
-    host.scene.add(g);
-    doorKeyMesh = g;
-  }
-  function removeDoorKey() {
-    if (doorKeyMesh && host && host.scene) host.scene.remove(doorKeyMesh);
-    doorKeyMesh = null;
   }
 
   /* ================= 故事模式五幕切换 ================= */
@@ -226,7 +210,7 @@
     st.act = n; st.actT = 0;
     delTask('act_work'); delTask('act_cage'); delTask('act_boss'); delTask('act_escape');
     var info = Story.acts && Story.acts[n];
-    var title = info ? info.title : ('第' + n + '幕');
+    var title = info ? info.name : ('第' + n + '幕');
     if (host && host.toast) host.toast(title);
 
     if (n === 1) {
@@ -238,8 +222,8 @@
       setTask('act_cage', '第二幕：躲开暴怒小丑与飘移讲师，冲向后仓铁笼拿武器！', true);
       if (host && host.sub) host.sub(Story.acts[2].tip, false, 5000);
       if (NS.voice) NS.voice.say('clown_chase_1', { prio: 3, force: true });
-      ensureEnemyReady('clown', -2.0, -4.5);
-      ensureEnemyReady('lecturer', 8.0, 1.5);
+      ensureEnemyReady('clown', 0, -4.7);
+      ensureEnemyReady('lecturer', 6.2, 1.4);
       if (host && host.flickerLights) host.flickerLights(5);
     } else if (n === 3) {
       if (NS.audio && NS.audio.bgm) NS.audio.bgm('chase');
@@ -251,8 +235,7 @@
     } else if (n === 5) {
       if (NS.audio && NS.audio.bgm) NS.audio.bgm('escape');
       st.hasKey = true;
-      removeDoorKey();
-      setTask('act_escape', '第五幕：到正门按 E 一脚踹开并骑上小电驴跑路！', true);
+        setTask('act_escape', '第五幕：到正门按 E 一脚踹开并骑上小电驴跑路！', true);
       if (NS.voice) NS.voice.say('rk_escape', { prio: 3, force: true });
       if (host && host.sub) host.sub(Story.acts[5].tip, false, 6000);
     }
@@ -262,8 +245,9 @@
   function ensureEnemyReady(id, x, z) {
     if (!NS.npc) return null;
     var a = NS.npc.get(id);
-    if (!a) a = NS.npc.spawn(id, { x: x, z: z, yaw: 0 });
-    if (a) { a.active = true; a.visible = true; if (a.model) a.model.group.visible = true; }
+    if (a) NS.npc.despawn(id);
+    a = NS.npc.spawn(id, { x: x, z: z, yaw: 0 });
+    if (a) a.modeOwned = true;
     return a;
   }
 
@@ -285,9 +269,8 @@
     delTask('act_cage');
     setTask('act_boss', '第四幕：击败胖小丑老板！（P1/3）', true);
     if (NS.audio && NS.audio.bgm) NS.audio.bgm('boss');
-    var c = ensureEnemyReady('clown', -2.0, -2.5);
-    if (c) { c.x = -2.0; c.z = -2.5; c.path = null; c.stunUntil = 0; c.slime = 0; }
-    ensureEnemyReady('lecturer', 6.5, 1.5);
+    ensureEnemyReady('clown', 0, -2.5);
+    ensureEnemyReady('lecturer', 6.2, 1.4);
     if (NS.voice) NS.voice.say('clown_boss_p1', { prio: 4, force: true });
     if (host && host.sub) host.sub('Boss 战开始！小丑摇来了轮椅讲师！注意走位喷他一脸过期牛奶！', false, 5000);
     syncHud();
@@ -305,7 +288,7 @@
       if (host && host.sub) host.sub('67餐厅领域展开！躲开大喇叭冲击波，去按 E 掀翻大碗面破盾！', false, 5500);
     } else if (p === 3) {
       st.boss.shield = false;
-      if (NS.market && NS.market.domainOn && NS.market.domainOn()) NS.market.endDomain('flipped');
+      if (NS.market && NS.market.domainOn()) NS.market.applyDomain(null);
       setTask('act_boss', 'Boss P3：红温狂暴！补上最后一击让他交钥匙！', true);
       if (NS.voice) NS.voice.say('clown_boss_p3', { prio: 4, force: true });
       if (host && host.sub) host.sub('小丑老板彻底红温！讲师与保安一起压上，趁机连喷！', false, 5000);
@@ -319,19 +302,18 @@
     st.boss.surrendered = true;
     st.boss.on = false;
     st.boss.shield = false;
+    bossProjectiles.forEach(function (bp) { NS.disposeModel(bp.mesh); });
+    bossProjectiles = [];
     if (host && host.endHunt) host.endHunt();
-    if (NS.market && NS.market.domainOn && NS.market.domainOn()) NS.market.endDomain('done');
-    if (host && host.setSpeed) {
+    if (NS.market && NS.market.domainOn()) NS.market.applyDomain(null);
+    if (host && host.setSpeed && !(NS.net && NS.net.inMatch())) {
       host.setSpeed(0.32);
-      setTimeout(function () { if (host && host.setSpeed) host.setSpeed(1.0); }, 1500);
+      host.after(0.48, function () { host.setSpeed(1); });
     }
     var c = NS.npc && NS.npc.get('clown');
     if (c) {
       c.pose = 'slip';
       c.stunUntil = (host ? host.now() : 0) + 999;
-      spawnDoorKey(c.x + 0.5, c.z + 0.5);
-    } else if (host) {
-      spawnDoorKey(host.P.x, host.P.z + 1.2);
     }
     var l = NS.npc && NS.npc.get('lecturer');
     if (l) { l.slipUntil = (host ? host.now() : 0) + 15; }
@@ -355,8 +337,10 @@
     if (!NS.npc) return null;
     var a = NS.npc.get(id);
     if (!a) return null;
-    st.stats.hits++;
-    if (hit.sausage) st.stats.sausageHits++;
+    if (!hit.remotePlayer) {
+      st.stats.hits++;
+      if (hit.sausage) st.stats.sausageHits++;
+    }
     NS.npc.hitAgent(a, hit);
 
     if (id === 'clown' && st.boss.on && !st.boss.surrendered) {
@@ -424,14 +408,12 @@
       if (st.boss.shockCd <= 0) {
         st.boss.shockCd = st.boss.phase === 3 ? 5.5 : (st.boss.phase === 2 ? 7.0 : 9.0);
         spawnShockwave(a.x, a.z);
-        var dp = Math.hypot(w.P.x - a.x, w.P.z - a.z);
-        if (dp < 7.5 && host && host.applyKnockback) {
-          var kx = (w.P.x - a.x) / Math.max(0.5, dp) * 6.5;
-          var kz = (w.P.z - a.z) / Math.max(0.5, dp) * 6.5;
-          host.applyKnockback(kx, kz);
-          damagePlayer(15, 'clown', false);
-          if (host.toast) host.toast('大喇叭音波大吼！');
-        }
+        host.playersList().forEach(function (p) {
+          var dp = Math.hypot(p.x - a.x, p.z - a.z);
+          if (p.downed || dp >= 7.5) return;
+          var scale = 6.5 / Math.max(0.5, dp);
+          host.damageTarget(p.id, 'clown', 15, (p.x - a.x) * scale, (p.z - a.z) * scale, false);
+        });
       }
       if (st.boss.phase >= 3 && host && host.THREE && host.scene) {
         st.boss.throwCd -= dt;
@@ -440,7 +422,7 @@
           var pm = new host.THREE.Mesh(new host.THREE.SphereGeometry(0.18, 10, 8), new host.THREE.MeshBasicMaterial({ color: 0xfff8e6 }));
           pm.position.set(a.x, 1.3, a.z);
           host.scene.add(pm);
-          var dxP = w.P.x - a.x, dzP = w.P.z - a.z, lenP = Math.max(1, Math.hypot(dxP, dzP));
+          var dxP = target.x - a.x, dzP = target.z - a.z, lenP = Math.max(1, Math.hypot(dxP, dzP));
           bossProjectiles.push({ mesh: pm, vx: dxP / lenP * 11, vy: 4.5, vz: dzP / lenP * 11, life: 2.4 });
         }
       }
@@ -448,12 +430,8 @@
 
     var grabD = Math.hypot(target.x - a.x, target.z - a.z);
     if (grabD < 1.25 && !target.hidden && !target.downed) {
-      damagePlayer(25, 'clown', true);
-      if (host && host.applyKnockback) {
-        var gx = (target.x - a.x) / Math.max(0.3, grabD) * 5.0;
-        var gz = (target.z - a.z) / Math.max(0.3, grabD) * 5.0;
-        host.applyKnockback(gx, gz);
-      }
+      var scale = 5 / Math.max(0.3, grabD);
+      host.damageTarget(target.id, 'clown', 25, (target.x - a.x) * scale, (target.z - a.z) * scale, true);
     }
     return false;
   }
@@ -469,7 +447,7 @@
     }
     if (NS.audio && NS.audio.doorKick) NS.audio.doorKick();
     if (host && host.toast) host.toast('铁笼门撬开了！快拾取里面的 M870 散弹枪！');
-    if (st.mode === 'story' && st.act < 3) setAct(3);
+    if (!isGuest() && st.mode === 'story' && st.act < 3) setAct(3);
   }
 
   function pickupGun() {
@@ -480,7 +458,10 @@
     if (NS.weapons) NS.weapons.unlock('shotgun');
     if (NS.audio && NS.audio.shotgunPump) NS.audio.shotgunPump();
     if (host && host.toast) host.toast('获得 M870 过期牛奶喷！左键开火 · R换弹 · B表情');
-    if (st.mode === 'story' && st.act < 3) setAct(3);
+    if (!isGuest()) {
+      if (st.mode === 'story' && st.act < 3) setAct(3);
+      if (st.mode === 'story') host.checkpoint();
+    }
   }
 
   /* ================= 正门踢开 & 电驴跑路 ================= */
@@ -498,8 +479,8 @@
 
   function mountScooter() {
     if (st.scooterOn || st.finished) return;
-    if (st.mode === 'story' && !st.hasKey) {
-      if (host && host.toast) host.toast('先击败Boss拿到钥匙踹开门！');
+    if (!st.hasKey) {
+      if (host && host.toast) host.toast('先取得撤离资格，再启动小电驴！');
       return;
     }
     if (!st.doorKicked) kickDoor();
@@ -507,6 +488,11 @@
     st.scooterDist = 0;
     st.scooterSpeed = 5.5;
     st.scooterSteer = 0;
+    showScooter();
+    if (!isGuest() && host.lock) host.lock();
+  }
+
+  function showScooter() {
     var W = host && host.W;
     var isMp = NS.net && NS.net.isActive && NS.net.isActive() && NS.net.peerCount() > 0;
     if (W && W.scooter && W.scooter.cart) {
@@ -524,7 +510,7 @@
       }
       if (riderMesh && riderMesh.group) riderMesh.group.visible = true;
       // 刷新公路障碍物纸箱
-      scooterObstacles.forEach(function (o) { if (host && host.scene) host.scene.remove(o.mesh); });
+      scooterObstacles.forEach(function (o) { NS.disposeModel(o.mesh); });
       scooterObstacles = [];
       if (host && host.THREE && host.scene) {
         [14, 21, 28, 33].forEach(function (oz, idx) {
@@ -536,6 +522,7 @@
         });
       }
     }
+    if (isGuest()) host.P.yaw = 0;
     if (NS.audio && NS.audio.bgm) NS.audio.bgm('escape');
     if (NS.audio && NS.audio.scooterHorn) NS.audio.scooterHorn();
     if (host && host.sub) {
@@ -546,12 +533,16 @@
 
   function updateScooter(dt) {
     if (!st.scooterOn || st.finished || !host) return;
-    var keys = host.keys || {};
+    var keys = host.getKeys();
     var steerInput = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
-    st.scooterSteer = Math.max(-1.4, Math.min(1.4, st.scooterSteer * 0.9 + steerInput * dt * 3.5));
+    var guest = isGuest();
     var boost = keys.KeyW ? 1.4 : (keys.KeyS ? 0.6 : 1.0);
-    st.scooterSpeed = 6.2 * boost;
-    st.scooterDist += st.scooterSpeed * dt;
+    if (!guest) {
+      var steerBlend = 1 - Math.exp(-4.5 * dt);
+      st.scooterSteer += (steerInput * 0.9 - st.scooterSteer) * steerBlend;
+      st.scooterSpeed = 6.2 * boost;
+      st.scooterDist = Math.min(32, st.scooterDist + st.scooterSpeed * dt);
+    }
 
     var W = host.W;
     if (W && W.scooter) {
@@ -564,10 +555,13 @@
       if (sc.wheelR) sc.wheelR.rotation.x += st.scooterSpeed * dt * 2.5;
       if (sc.handle) sc.handle.rotation.y = -st.scooterSteer * 0.45;
       if (riderMesh && riderMesh.animate) riderMesh.animate(dt, { pose: 'ride', speed: 0 });
-      if (!NS.net || !NS.net.isActive || NS.net.isHost()) {
+      if (!guest) {
         host.P.x = xPos;
         host.P.z = zPos;
         host.P.yaw = Math.PI - st.scooterSteer * 0.22;
+      } else {
+        host.P.x = xPos;
+        host.P.z = zPos - 1.55;
       }
       // 障碍箱碰撞微颠簸
       for (var oi = 0; oi < scooterObstacles.length; oi++) {
@@ -581,12 +575,15 @@
       }
       // 追尾动感视角 vs 车把第一人称（按 V 切换）
       if (host.camera) {
-        var tgtFov = keys.KeyW ? 84 : 74;
+        var tgtFov = st.scooterSpeed > 7 ? 84 : 74;
         if (Math.abs(host.camera.fov - tgtFov) > 0.2) {
           host.camera.fov += (tgtFov - host.camera.fov) * Math.min(1, dt * 8);
           host.camera.updateProjectionMatrix();
         }
-        if (st.scooterCam === 'chase') {
+        if (guest) {
+          host.camera.position.set(host.P.x, 1.38, host.P.z);
+          host.camera.rotation.set(host.P.pitch, host.P.yaw, 0);
+        } else if (st.scooterCam === 'chase') {
           if (riderMesh && riderMesh.group) riderMesh.group.visible = true;
           host.camera.position.set(xPos - st.scooterSteer * 0.6, 2.05, zPos - 3.8);
           host.camera.lookAt(xPos, 1.05, zPos + 5.0);
@@ -600,10 +597,10 @@
       // 背后彩蛋演出：小丑和讲师从正门追出踩奶滑倒叠罗汉！
       var c = NS.npc && NS.npc.get('clown');
       var l = NS.npc && NS.npc.get('lecturer');
-      if (c && st.scooterDist > 2 && st.scooterDist < 26) {
+      if (!guest && c && st.scooterDist > 2 && st.scooterDist < 26) {
         c.x = xPos - 0.55; c.z = Math.max(8.2, zPos - 5.2); c.pose = 'slip';
       }
-      if (l && st.scooterDist > 2 && st.scooterDist < 26) {
+      if (!guest && l && st.scooterDist > 2 && st.scooterDist < 26) {
         l.x = xPos + 0.65; l.z = Math.max(8.6, zPos - 4.5); l.yaw += dt * 11; l.pose = 'drift';
       }
     }
@@ -615,7 +612,7 @@
     }
     syncHud();
 
-    if (st.scooterDist >= 32) {
+    if (!guest && st.scooterDist >= 32) {
       finishEscape();
     }
   }
@@ -624,6 +621,7 @@
     if (st.finished) return;
     st.finished = true;
     st.scooterOn = false;
+    if (NS.net) NS.net.publishState();
     syncHud();
     showAwards();
   }
@@ -631,9 +629,8 @@
   function showAwards() {
     var el = $('awards');
     if (!el) return;
-    var acc = st.stats.shots > 0 ? Math.round((st.stats.hits / st.stats.shots) * 100) : 100;
     var list = [
-      { title: '粘液大师', name: (NS.net && NS.net.localName ? NS.net.localName() : 'MJ'), val: '命中 ' + st.stats.hits + ' 次 (' + acc + '%)' },
+      { title: '粘液大师', name: (NS.net && NS.net.localName ? NS.net.localName() : 'MJ'), val: '命中 ' + st.stats.hits + ' 次 · 出手 ' + st.stats.shots + ' 次' },
       { title: '狂飙车神', name: '小电驴驾驶员', val: '安全甩开Boss与讲师' },
       { title: '全场最佳整活', name: st.stats.milkFaceCount > 0 ? '友军痛击王' : (st.stats.sausageHits > 0 ? '红肠重炮手' : '超级摸鱼侠'), val: '赚得 ' + st.stats.snacksEarned + ' 包辣条' }
     ];
@@ -645,9 +642,18 @@
     }
     var box = $('awards-list');
     if (box) {
-      box.innerHTML = list.map(function (it, idx) {
-        return '<div class="award-card"><div class="award-rank">NO.' + (idx + 1) + ' · ' + it.title + '</div><div class="award-name">' + it.name + '</div><div class="award-val">' + it.val + '</div></div>';
-      }).join('');
+      box.replaceChildren();
+      list.forEach(function (it, idx) {
+        var card = document.createElement('div');
+        card.className = 'award-card';
+        ['rank', 'name', 'val'].forEach(function (part, i) {
+          var row = document.createElement('div');
+          row.className = 'award-' + part;
+          row.textContent = ['NO.' + (idx + 1) + ' · ' + it.title, it.name, it.val][i];
+          card.appendChild(row);
+        });
+        box.appendChild(card);
+      });
     }
     if (st.mode === 'endless') {
       try {
@@ -705,6 +711,9 @@
   }
 
   function startEndlessWave(w) {
+    if (NS.npc) NS.npc.list().forEach(function (a) { if (a.modeOwned) NS.npc.despawn(a.id); });
+    st.boss.surrendered = false;
+    st.boss.stunUntil = 0;
     st.endless.wave = w;
     st.endless.phase = 'combat';
     st.endless.left = 75;
@@ -715,15 +724,17 @@
       startBoss(1 + (w / 3 - 1) * 0.45);
     } else {
       if (NS.audio && NS.audio.bgm) NS.audio.bgm('chase');
-      ensureEnemyReady('lecturer', 8, 1);
-      ensureEnemyReady('poodle', -5, -4);
-      ensureEnemyReady('clown', 0, -14);
+      ensureEnemyReady('lecturer', 6.2, 1.4);
+      ensureEnemyReady('poodle', -5.5, -2.0);
+      ensureEnemyReady('clown', 0, -4.7);
     }
     syncHud();
+    host.checkpoint();
   }
 
   function openEndlessShop() {
     st.endless.phase = 'shop';
+    if (NS.npc) NS.npc.list().forEach(function (a) { if (a.modeOwned) { a.active = false; a.visible = false; if (a.model) a.model.group.visible = false; } });
     st.endless.left = 20;
     if (NS.audio && NS.audio.bgm) NS.audio.bgm('shift');
     if (NS.voice) NS.voice.say('rk_market_open', { prio: 3, force: true });
@@ -765,7 +776,7 @@
     if (itemId === 'ammo' && NS.weapons) NS.weapons.supply('黑市');
     else if (itemId === 'upgrade' && NS.weapons) {
       var ws = NS.weapons.state();
-      if (ws) { ws.magBonus = (ws.magBonus || 0) + 2; ws.mag = (ws.mag || 6) + 2; ws.reloadSpeedMul = (ws.reloadSpeedMul || 1) + 0.3; NS.weapons.syncHud(); }
+      if (ws) { ws.magBonus = (ws.magBonus || 0) + 2; ws.mag = ws.mag + 2; ws.reloadSpeedMul = (ws.reloadSpeedMul || 1) + 0.3; NS.weapons.syncHud(); }
     }
     else if (itemId === 'super' && NS.weapons) NS.weapons.unlock('super_milk');
     else if (itemId === 'sausage' && NS.weapons) NS.weapons.unlock('sausage_cannon');
@@ -785,6 +796,7 @@
   }
 
   function closeShopToExtract() {
+    if (st.endless.phase !== 'shop') return;
     var el = $('shop'); if (el) el.classList.remove('show');
     st.endless.phase = 'extract';
     st.endless.left = 15;
@@ -793,6 +805,7 @@
   }
 
   function chooseExtract(stay) {
+    if (st.endless.phase !== 'extract' || st.scooterOn) return;
     var ex = $('extract'); if (ex) ex.classList.remove('show');
     if (stay) {
       startEndlessWave(st.endless.wave + 1);
@@ -822,29 +835,20 @@
   }
 
   function reset() {
-    st.active = false;
-    st.act = 1; st.actT = 0;
-    st.cageOpen = false; st.hasGun = false; st.hasKey = false;
-    st.doorKicked = false; st.scooterOn = false; st.scooterDist = 0; st.finished = false;
-    if (host && host.endHunt) host.endHunt();
-    if (host && host.G) { host.G.over = false; host.G.caughtBy = null; }
-    if (host && host.resetPlayerPos) host.resetPlayerPos();
-    st.hp = 100; st.maxHp = 100; st.invulnUntil = 0;
-    st.boss = { on: false, phase: 1, hp: 420, maxHp: 420, slime: 0, shield: false, shockCd: 5, throwCd: 5, stunUntil: 0, weakUntil: 0, surrendered: false, spawnedKey: false };
-    st.endless = { wave: 1, phase: 'combat', left: 75, affix: null, score: 0, kills: 0 };
-    st.stats = { shots: 0, hits: 0, sausageHits: 0, milkFaceCount: 0, rescues: 0, downedCount: 0, snacksEarned: 0 };
-    st.buffs = { speedMul: 1.0, armor: 0 };
-    shockRings.forEach(function (sr) { if (host && host.scene) host.scene.remove(sr.mesh); });
+    Object.assign(st, JSON.parse(initialState));
+    if (host && host.setSpeed) host.setSpeed(1);
+    if (NS.npc) NS.npc.list().forEach(function (a) { if (a.modeOwned) NS.npc.despawn(a.id); });
+    shockRings.forEach(function (sr) { NS.disposeModel(sr.mesh); });
     shockRings = [];
-    bossProjectiles.forEach(function (bp) { if (host && host.scene) host.scene.remove(bp.mesh); });
+    bossProjectiles.forEach(function (bp) { NS.disposeModel(bp.mesh); });
     bossProjectiles = [];
-    scooterObstacles.forEach(function (ob) { if (host && host.scene) host.scene.remove(ob.mesh); });
+    scooterObstacles.forEach(function (ob) { NS.disposeModel(ob.mesh); });
     scooterObstacles = [];
-    if (riderMesh && riderMesh.group && riderMesh.group.parent) riderMesh.group.parent.remove(riderMesh.group);
+    if (riderMesh && riderMesh.group) NS.disposeModel(riderMesh.group);
     riderMesh = null;
-    removeDoorKey();
     var W = host && host.W;
-    if (W && W.cageDoor) { W.cageDoor.open = false; if (W.cageDoor.lock) W.cageDoor.lock.visible = true; }
+    if (W && W.frontDoor) { W.frontDoor.open = false; W.frontDoor.a = 0; W.frontDoor.locked = true; }
+    if (W && W.cageDoor) { W.cageDoor.open = false; W.cageDoor.a = 0; if (W.cageDoor.lock) W.cageDoor.lock.visible = true; }
     if (W && W.gunPickup) W.gunPickup.visible = true;
     if (W && W.scooter) {
       W.scooter.group.position.set(W.scooter.home.x, W.scooter.home.y, W.scooter.home.z);
@@ -852,7 +856,7 @@
       if (W.scooter.headLight) W.scooter.headLight.intensity = 0;
       if (W.scooter.cart) W.scooter.cart.visible = false;
     }
-    ['boss-hud', 'wave-hud', 'scooter-hud', 'hp-hud', 'key-nav', 'shop', 'extract', 'awards'].forEach(function (id) {
+    ['boss-hud', 'wave-hud', 'scooter-hud', 'hp-hud', 'key-nav', 'shop', 'extract', 'awards', 'affix-card'].forEach(function (id) {
       var el = $(id); if (el) el.classList.remove('show');
     });
     if (NS.weapons) NS.weapons.reset();
@@ -860,7 +864,11 @@
   }
 
   function update(dt) {
-    if (!st.active) return;
+    if (!st.active || st.finished) return;
+    if (isGuest()) {
+      if (st.scooterOn) updateScooter(dt);
+      return;
+    }
     st.actT += dt;
     updateShockwaves(dt);
     // Boss 第 3 阶段抛掷奶罐弹轨迹与命中判定
@@ -870,19 +878,18 @@
       bp.mesh.position.x += bp.vx * dt;
       bp.mesh.position.y += bp.vy * dt;
       bp.mesh.position.z += bp.vz * dt;
-      if (host && host.P && Math.hypot(bp.mesh.position.x - host.P.x, bp.mesh.position.z - host.P.z) < 1.1 && bp.mesh.position.y < 1.9) {
-        damagePlayer(20, 'clown', true);
-        host.scene.remove(bp.mesh); bossProjectiles.splice(pi, 1); continue;
-      }
-      if (bp.life <= 0 || bp.mesh.position.y <= 0.1) {
-        host.scene.remove(bp.mesh); bossProjectiles.splice(pi, 1);
+      var impact = bp.mesh.position.y < 1.9 && host.playersList().find(function (p) {
+        return !p.downed && Math.hypot(bp.mesh.position.x - p.x, bp.mesh.position.z - p.z) < 1.1;
+      });
+      if (impact) host.damageTarget(impact.id, 'clown', 20, 0, 0, true);
+      if (impact || bp.life <= 0 || bp.mesh.position.y <= 0.1) {
+        NS.disposeModel(bp.mesh); bossProjectiles.splice(pi, 1);
       }
     }
     // 躲藏时缓慢回喘回血（最高回至 60 HP）
-    if (host && host.playerHidden && host.playerHidden() && st.hp < 60) {
+    if (host && host.playerHidden && host.playerHidden() && st.hp > 0 && st.hp < 60) {
       st.hp = Math.min(60, st.hp + dt * 4);
     }
-    if (doorKeyMesh) doorKeyMesh.rotation.y += dt * 2.5;
     if (st.scooterOn) { updateScooter(dt); return; }
 
     if (st.mode === 'story') {
@@ -926,10 +933,10 @@
     reset: reset,
     update: update,
     setAct: setAct,
-    openCage: openCage,
-    pickupGun: pickupGun,
-    kickDoor: kickDoor,
-    mountScooter: mountScooter,
+    openCage: function () { if (!isGuest()) openCage(); },
+    pickupGun: function () { if (!isGuest() && st.cageOpen) pickupGun(); },
+    kickDoor: function () { if (!isGuest()) kickDoor(); },
+    mountScooter: function () { if (!isGuest()) mountScooter(); },
     finishEscape: finishEscape,
     showAwards: showAwards,
     onWeaponHitEnemy: onWeaponHitEnemy,
@@ -940,7 +947,7 @@
     startBoss: startBoss,
     finishBoss: finishBoss,
     onJobDone: function () {
-      if (!st.active) return;
+      if (!st.active || isGuest()) return;
       if (NS.Rocket && NS.Rocket.giveSnacks) { NS.Rocket.giveSnacks(2, '完成工作'); st.stats.snacksEarned += 2; }
       if (st.mode === 'story' && st.act === 1) setAct(2);
     },
@@ -948,6 +955,7 @@
     onMilkFaceHit: function () { st.stats.milkFaceCount++; },
     onRescueDone: function () { st.stats.rescues++; },
     onDomainBroken: function () {
+      if (!st.boss.on || isGuest()) return;
       st.boss.shield = false;
       st.boss.slime = Math.min(1, st.boss.slime + 0.55);
       st.boss.hp = Math.max(0, st.boss.hp - 45);
@@ -964,7 +972,7 @@
       enterBossPhase(3);
     },
     onLecturerBite: function (a, target) {
-      if (target && target.id !== 'mj' && host && host.damageTarget) { host.damageTarget(target.id, 'lecturer'); return; }
+      if (target && target.id !== 'mj') { host.damageTarget(target.id, 'lecturer', 18); return; }
       damagePlayer(18, 'lecturer', false);
       if (NS.npcApi && NS.npcApi.slowPlayer) NS.npcApi.slowPlayer(0.55, 1.2);
     },
@@ -1002,26 +1010,53 @@
       return st.active && st.mode === 'endless' && st.endless.affix && st.endless.affix.id === 'blackout';
     },
     state: function () { return st; },
+    panelOpen: panelOpen,
+    save: function () { return JSON.parse(JSON.stringify(st)); },
+    restore: function (saved) {
+      Object.assign(st, saved);
+      var W = host.W;
+      if (W.cageDoor) {
+        W.cageDoor.open = st.cageOpen;
+        if (W.cageDoor.lock) W.cageDoor.lock.visible = !st.cageOpen;
+      }
+      if (W.gunPickup) W.gunPickup.visible = !st.hasGun;
+      if (W.frontDoor) W.frontDoor.locked = !st.doorKicked;
+      if (st.scooterOn) showScooter();
+      else if (st.mode === 'endless' && st.endless.phase !== 'combat') {
+        var panel = $(st.endless.phase);
+        if (panel) panel.classList.add('show');
+        if (st.endless.phase === 'shop') renderShop();
+      }
+      if (NS.audio && NS.audio.bgm) {
+        NS.audio.bgm(st.scooterOn || (st.mode === 'story' && st.act === 5) ? 'escape' :
+          (st.boss.on ? 'boss' : (st.mode === 'story' ? (st.act === 1 ? 'shift' : 'chase') :
+            (st.endless.phase === 'combat' ? 'chase' : 'shift'))));
+      }
+      syncHud();
+    },
     snapshot: function () {
       return {
         active: st.active, mode: st.mode, act: st.act, cageOpen: st.cageOpen, hasGun: st.hasGun,
-        hasKey: st.hasKey, doorKicked: st.doorKicked, scooterOn: st.scooterOn, scooterDist: st.scooterDist,
+        hasKey: st.hasKey, doorKicked: st.doorKicked, scooterOn: st.scooterOn, scooterDist: st.scooterDist, scooterSteer: st.scooterSteer,
+        scooterSpeed: st.scooterSpeed, finished: st.finished,
         boss: { on: st.boss.on, phase: st.boss.phase, hp: st.boss.hp, maxHp: st.boss.maxHp, slime: st.boss.slime, shield: st.boss.shield, surrendered: st.boss.surrendered },
         endless: { wave: st.endless.wave, phase: st.endless.phase, left: Math.round(st.endless.left), affix: st.endless.affix, score: st.endless.score }
       };
     },
     applySnapshot: function (snap) {
       if (!snap) return;
-      var prevAct = st.act, prevBoss = st.boss.on, prevScooter = st.scooterOn, prevFinish = st.finished;
+      var prevAct = st.act, prevBoss = st.boss.on, prevScooter = st.scooterOn;
       st.active = !!snap.active;
       st.mode = snap.mode || st.mode;
       st.act = snap.act || 1;
       if (snap.cageOpen && !st.cageOpen) openCage();
       if (snap.hasGun && !st.hasGun) pickupGun();
-      if (snap.hasKey) st.hasKey = true;
+      st.hasKey = !!snap.hasKey;
       if (snap.doorKicked && !st.doorKicked) kickDoor();
       st.scooterOn = !!snap.scooterOn;
       st.scooterDist = snap.scooterDist || 0;
+      st.scooterSteer = snap.scooterSteer || 0;
+      st.scooterSpeed = snap.scooterSpeed || 0;
       if (snap.boss) {
         st.boss.on = !!snap.boss.on;
         st.boss.phase = snap.boss.phase || 1;
@@ -1029,7 +1064,7 @@
         st.boss.maxHp = snap.boss.maxHp || 300;
         st.boss.slime = snap.boss.slime || 0;
         st.boss.shield = !!snap.boss.shield;
-        if (snap.boss.surrendered && !st.boss.surrendered) { st.boss.surrendered = true; st.hasKey = true; }
+        st.boss.surrendered = !!snap.boss.surrendered;
       }
       if (snap.endless) {
         st.endless.wave = snap.endless.wave || 1;
@@ -1038,10 +1073,13 @@
         st.endless.affix = snap.endless.affix || null;
         st.endless.score = snap.endless.score || 0;
       }
-      if (st.act !== prevAct && host && host.toast) host.toast('进入第' + st.act + '幕');
-      if (st.scooterOn && !prevScooter && NS.audio && NS.audio.bgm) NS.audio.bgm('escape');
+      if (st.mode === 'story' && (st.act !== prevAct || !host.pending('net_act'))) {
+        var act = Story.acts[st.act];
+        if (act) setTask('net_act', act.name + '：' + act.tip, st.act > 1);
+      }
+      if (st.scooterOn && !prevScooter) showScooter();
       else if (st.boss.on && !prevBoss && NS.audio && NS.audio.bgm) NS.audio.bgm('boss');
-      if (st.scooterOn && st.scooterDist >= 32 && !prevFinish) finishEscape();
+      if (snap.finished) finishEscape();
       syncHud();
     }
   };

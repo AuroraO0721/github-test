@@ -20,7 +20,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-windows-exe-${{ github.ref }}
+  group: release-windows-exe-${{ github.event_name == 'pull_request' && github.ref || github.ref_type == 'tag' && github.ref_name || inputs.tag || 'latest' }}
   cancel-in-progress: false
 
 jobs:
@@ -65,14 +65,33 @@ jobs:
 
           $isVersionTag = ($env:GITHUB_REF_TYPE -eq 'tag') -or (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG))
           if ($isVersionTag) {
-            $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { $env:INPUT_TAG.Trim() }
+            $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { $env:INPUT_TAG }
+            if ($tag -eq 'latest' -or $tag -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]*$') {
+              throw "无效的版本标签 $tag"
+            }
+            git check-ref-format "refs/tags/$tag"
+            if ($LASTEXITCODE -ne 0) { throw "无效的 Git 标签 $tag" }
+            $builtSha = (git rev-parse HEAD).Trim()
+            if ($LASTEXITCODE -ne 0) { throw '无法确认构建提交' }
+            git ls-remote --exit-code --refs origin "refs/tags/$tag" | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+              git fetch --no-tags origin "refs/tags/$tag"
+              if ($LASTEXITCODE -ne 0) { throw "读取版本标签 $tag 失败" }
+              $tagSha = (git rev-parse 'FETCH_HEAD^{commit}').Trim()
+              if ($LASTEXITCODE -ne 0 -or $tagSha -ne $builtSha) {
+                throw "版本标签 $tag 指向 $tagSha，当前构建来自 $builtSha"
+              }
+            } elseif ($LASTEXITCODE -ne 2) {
+              throw "查询版本标签 $tag 失败"
+            }
             $title = "《夜班 · 67超市》独立桌面版 $tag"
             gh release view $tag *> $null
             if ($LASTEXITCODE -eq 0) {
               gh release upload $tag $asset --clobber
             } else {
-              gh release create $tag $asset --title $title --generate-notes
+              gh release create $tag $asset --target $builtSha --title $title --generate-notes
             }
+            if ($LASTEXITCODE -ne 0) { throw "发布 $tag 失败" }
           } else {
             $tag = 'latest'
             $shortSha = (git rev-parse --short HEAD).Trim()

@@ -86,13 +86,12 @@
         hat.position.y = 0.04;
         m.parts.head.add(hat);
       }
-      if (NS.tex && NS.tex.loadImage && m && m.group) {
-        NS.tex.loadImage('skins/' + sk.id + '.png', function (tex) {
-          if (!tex) return;
+      if (NS.tex && NS.tex.loadHero && m && m.group) {
+        NS.tex.loadHero('skins/' + sk.id + '.png', { repeat: false, noMaps: true }, function (rec) {
+          if (!rec || !rec.tex || m.group.userData.disposed) return;
           m.group.traverse(function (o) {
             if (o.isMesh && o.userData && o.userData.isApron && o.material) {
-              o.material = o.material.clone();
-              o.material.map = tex;
+              o.material.map = rec.tex;
               o.material.needsUpdate = true;
             }
           });
