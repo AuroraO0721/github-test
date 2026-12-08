@@ -252,7 +252,14 @@
     scene.background = new THREE.Color(0x04060a);
     scene.fog = new THREE.FogExp2(0x04060a, 0.046);
 
-    var b = new NS.Batch();
+    var regions = [
+      { id: 'sales', rect: [-8.4, -6.25, 8.4, 6.3] },
+      { id: 'receiving', rect: [-8.4, -12.2, 1.6, -6.25] },
+      { id: 'warehouse_front', rect: [-24.2, -16.0, -8.25, -6.25] },
+      { id: 'warehouse_back', rect: [-24.2, -26.2, -8.25, -16.0] }
+    ];
+    var b = NS.createZoneBatch(regions.concat(NS.marketData ? NS.marketData.rooms : []));
+    var lighting = W.lighting = NS.createLighting(scene);
     var WHITE = 0xffffff, DARK = 0x2a2d33;
 
     /* ---------- 地面 / 天花板 ---------- */
@@ -1040,8 +1047,8 @@
     gmPump.position.set(0.08, 0.015, 0); gunPickup.add(gmPump);
     var gmStock = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.09, 0.042), NS.lam({ color: 0x6a3c1e }));
     gmStock.position.set(-0.34, 0.01, 0); gmStock.rotation.z = 0.14; gunPickup.add(gmStock);
-    var gunGlow = new THREE.PointLight(0x78f0ff, 1.35, 6.5, 1.4);
-    gunGlow.position.set(0, 0.55, 0); gunPickup.add(gunGlow);
+    var gunGlow = lighting.source(gunPickup, 0x78f0ff, 1.35, 6.5, 1.4);
+    gunGlow.position.set(0, 0.55, 0);
     scene.add(gunPickup);
     W.gunPickup = gunPickup;
     W.shotgunPickup = { group: gunPickup, taken: false, pos: [-10.6, 1.15, -24.1] };
@@ -1150,8 +1157,8 @@
     var exitM = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.16),
       new THREE.MeshBasicMaterial({ map: NS.surf.tex.exit(), fog: false }));
     exitM.position.set(-5.5, 2.74, -5.968); scene.add(exitM);
-    var exitL = new THREE.PointLight(0x35d07f, 0.2, 4, 1);      // 停电时也亮着
-    exitL.position.set(-5.5, 2.6, -5.5); scene.add(exitL);
+    var exitL = lighting.source(scene, 0x35d07f, 0.2, 4, 1, 'emergency');
+    exitL.position.set(-5.5, 2.6, -5.5);
     W.exitLight = exitL;
     W.exitSign = exitM; W.exitGreen = NS.surf.tex.exit(); W.exitRed = NS.surf.tex.exit(true);   // Stage 3 / 猎杀时整块牌子变红
 
@@ -1513,37 +1520,37 @@
        所以这里必须给 distance（截止距离），才会按 (1-d/distance)^decay 衰减 */
     var L = {};
     L.ceil = [[-4, 3], [4, 3], [-4, -3], [4, -3]].map(function (p) {
-      var pl = new THREE.PointLight(0xe2ecff, 0.46, 12, 1.1);
-      pl.position.set(p[0], 2.6, p[1]); pl.userData.base = 0.46; scene.add(pl); return pl;
+      var pl = lighting.source(scene, 0xe2ecff, 0.46, 12, 1.1);
+      pl.position.set(p[0], 2.6, p[1]); pl.userData.base = 0.46; return pl;
     });
     L.fridge = [[1.5, -4.7], [6.2, -4.7]].map(function (p) {
-      var pl = new THREE.PointLight(0xa9d8ff, 0.36, 7, 1);
-      pl.position.set(p[0], 1.5, p[1]); pl.userData.base = 0.36; scene.add(pl); return pl;
+      var pl = lighting.source(scene, 0xa9d8ff, 0.36, 7, 1);
+      pl.position.set(p[0], 1.5, p[1]); pl.userData.base = 0.36; return pl;
     });
-    L.back = new THREE.PointLight(0xffcf8a, 0.6, 8, 1);
-    L.back.position.set(0, -0.86, 0); L.back.userData.base = 0.6; W.lamp.add(L.back);
-    L.counter = new THREE.PointLight(0xe2ecff, 0.42, 7.5, 1);
-    L.counter.position.set(-4.4, 2.5, 2.1); L.counter.userData.base = 0.42; scene.add(L.counter);
-    L.rest = new THREE.PointLight(0xdff5ea, 0.62, 7.5, 1);
-    L.rest.position.set(-0.2, 2.7, -9.7); L.rest.userData.base = 0.62; scene.add(L.rest);
-    L.street = new THREE.PointLight(0xffb066, 1.5, 22, 1);
-    L.street.position.set(2.3, 6.0, 10.6); scene.add(L.street);
+    L.back = lighting.source(W.lamp, 0xffcf8a, 0.6, 8, 1);
+    L.back.position.set(0, -0.86, 0); L.back.userData.base = 0.6;
+    L.counter = lighting.source(scene, 0xe2ecff, 0.42, 7.5, 1);
+    L.counter.position.set(-4.4, 2.5, 2.1); L.counter.userData.base = 0.42;
+    L.rest = lighting.source(scene, 0xdff5ea, 0.62, 7.5, 1);
+    L.rest.position.set(-0.2, 2.7, -9.7); L.rest.userData.base = 0.62;
+    L.street = lighting.source(scene, 0xffb066, 1.5, 22, 1);
+    L.street.position.set(2.3, 6.0, 10.6);
     // 仓库的灯：只给没坏的灯配点光源，坏的那盏只能靠手电
     L.wh = W.whFix.filter(function (f) { return f[2] > 0; }).map(function (f) {
-      var pl = new THREE.PointLight(0xdfe8ff, 0.7, 14, 1);
-      pl.position.set(f[0], 3.45, f[1]); pl.userData.base = 0.7; scene.add(pl); return pl;
+      var pl = lighting.source(scene, 0xdfe8ff, 0.7, 14, 1);
+      pl.position.set(f[0], 3.45, f[1]); pl.userData.base = 0.7; return pl;
     });
     // 补光：模拟墙面和水泥地互相反射的那点光，不然背光面会死黑
     L.whFill = [[-16.1, -11.1], [-16.1, -17.9], [-9.6, -14.5], [-16.5, -23.4]].map(function (p) {
-      var pl = new THREE.PointLight(0xcfd8e6, 0.22, 15, 1);
-      pl.position.set(p[0], 1.3, p[1]); pl.userData.base = 0.22; scene.add(pl); return pl;
+      var pl = lighting.source(scene, 0xcfd8e6, 0.22, 15, 1);
+      pl.position.set(p[0], 1.3, p[1]); pl.userData.base = 0.22; return pl;
     });
     L.whFix = W.whFix;
     L.amb = new THREE.AmbientLight(0x8fa3c4, 0.1); scene.add(L.amb);
     // 猎杀用的红色应急灯：平时强度为 0（着色器里一直存在，不会临时重编译卡顿），跳闸后缓慢脉动
     L.emg = [[0, 2.7, 0.5, 13], [-5, 2.6, -9, 8], [-16.5, 3.6, -14.5, 18], [-9.6, 3.6, -9.6, 14], [-22.6, 3.6, -22.2, 16]].map(function (p) {
-      var pl = new THREE.PointLight(0xff2418, 0, p[3], 1);
-      pl.position.set(p[0], p[1], p[2]); pl.userData.base = p[0] < -8.2 ? 2.4 : 1.7; scene.add(pl);
+      var pl = lighting.source(scene, 0xff2418, 0, p[3], 1, 'emergency');
+      pl.position.set(p[0], p[1], p[2]); pl.userData.base = p[0] < -8.2 ? 2.4 : 1.7;
       var box = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.07, 0.14),
         new THREE.MeshBasicMaterial({ color: 0x2a0a08 }));
       box.position.set(p[0], p[0] < -8.2 ? 4.93 : 3.16, p[2]); scene.add(box);
@@ -1559,14 +1566,7 @@
     L.flash.target.position.set(0, 0, -1);
     W.lights = L;
 
-    W.panels = L.ceil.map(function (pl) {
-      var m = new THREE.MeshBasicMaterial({ color: 0xffffff });
-      [-1.2, 1.2].forEach(function (dx) {
-        var p = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.04, 0.46), m);
-        p.position.set(pl.position.x + dx, 3.17, pl.position.z); scene.add(p);
-      });
-      return m;
-    });
+    W.panels = L.ceil.map(function (pl) { return lighting.panelPair(pl.position.x, 3.17, pl.position.z, 1.6, 1.2); });
     W.panelCounter = new THREE.MeshBasicMaterial({ color: 0xffffff });
     var cp = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.04, 0.46), W.panelCounter);
     cp.position.set(-4.4, 3.17, 2.1); scene.add(cp);
@@ -1655,18 +1655,31 @@
     };
 
     if (NS.buildMarket) NS.buildMarket(scene, W, b);
-    var staticMesh = b.build();
-    staticMesh.traverse(function (mesh) {
-      if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true; }
-    });
+    var rooms = (NS.marketData ? NS.marketData.rooms : []).concat([
+      { rect: [-8, -6, 8, 6], ceil: 3.2 }, { rect: [-8, -12, -2, -6], ceil: 3.2 },
+      { rect: [-1.8, -11.8, 1.4, -7.6], ceil: 2.9 }, { rect: [WX0, WZ0, WX1, WZ1], ceil: WHH }
+    ]);
+    W.getCeilingAt = function (x, z) {
+      var room = rooms.find(function (entry) {
+        var r = entry.rect;
+        return x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3];
+      });
+      return room ? room.ceil : Infinity;
+    };
+    W.zoneMeshes = {};
+    var staticMesh = b.build(W.zoneMeshes);
     scene.add(staticMesh);
     W.staticMesh = staticMesh;
 
     /* ---------- 环境反射：站在店中央把场景拍成一张立方体图（实拍贴图到位后再自动重烘一次） ---------- */
-    NS.surf.bakeEnv(renderer, scene, 0, 1.3, 0);
-    if (NS.tex) NS.tex.onStoreReady(function () {
+    var envProbe = new THREE.Object3D();
+    envProbe.position.set(0, 1.3, 0);
+    function bakeEnv() {
+      lighting.prepare(envProbe, performance.now());
       NS.surf.bakeEnv(renderer, scene, 0, 1.3, 0);
-    });
+    }
+    bakeEnv();
+    if (NS.tex) NS.tex.onStoreReady(bakeEnv);
 
     return W;
   };

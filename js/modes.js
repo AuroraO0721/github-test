@@ -4,6 +4,8 @@
   var NS = (window.NS = window.NS || {});
   var Story = NS.story || {};
   var host = null;
+  var reportDesk, register, guestCanReport = false;
+  var REPORT_RANGE = 3.2, CHALLENGE_RANGE = 3.2;
 
   var st = {
     active: false,
@@ -215,7 +217,7 @@
 
     if (n === 1) {
       if (NS.audio && NS.audio.bgm) NS.audio.bgm('shift');
-      setTask('act_work', '第一幕：完成超市派活或激怒老板（E互动）', false);
+      setTask('act_work', '第一幕：完成两项工作后，到老板办公室汇报', false);
       if (host && host.sub) host.sub(Story.acts[1].tip, false, 4500);
     } else if (n === 2) {
       if (NS.audio && NS.audio.bgm) NS.audio.bgm('chase');
@@ -227,7 +229,7 @@
       if (host && host.flickerLights) host.flickerLights(5);
     } else if (n === 3) {
       if (NS.audio && NS.audio.bgm) NS.audio.bgm('chase');
-      setTask('act_cage', '第三幕：拾取 M870 散弹枪并糊脸教做人！', true);
+      setTask('act_cage', '第三幕：拾取 M870 散弹枪，回收银区找老板对质', true);
       if (NS.voice) NS.voice.say('rk_cage_hint', { prio: 3, force: true });
       if (host && host.sub) host.sub(Story.acts[3].tip, false, 5000);
     } else if (n === 4) {
@@ -363,10 +365,6 @@
       return { type: 'boss', label: nowT < st.boss.weakUntil ? '破防暴击!' : '粘液轰Boss!' };
     }
 
-    if (st.mode === 'story' && st.act === 3 && (id === 'clown' || id === 'lecturer')) {
-      if (st.stats.hits >= 3 || st.actT > 12) setAct(4);
-    }
-
     if (st.mode === 'endless' && (id === 'lecturer' || id === 'poodle')) {
       a.hp = (a.hp || 60) - (hit.damage || 15);
       if (a.hp <= 0) {
@@ -462,6 +460,75 @@
       if (st.mode === 'story' && st.act < 3) setAct(3);
       if (st.mode === 'story') host.checkpoint();
     }
+  }
+
+  function canOpenCage() {
+    return !st.cageOpen && (!st.active || st.mode !== 'story' || st.act >= 2);
+  }
+
+  function evaluateStoryTransitions(ctx) {
+    if (ctx.mode !== 'story' || !ctx.active || ctx.day !== 1 || !ctx.tutorialDone) return 0;
+    var canReport = ctx.shiftMin + 1e-9 >= 12 && (ctx.requiredTasksCompleted || ctx.bossMood >= 24 || ctx.shiftMin >= 360);
+    if (ctx.act === 1 && ctx.playerZone === 'office' && canReport && !ctx.activeThreat && ctx.storyFlags.reported) return 2;
+    if (ctx.act === 3 && ctx.playerZone === 'cashier' && ctx.hasGun && !ctx.bossOrDomainActive && ctx.storyFlags.challenged) return 4;
+    return 0;
+  }
+
+  function storyContext(zone, action) {
+    var G = host.G, market = NS.market;
+    var bossOrDomainActive = st.boss.on || market.domainOn();
+    var storyFlags = {};
+    storyFlags[action] = true;
+    return {
+      mode: st.mode, act: st.act, active: st.active && !st.finished && !G.over && !(G.hunt && G.hunt.exec),
+      day: NS.time.state.day, shiftMin: G.min, tutorialDone: G.flags.tutorialDone !== false,
+      requiredTasksCompleted: market.workDone() >= 2, bossMood: market.bossMood(), playerZone: zone,
+      activeThreat: !!(G.hunt || G.invHunt || bossOrDomainActive), bossOrDomainActive: bossOrDomainActive,
+      hasGun: st.hasGun, storyFlags: storyFlags
+    };
+  }
+
+  function reportReady() {
+    return st.act === 1 && evaluateStoryTransitions(storyContext('office', 'reported')) === 2;
+  }
+
+  function canReportStory(pos) {
+    pos = pos || host.P;
+    return st.act === 1 && (isGuest() ? guestCanReport : reportReady()) &&
+      Math.hypot(pos.x - reportDesk.x, pos.z - reportDesk.z) <= REPORT_RANGE &&
+      NS.nav.isInZone(pos.x, pos.z, 'office');
+  }
+
+  function tryReportStory(pos) {
+    if (isGuest() || !canReportStory(pos)) return false;
+    host.G.flags.reported = true;
+    setAct(2);
+    return true;
+  }
+
+  function canChallengeBoss(pos) {
+    pos = pos || host.P;
+    return st.act === 3 && Math.hypot(pos.x - register.x, pos.z - register.z) <= CHALLENGE_RANGE &&
+      evaluateStoryTransitions(storyContext('cashier', 'challenged')) === 4;
+  }
+
+  function tryChallengeBoss(pos) {
+    if (isGuest() || !canChallengeBoss(pos)) return false;
+    host.G.flags.challenged = true;
+    host.endStoryHunts();
+    setAct(4);
+    return true;
+  }
+
+  function bindStoryInteraction(pos, range, label, kind, ready, attempt) {
+    host.addInt({
+      pos: pos, range: range, angle: 0.85, prio: 5,
+      enabled: ready, label: function () { return label; },
+      act: function () {
+        if (isGuest()) { if (ready()) NS.net.sendInteract(kind); }
+        else attempt();
+      }
+    });
   }
 
   /* ================= 正门踢开 & 电驴跑路 ================= */
@@ -752,15 +819,23 @@
     var bal = $('shop-snacks');
     if (bal) bal.textContent = '当前棍母辣条：' + snacks + ' 包';
     var items = Story.shopItems || [];
-    box.innerHTML = items.map(function (it) {
-      var can = snacks >= it.cost;
-      return '<div class="shop-item">' +
-        '<div><b>' + it.name + '</b><div class="shop-desc">' + it.desc + '</div></div>' +
-        '<button class="btn shop-buy" data-id="' + it.id + '"' + (can ? '' : ' disabled') + '>' + it.cost + ' 包兑换</button>' +
-        '</div>';
-    }).join('');
-    box.querySelectorAll('.shop-buy').forEach(function (btn) {
-      btn.onclick = function () { buyShopItem(btn.getAttribute('data-id')); };
+    box.replaceChildren();
+    items.forEach(function (it) {
+      var row = document.createElement('div'), details = document.createElement('div');
+      var name = document.createElement('b'), desc = document.createElement('div');
+      var btn = document.createElement('button');
+      row.className = 'shop-item';
+      name.textContent = it.name;
+      desc.className = 'shop-desc';
+      desc.textContent = it.desc;
+      btn.className = 'btn shop-buy';
+      btn.dataset.id = it.id;
+      btn.disabled = snacks < it.cost;
+      btn.textContent = it.cost + ' 包兑换';
+      btn.addEventListener('click', function () { buyShopItem(it.id); });
+      details.append(name, desc);
+      row.append(details, btn);
+      box.appendChild(row);
     });
   }
 
@@ -836,6 +911,7 @@
 
   function reset() {
     Object.assign(st, JSON.parse(initialState));
+    guestCanReport = false;
     if (host && host.setSpeed) host.setSpeed(1);
     if (NS.npc) NS.npc.list().forEach(function (a) { if (a.modeOwned) NS.npc.despawn(a.id); });
     shockRings.forEach(function (sr) { NS.disposeModel(sr.mesh); });
@@ -863,13 +939,13 @@
     if (NS.audio && NS.audio.bgm) NS.audio.bgm('off');
   }
 
-  function update(dt) {
+  function update(dt, storyDt) {
     if (!st.active || st.finished) return;
     if (isGuest()) {
       if (st.scooterOn) updateScooter(dt);
       return;
     }
-    st.actT += dt;
+    st.actT += storyDt === undefined ? dt : storyDt;
     updateShockwaves(dt);
     // Boss 第 3 阶段抛掷奶罐弹轨迹与命中判定
     for (var pi = bossProjectiles.length - 1; pi >= 0; pi--) {
@@ -892,15 +968,7 @@
     }
     if (st.scooterOn) { updateScooter(dt); return; }
 
-    if (st.mode === 'story') {
-      if (st.act === 1 && st.actT > 42) {
-        setAct(2);
-      } else if (st.act === 2 && !st.cageOpen && host) {
-        // 如果玩家提前冲到仓库铁笼附近则提醒撬锁
-      } else if (st.act === 3 && st.hasGun && st.actT > 16) {
-        setAct(4);
-      }
-    } else if (st.mode === 'endless') {
+    if (st.mode === 'endless') {
       if (st.endless.phase === 'combat') {
         st.endless.left -= dt;
         if (st.endless.left <= 0 && !st.boss.on) {
@@ -928,12 +996,25 @@
   }
 
   NS.modes = {
-    init: function (h) { host = h; bindShopButtons(); },
+    init: function (h) {
+      host = h; bindShopButtons();
+      reportDesk = new host.THREE.Vector3().fromArray(NS.marketData.poi.bossDesk);
+      register = host.W.poi.register;
+      bindStoryInteraction(reportDesk, REPORT_RANGE, '<b>E</b> 向老板汇报夜班工作', 'report', canReportStory, tryReportStory);
+      bindStoryInteraction(register, CHALLENGE_RANGE, '<b>E</b> 和胖小丑当面对质', 'challenge', canChallengeBoss, tryChallengeBoss);
+    },
     start: start,
     reset: reset,
     update: update,
     setAct: setAct,
+    evaluateStoryTransitions: evaluateStoryTransitions,
+    canReportStory: canReportStory,
+    tryReportStory: tryReportStory,
+    canChallengeBoss: canChallengeBoss,
+    tryChallengeBoss: tryChallengeBoss,
     openCage: function () { if (!isGuest()) openCage(); },
+    canOpenCage: canOpenCage,
+    tryOpenCage: function () { if (!isGuest() && canOpenCage()) openCage(); },
     pickupGun: function () { if (!isGuest() && st.cageOpen) pickupGun(); },
     kickDoor: function () { if (!isGuest()) kickDoor(); },
     mountScooter: function () { if (!isGuest()) mountScooter(); },
@@ -946,11 +1027,7 @@
     closeShopToExtract: closeShopToExtract,
     startBoss: startBoss,
     finishBoss: finishBoss,
-    onJobDone: function () {
-      if (!st.active || isGuest()) return;
-      if (NS.Rocket && NS.Rocket.giveSnacks) { NS.Rocket.giveSnacks(2, '完成工作'); st.stats.snacksEarned += 2; }
-      if (st.mode === 'story' && st.act === 1) setAct(2);
-    },
+    onJobPaid: function (reward) { if (st.active && !isGuest()) st.stats.snacksEarned += reward; },
     onShotFired: function () { st.stats.shots++; },
     onMilkFaceHit: function () { st.stats.milkFaceCount++; },
     onRescueDone: function () { st.stats.rescues++; },
@@ -1037,6 +1114,7 @@
     snapshot: function () {
       return {
         active: st.active, mode: st.mode, act: st.act, cageOpen: st.cageOpen, hasGun: st.hasGun,
+        canReport: isGuest() ? guestCanReport : reportReady(),
         hasKey: st.hasKey, doorKicked: st.doorKicked, scooterOn: st.scooterOn, scooterDist: st.scooterDist, scooterSteer: st.scooterSteer,
         scooterSpeed: st.scooterSpeed, finished: st.finished,
         boss: { on: st.boss.on, phase: st.boss.phase, hp: st.boss.hp, maxHp: st.boss.maxHp, slime: st.boss.slime, shield: st.boss.shield, surrendered: st.boss.surrendered },
@@ -1049,6 +1127,7 @@
       st.active = !!snap.active;
       st.mode = snap.mode || st.mode;
       st.act = snap.act || 1;
+      guestCanReport = !!snap.canReport;
       if (snap.cageOpen && !st.cageOpen) openCage();
       if (snap.hasGun && !st.hasGun) pickupGun();
       st.hasKey = !!snap.hasKey;

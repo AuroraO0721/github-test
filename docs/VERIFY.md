@@ -2,6 +2,57 @@
 
 本文件只记录**实际执行过**的验证命令、覆盖场景与实测输出。
 
+## 2026-12-08 收口修复验收（FIX-01 至 FIX-09）
+
+本轮使用 `main @ 8d607a9` 加工作区原有改动，在 Windows 上运行 Node.js v24.21.0、Microsoft Edge 无头模式和 Go 1.27.0。
+
+| 检查 | 实测结果 |
+| --- | --- |
+| `node tools/verify_v2.mjs` | 退出码 `0`。派发与超时分别为 `0/1`，完成两单为 `2/2`，工资结算不占工作数。污渍超时后清除，新旧快照恢复均无残留。收发序号互不影响，未建图、缺边和省略边判定函数的路径查询均通过。 |
+| 灯光单测 | 硬件点光源为 12。9 盏常规灯关闭时，6 盏应急灯均亮。12 盏常规灯与 4 盏应急灯同时竞争时，实际分到 9 个常规槽、2 个应急槽。16 ms 后淡入约 13.3%，120 ms 后完全点亮。两台相机在 150 ms 内分别复用选灯结果。 |
+| 浏览器工作场景（`NS_VERIFY_WORK=1`） | 退出码 `0`。键盘搬箱理货、长按 `E` 清洁分别到账 2 包、1 包辣条。失败统计为 `2/2`，`modes.snapshot().canReport === true`，在办公室按 `E` 进入第二幕。通过调试入口取得 M870 后，把玩家放到原收银区外的 `(-1.0, 3.0)`。启动王警卫猎杀后实测 6 盏应急灯均亮，按 `E` 进入第四幕，Boss 启动且旧猎杀结束。 |
+| 浏览器双端联机与黑市（`NS_VERIFY_WORK=1`） | 两个 Edge 页面经本地真实 WebSocket 入房。房主拒绝只做一单、离办公桌太远或人在办公室外的汇报请求，也拒绝无枪、超距的对质请求。客机在合法站位按 `E` 分别推进到第二、第四幕，两端同步进入 Boss 战，房主的盘点猎杀和停电标志均清除。黑市显示 8 件商品和余额，测试名称中的标签显示为纯文本，点击工作鞋实扣 3 包辣条。两端无浏览器运行时异常。 |
+| 浏览器待机（`NS_VERIFY_IDLE=1`） | 退出码 `0`。实测 120.05 个对局秒后仍处于第一幕，Boss 未启用。 |
+| 浏览器出生点、导航和灯光 | 第一人称出生点 `renderer.info.render.calls` 在工作局连续 5 次为 `173`，待机局连续 5 次为 `171`。`NS.nav.zoneCount()` 为 `17`，全部区域的矩形边界和中心点查询通过，路点图无坏边或不可达路点。两局均统计到 12 盏硬件点光源。 |
+| `go test ./...`（`tools/exe`） | 退出码 `0`，两个包均通过编译，Go 报告没有测试文件。 |
+| `go vet -unsafeptr=false ./...`（`tools/exe`） | 退出码 `0`，无诊断。默认 `go vet ./...` 退出码 `1`，仍为原有的 9 条 `unsafe.Pointer`，位置为 `main.go:651` 与 `webview2_windows.go:73、140、141、142、153、158、163、539`。 |
+| `powershell -ExecutionPolicy Bypass -File tools/build_exe.ps1` | 退出码 `0`。`夜班.exe` 与 `tools/exe/assets.zip` 构建时间均为 2026-12-08 23:21:21（UTC+8）。资源包包含 `js/core/` 和 `js/world/` 的全部 5 个模块，逐个校验 SHA-256 与源码相同。 |
+| `Start-Process -FilePath (Resolve-Path -LiteralPath '夜班.exe').Path -ArgumentList '--smoke-test' -PassThru -Wait` | 退出码 `0`。记录为 `HTTP_OK` 与 `WV2_READY`，无错误报告或弹窗。桌面场景通过难度、躲藏、猎杀开始与结束、新旧检查点恢复和失败演出检查。 |
+
+浏览器验证用 `node tools/serve.js 8123` 启动开发服务。两种场景分别运行，在同一个 PowerShell 中复测时按下列顺序切换环境变量。
+
+```powershell
+$env:NS_VERIFY_ORIGIN = 'http://127.0.0.1:8123/'; $env:NS_VERIFY_WORK = '1'; node tools/verify_v2.mjs
+Remove-Item Env:NS_VERIFY_WORK
+$env:NS_VERIFY_IDLE = '1'; node tools/verify_v2.mjs
+Remove-Item Env:NS_VERIFY_IDLE,Env:NS_VERIFY_ORIGIN
+```
+
+验收后关闭了本轮 HTTP 服务和无头浏览器，清理了浏览器临时配置目录和烟测日志。清理后再次校验打包资源并运行桌面烟测，退出码仍为 `0`。
+
+### 此前底座重构核验（历史记录）
+
+| 检查 | 实测结果 |
+| --- | --- |
+| JavaScript 语法与模块回归 | `node tools/verify_v2.mjs` 通过。覆盖三档时钟、暂停、定时器取消、快照顺序、事件订阅、空间碰撞、A* 绕障、工作提醒、宽限期与跨检查点的奖励去重。 |
+| 浏览器正常操作 | Chromium 从大厅开始剧情，按键搬箱、理货和清洁。两单分别到账 2 包和 1 包辣条，向老板按 `E` 汇报后进入第二幕。另一局原地等待 120 个对局秒，仍在第一幕。 |
+| 现有地图图形与导航 | `graphBad()` 返回空数组，路点从起点全部可达，场景有 12 盏硬件点光源。第一人称出生位置一次采样为 182 次绘制调用，距 `< 180` 目标仍有差距。 |
+| 开发服务和 Windows EXE | 五个子目录模块的 HTTP 请求均成功。`go test ./...`、资源打包、Windows 编译和 WebView2 启动烟测通过。桌面烟测包含新旧格式检查点的时钟恢复、躲藏和失败演出。 |
+| Go 静态分析 | `go vet ./...` 仍报告原有的 9 条 Windows/WebView2 `unsafe.Pointer` 诊断。关闭这一项分析器后，其余检查通过。 |
+
+在 PowerShell 中运行浏览器用例前，先启动 `node tools/serve.js 8123`。分别运行两种场景，关闭上一种场景的环境变量后再切换。
+
+```powershell
+$env:NS_VERIFY_ORIGIN = 'http://127.0.0.1:8123/'
+$env:NS_VERIFY_WORK = '1'
+node tools/verify_v2.mjs
+Remove-Item Env:NS_VERIFY_WORK
+$env:NS_VERIFY_IDLE = '1'
+node tools/verify_v2.mjs
+```
+
+本轮实玩覆盖现有地图的工作与汇报流程。1,344 m² 地图、七天流程、完整联机世界同步和四波无尽自然通关仍待实现或核验。
+
 ## 一、双端无头 Chrome + 真实 WebSocket 联机全链路自动化测试
 
 - **运行环境**：Windows 11 + `node v24.19.0`（零依赖 `tools/serve.js 8123`）+ Google Chrome (`--headless=new --use-angle=swiftshader --enable-webgl`)，同时打开 Tab A（房主）与 Tab B（客机）经 `/ws` 实时 WebSocket 互联，并通过 CDP `Network.responseReceived`、`Runtime.exceptionThrown`、`Runtime.consoleAPICalled` 监控全程错误。

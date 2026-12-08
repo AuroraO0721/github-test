@@ -346,8 +346,14 @@
     }
     if (m.t === 'rescue' && st.isHost && peer) rescue(peer, m.targetId);
     if (m.t === 'interact' && st.isHost && peer && !peer.downed && !st.failed) {
+      if (m.kind === 'report' || m.kind === 'challenge') {
+        var actorPos = { x: peer.tx, z: peer.tz };
+        if (m.kind === 'report') NS.modes.tryReportStory(actorPos);
+        else NS.modes.tryChallengeBoss(actorPos);
+        return;
+      }
       var W = host.W, action = null, pos = null, range = 0;
-      if (m.kind === 'cage' && W.cageDoor) { action = NS.modes.openCage; pos = W.cageDoor.pos; range = 2.8; }
+      if (m.kind === 'cage' && W.cageDoor) { action = NS.modes.tryOpenCage; pos = W.cageDoor.pos; range = 2.8; }
       if (m.kind === 'gun' && W.cageDoor && W.cageDoor.open) { action = NS.modes.pickupGun; pos = W.cageGunPos; range = 2.5; }
       if (m.kind === 'door' && NS.modes.state().hasKey) { action = NS.modes.kickDoor; pos = { x: 0, z: 6 }; range = 3.1; }
       if (m.kind === 'scooter' && W.scooter) { action = NS.modes.mountScooter; pos = W.scooter.home; range = 3.2; }
@@ -360,7 +366,7 @@
   }
 
   function applyWorld(m) {
-    host.applyNetClock(m.minute);
+    host.applyNetClock(m.minute, m.clock);
     if (m.players) {
       Object.keys(st.peers).forEach(function (id) { if (!m.players[id]) removePeer(id); });
       Object.keys(m.players).forEach(function (id) {
@@ -613,7 +619,11 @@
     if (st.syncAccum < 0.05) return;
     st.syncAccum = 0;
     if (st.isHost) publishState();
-    else sendPacket({
+    else sendClientState();
+  }
+
+  function sendClientState() {
+    sendPacket({
       t: 'cstate', x: host.P.x, z: host.P.z, yaw: host.P.yaw,
       crouch: !!host.G.crouch, hidden: host.playerHidden(), weapon: NS.weapons.state().cur
     });
@@ -638,7 +648,7 @@
       return { id: a.id, x: a.x, z: a.z, yaw: a.yaw, pose: a.pose, active: a.active, visible: a.visible, slime: a.slime || 0 };
     });
     sendPacket({
-      t: 'state', mode: st.matchMode, ffMilk: st.ffMilk, minute: host.G.min,
+      t: 'state', mode: st.matchMode, ffMilk: st.ffMilk, minute: host.G.min, clock: NS.time.netSnapshot(),
       players: players, npcs: npcs, modes: NS.modes.snapshot(), domain: NS.market.domainSnapshot(), failed: st.failed
     });
   }
@@ -724,7 +734,10 @@
       if (st.active && st.connected) sendPacket({ t: 'meme', lineId: lineId, text: text });
     },
     sendInteract: function (kind) {
-      if (st.active && st.connected && !st.isHost) sendPacket({ t: 'interact', kind: kind });
+      if (st.active && st.connected && !st.isHost) {
+        if (st.matchId && (kind === 'report' || kind === 'challenge')) sendClientState();
+        sendPacket({ t: 'interact', kind: kind });
+      }
     },
     checkMilkHit: checkMilkHit,
     triggerLocalDowned: triggerLocalDowned,

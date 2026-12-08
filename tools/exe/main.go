@@ -301,7 +301,11 @@ func main() {
         // 4. Test checkpoint snapshot + applyCheckpoint round-trip
         var snap = D.snapshot();
         D.applyCheckpoint(snap);
-        tests.cpOk = D.G.started && Math.abs(D.G.min - snap.min) < 0.01;
+        D.update(3);
+        tests.cpOk = D.G.started && Math.abs(D.G.min - snap.min - 1) < 0.01;
+        delete snap.time;
+        D.applyCheckpoint(snap);
+        tests.cpOk = tests.cpOk && Math.abs(D.G.min - snap.min) < 0.01;
         // 5. Test execute -> die cleanup
         D.startHunt(true);
         D.execute();
@@ -437,6 +441,11 @@ func runSmokeHTTPCheck(baseURL string) error {
 		"/",
 		"/three.min.js",
 		"/js/game.js",
+		"/js/core/event-bus.js",
+		"/js/core/time-system.js",
+		"/js/world/lighting.js",
+		"/js/world/navigation.js",
+		"/js/world/zone-batch.js",
 		"/js/textures.js",
 		"/assets/tex/floor.jpg",
 		"/assets/tex/glass_rain.png",

@@ -403,7 +403,7 @@
     for (i = 0; i < Math.min(2, cands.length); i++) {
       var c = cands[i], g = soldierMesh(), col = [c.x - 0.32, c.z - 0.32, c.x + 0.32, c.z + 0.32];
       g.position.set(c.x, 0, c.z); g.rotation.y = Math.atan2(P.x - c.x, P.z - c.z);
-      host.scene.add(g); host.W.colliders.push(col);
+      host.scene.add(g); NS.nav.addCollider(col);
       soldiers.push({ g: g, col: col, until: time + rr(8, 11) });
     }
     if (cands.length) emit('npc:soldiers', { by: a.id, x: P.x, z: P.z });
@@ -416,7 +416,7 @@
       if (left < 0.5) s.g.visible = Math.floor(left * 12) % 2 === 0;          // 消失前闪两下
       if (left <= 0) {
         host.scene.remove(s.g);
-        var ci = host.W.colliders.indexOf(s.col); if (ci >= 0) host.W.colliders.splice(ci, 1);
+        NS.nav.removeCollider(s.col);
         soldiers.splice(i, 1);
       }
     }
@@ -643,7 +643,7 @@
   }
   function restore(s) {
     agents.slice().forEach(function (a) { despawn(a.id); });
-    soldiers.forEach(function (x) { host.scene.remove(x.g); var ci = host.W.colliders.indexOf(x.col); if (ci >= 0) host.W.colliders.splice(ci, 1); });
+    soldiers.forEach(function (x) { host.scene.remove(x.g); NS.nav.removeCollider(x.col); });
     soldiers = [];
     portals.slice().forEach(closePortal);
     playerSlow = 1; slowUntil = 0; trail = [];

@@ -164,11 +164,12 @@ function request(req, res) {
   if (reqPath === '/favicon.ico') { res.writeHead(204); res.end(); return; }
   if (reqPath === '/') reqPath = '/index.html';
   var ext = path.extname(reqPath).toLowerCase();
-  var allowed = reqPath === '/index.html' || reqPath === '/three.min.js' ||
-    /^\/js\/[a-z0-9-]+\.js$/.test(reqPath) ||
+  var cleanSegments = reqPath.split('/').every(function (part) { return part !== '..' && part !== '.'; });
+  var allowed = cleanSegments && (reqPath === '/index.html' || reqPath === '/three.min.js' ||
+    /^\/js\/(?:[a-z0-9-]+\/)*[a-z0-9-]+\.js$/.test(reqPath) ||
     ((/^\/assets\/(?:tex|audio|voice)\/[a-z0-9_./-]+$/i.test(reqPath) ||
       (loopback(req.socket.remoteAddress) && /^\/assets\/voice_dev\/[a-z0-9_./-]+$/i.test(reqPath))) &&
-      reqPath.split('/').every(function (part) { return part !== '..' && part !== '.'; }) && MIME[ext]);
+      MIME[ext]));
   if (!allowed) { res.writeHead(404); res.end(); return; }
   fs.readFile(path.join(ROOT, reqPath), function (err, data) {
     if (err) { res.writeHead(404); res.end('Not Found'); return; }

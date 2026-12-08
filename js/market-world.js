@@ -195,18 +195,13 @@
     /* ---------- 灯：并进 W.lights.ceil / W.panels，闪烁与停电逻辑自动覆盖 ---------- */
     rooms.forEach(function (rm) {
       var L = rm.light, base = Math.round(L.intensity * 0.5 * 100) / 100;
-      var pl = new THREE.PointLight(L.color, base, L.range, 1);
+      var pl = W.lighting.source(scene, L.color, base, L.range, 1);
       pl.position.set(L.x, rm.ceil - 0.6, L.z);
       pl.userData.base = base; pl.userData.col = pl.color.clone(); pl.userData.mkt = rm.id;
-      scene.add(pl); W.lights.ceil.push(pl);
-      var m = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      W.lights.ceil.push(pl);
       var span = (rm.rect[2] - 0.3) - (rm.rect[0] + 0.3);
       var pw = Math.max(0.3, Math.min(1.6, span / 2 - 0.05));
-      [-1, 1].forEach(function (sd) {
-        var p = new THREE.Mesh(new THREE.BoxGeometry(pw, 0.04, 0.46), m);
-        p.position.set(L.x + sd * (pw / 2 + 0.05), rm.ceil - 0.03, L.z); scene.add(p);
-      });
-      W.panels.push(m);
+      W.panels.push(W.lighting.panelPair(L.x, rm.ceil - 0.03, L.z, pw, pw / 2 + 0.05));
     });
 
     /* ---------- 门：pivot 在合页处，门扇朝走廊一侧开门把手 / 观察窗 ---------- */
@@ -372,20 +367,21 @@
     W.colliders.push([15.2, -2.8, 16.2, -2.0]);
     NS.surf.shadow(scene, 15.7, -2.4, 1.3, 1.1, 0.45);
 
-    /* 服务过道：手推车 + 两只纸箱 */
-    b.box(10.15, 0.62, -8.6, 0.4, 0.42, 0.86, 0x9aa0a6, 'mesh');        // 车筐
-    b.box(10.15, 0.4, -8.6, 0.4, 0.03, 0.86, 0x9aa0a6, 'paintMetal');
-    b.beam([10.15, 0.9, -8.19], [10.15, 1.02, -8.14], 0.03, 0.03, 0x2b2f36, 'dark');
-    b.box(10.15, 1.02, -8.14, 0.42, 0.03, 0.03, 0xc5281c, 'dark');        // 把手
+    /* 手推车和空箱放在卸货区东墙，给服务过道留连续净宽。 */
+    var cartX = 10.05, cartZ = -18.1;
+    b.box(cartX, 0.62, cartZ, 0.4, 0.42, 0.86, 0x9aa0a6, 'mesh');
+    b.box(cartX, 0.4, cartZ, 0.4, 0.03, 0.86, 0x9aa0a6, 'paintMetal');
+    b.beam([cartX, 0.9, cartZ + 0.41], [cartX, 1.02, cartZ + 0.46], 0.03, 0.03, 0x2b2f36, 'dark');
+    b.box(cartX, 1.02, cartZ + 0.46, 0.42, 0.03, 0.03, 0xc5281c, 'dark');
     [[-0.17, -0.36], [0.17, -0.36], [-0.17, 0.36], [0.17, 0.36]].forEach(function (p) {
-      b.box(10.15 + p[0], 0.07, -8.6 + p[1], 0.04, 0.14, 0.04, 0x1a1c1f, 'dark');
-      b.box(10.15 + p[0], 0.28, -8.6 + p[1], 0.03, 0.24, 0.03, 0x8a8f96, 'paintMetal');
+      b.box(cartX + p[0], 0.07, cartZ + p[1], 0.04, 0.14, 0.04, 0x1a1c1f, 'dark');
+      b.box(cartX + p[0], 0.28, cartZ + p[1], 0.03, 0.24, 0.03, 0x8a8f96, 'paintMetal');
     });
-    W.colliders.push([9.95, -9.05, 10.35, -8.15]);
-    NS.surf.shadow(scene, 10.15, -8.6, 0.7, 1.2, 0.4);
-    [[-10.4, 0.3], [-10.9, 0.24]].forEach(function (p) {
-      b.box(9.05, p[1] / 2, p[0], 0.46, p[1], 0.44, 0xb89a6a, 'card');
-      W.colliders.push([8.82, p[0] - 0.22, 9.28, p[0] + 0.22]);
+    W.colliders.push([cartX - 0.2, cartZ - 0.45, cartX + 0.2, cartZ + 0.45]);
+    NS.surf.shadow(scene, cartX, cartZ, 0.7, 1.2, 0.4);
+    [[-18.9, 0.3], [-19.4, 0.24]].forEach(function (p) {
+      b.box(cartX, p[1] / 2, p[0], 0.46, p[1], 0.44, 0xb89a6a, 'card');
+      W.colliders.push([cartX - 0.23, p[0] - 0.22, cartX + 0.23, p[0] + 0.22]);
     });
 
     /* 监控室：监控台（4 块发光屏）+ 椅子 + 广播话筒 + 配电箱 */

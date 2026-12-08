@@ -103,17 +103,21 @@ func buildAssetsZip(rootDir, outPath string) (int, int64, error) {
 	}
 
 	// All JS modules
-	jsEntries, err := os.ReadDir(filepath.Join(rootDir, "js"))
+	err = filepath.WalkDir(filepath.Join(rootDir, "js"), func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !d.Type().IsRegular() || !strings.HasSuffix(strings.ToLower(d.Name()), ".js") {
+			return nil
+		}
+		rel, err := filepath.Rel(rootDir, p)
+		if err != nil {
+			return err
+		}
+		return addFile(filepath.ToSlash(rel), true)
+	})
 	if err != nil {
 		return 0, 0, err
-	}
-	for _, e := range jsEntries {
-		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".js") {
-			continue
-		}
-		if err := addFile("js/"+e.Name(), true); err != nil {
-			return 0, 0, err
-		}
 	}
 
 	// Walk assets/ (tex, tex/real_prod, audio)
@@ -195,12 +199,12 @@ func buildIcon() ([]iconFrame, []byte, error) {
 		if fr.size >= 256 {
 			dim = 0
 		}
-		ico.WriteByte(dim)                                           // Width
-		ico.WriteByte(dim)                                           // Height
-		ico.WriteByte(0)                                             // ColorCount
-		ico.WriteByte(0)                                             // Reserved
-		_ = binary.Write(&ico, binary.LittleEndian, uint16(1))       // Planes
-		_ = binary.Write(&ico, binary.LittleEndian, uint16(32))      // BitCount
+		ico.WriteByte(dim)                                      // Width
+		ico.WriteByte(dim)                                      // Height
+		ico.WriteByte(0)                                        // ColorCount
+		ico.WriteByte(0)                                        // Reserved
+		_ = binary.Write(&ico, binary.LittleEndian, uint16(1))  // Planes
+		_ = binary.Write(&ico, binary.LittleEndian, uint16(32)) // BitCount
 		_ = binary.Write(&ico, binary.LittleEndian, uint32(len(fr.png)))
 		_ = binary.Write(&ico, binary.LittleEndian, offset)
 		offset += uint32(len(fr.png))
@@ -492,10 +496,10 @@ func buildGroupIconResource(frames []iconFrame) []byte {
 		buf.WriteByte(dim)
 		buf.WriteByte(0)
 		buf.WriteByte(0)
-		_ = binary.Write(&buf, binary.LittleEndian, uint16(1))            // Planes
-		_ = binary.Write(&buf, binary.LittleEndian, uint16(32))           // BitCount
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(len(fr.png)))  // BytesInRes
-		_ = binary.Write(&buf, binary.LittleEndian, uint16(i+1))          // nID (matches RT_ICON IDs)
+		_ = binary.Write(&buf, binary.LittleEndian, uint16(1))           // Planes
+		_ = binary.Write(&buf, binary.LittleEndian, uint16(32))          // BitCount
+		_ = binary.Write(&buf, binary.LittleEndian, uint32(len(fr.png))) // BytesInRes
+		_ = binary.Write(&buf, binary.LittleEndian, uint16(i+1))         // nID (matches RT_ICON IDs)
 	}
 	return buf.Bytes()
 }
@@ -677,15 +681,15 @@ func buildCoffAMD64(rsrcData []byte, relocs []uint32) []byte {
 
 	// IMAGE_SECTION_HEADER (40 bytes)
 	out.Write([]byte{'.', 'r', 's', 'r', 'c', 0, 0, 0})
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))               // VirtualSize
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))               // VirtualAddress
-	_ = binary.Write(&out, binary.LittleEndian, uint32(len(rsrcData)))   // SizeOfRawData
-	_ = binary.Write(&out, binary.LittleEndian, rawOff)                  // PointerToRawData
-	_ = binary.Write(&out, binary.LittleEndian, relocOff)                // PointerToRelocations
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))               // PointerToLinenumbers
-	_ = binary.Write(&out, binary.LittleEndian, uint16(len(relocs)))     // NumberOfRelocations
-	_ = binary.Write(&out, binary.LittleEndian, uint16(0))               // NumberOfLinenumbers
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0x40000040))      // CNT_INITIALIZED_DATA | MEM_READ
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))             // VirtualSize
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))             // VirtualAddress
+	_ = binary.Write(&out, binary.LittleEndian, uint32(len(rsrcData))) // SizeOfRawData
+	_ = binary.Write(&out, binary.LittleEndian, rawOff)                // PointerToRawData
+	_ = binary.Write(&out, binary.LittleEndian, relocOff)              // PointerToRelocations
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))             // PointerToLinenumbers
+	_ = binary.Write(&out, binary.LittleEndian, uint16(len(relocs)))   // NumberOfRelocations
+	_ = binary.Write(&out, binary.LittleEndian, uint16(0))             // NumberOfLinenumbers
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0x40000040))    // CNT_INITIALIZED_DATA | MEM_READ
 
 	// Section raw data
 	out.Write(rsrcData)

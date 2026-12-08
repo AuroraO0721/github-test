@@ -257,9 +257,8 @@
     muzzleFlash.visible = false;
     root.add(muzzleFlash);
 
-    muzzleLight = new THREE.PointLight(0xffdf9e, 0, 8, 1.5);
+    muzzleLight = host.W.lighting.source(root, 0xffdf9e, 0, 8, 1.5, 'burst');
     muzzleLight.position.set(0, 0.05, -0.75);
-    root.add(muzzleLight);
 
     host.camera.add(root);
     syncActiveMesh();
@@ -597,26 +596,16 @@
   /* ---------- 每帧更新 ---------- */
   function checkWorldHit(x, y, z) {
     if (y <= 0.04) return { nx: 0, ny: 1, nz: 0 };
-    if (y >= 3.16 && x > -8.4) return { nx: 0, ny: -1, nz: 0 };
-    if (y >= 4.95) return { nx: 0, ny: -1, nz: 0 };
+    if (y >= host.W.getCeilingAt(x, z) - 0.04) return { nx: 0, ny: -1, nz: 0 };
     if (!host.inWorld(x, z)) return { nx: 0, ny: 1, nz: 0 };
-    var cols = host.W.colliders;
-    for (var i = 0; i < cols.length; i++) {
-      var c = cols[i];
-      if (c === host.W.frontDoor.col && host.W.frontDoor.open) continue;
-      if (c === host.W.backDoor.col && host.W.backDoor.open) continue;
-      if (c === host.W.wcDoor.col && host.W.wcDoor.open) continue;
-      if (host.W.cageDoor && c === host.W.cageDoor.col && host.W.cageDoor.open) continue;
-      if (x >= c[0] && x <= c[2] && z >= c[1] && z <= c[3] && y < 2.65) {
-        var dl = x - c[0], dr = c[2] - x, dt2 = z - c[1], db = c[3] - z;
-        var mn = Math.min(dl, dr, dt2, db);
-        if (mn === dl) return { nx: -1, ny: 0, nz: 0 };
-        if (mn === dr) return { nx: 1, ny: 0, nz: 0 };
-        if (mn === dt2) return { nx: 0, ny: 0, nz: -1 };
-        return { nx: 0, ny: 0, nz: 1 };
-      }
-    }
-    return null;
+    var c = y < 2.65 ? host.projectileCollider(x, z) : null;
+    if (!c) return null;
+    var left = x - c[0], right = c[2] - x, near = z - c[1], far = c[3] - z;
+    var nearest = Math.min(left, right, near, far);
+    if (nearest === left) return { nx: -1, ny: 0, nz: 0 };
+    if (nearest === right) return { nx: 1, ny: 0, nz: 0 };
+    if (nearest === near) return { nx: 0, ny: 0, nz: -1 };
+    return { nx: 0, ny: 0, nz: 1 };
   }
 
   function update(dt) {
@@ -853,7 +842,9 @@
     casings.forEach(function (c) { NS.disposeModel(c.mesh); }); casings = [];
     decals.forEach(function (d) { NS.disposeModel(d.mesh); }); decals = [];
     traps.forEach(function (t) { NS.disposeModel(t.mesh); }); traps = [];
-    st.reloading = false; st.pumpT = 0; st.fireT = 0; st.milkFaceT = 0;
+    st.reloading = false; st.pumpT = 0; st.fireT = 0; st.milkFaceT = 0; st.flashT = 0;
+    if (muzzleFlash) muzzleFlash.visible = false;
+    if (muzzleLight) muzzleLight.intensity = 0;
     var mf = document.getElementById('milkface'); if (mf) { mf.classList.remove('on'); mf.style.opacity = 0; }
     updateWeaponHud();
   }
@@ -897,7 +888,7 @@
     },
     restore: function (saved) {
       if (!saved || !saved.state) return;
-      Object.assign(st, saved.state, { adsWant: false, milkFaceT: 0 });
+      Object.assign(st, saved.state, { adsWant: false, milkFaceT: 0, flashT: 0 });
       ammoByWeapon = saved.ammo || {};
       (saved.traps || []).forEach(function (trap) {
         if (trap.until >= host.now()) spawnTrap(trap.x, trap.z, trap.until, trap.radius, trap.opacity);

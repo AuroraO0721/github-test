@@ -10,8 +10,9 @@
   var fx = NS.marketFx || { setBroken: function () {}, setVanished: function () {}, setSpill: function () {}, setDoor: function () {} };
   var items = {}, spills = {}, fac = { light: false, cctv: false, door: false }, jobs = {};
   var carryMesh = null, food = null;
-  var st = { loss: 0, done: 0, fails: 0, assigned: 0, settled: false, fined: 0, pi: 0, carry: null,
-    domain: null, domainDone: false, domainTried: false, pa: 0 };
+  var st = { loss: 0, done: 0, fails: 0, assigned: 0, seq: 0, settled: false, fined: 0, pi: 0, carry: null,
+    bossMood: 0, domain: null, domainDone: false, domainTried: false, pa: 0 };
+  var paid = new Set();
 
   var JOBS = {};
   (M.jobs || []).forEach(function (j) { JOBS[j.id] = j; });
@@ -28,9 +29,9 @@
     clean_fresh: 'clown_task_clean', clean_frost: 'clown_task_clean', fix_light: 'clown_task_fix', fix_cctv: 'clown_task_fix',
     fix_door: 'clown_task_door', settle: 'clown_task_settle'
   };
-  /* 小丑的派活节奏：更快节奏以适配 6~10 分钟五幕爆爽循环（保留部分工作） */
+  /* 派活只看班次分钟，可在后续剧情里为不同日期添加独立日程。 */
   var PLAN = [
-    { sec: 12, job: 'restock_fresh' }, { sec: 36, job: 'clean_fresh' }, { min: 70, job: 'replenish_frozen' },
+    { min: 4, job: 'restock_fresh' }, { min: 12, job: 'clean_fresh' }, { min: 70, job: 'replenish_frozen' },
     { min: 105, job: 'serve' }, { min: 140, job: 'unload' }, { min: 175, job: 'fix_light' }
   ];
 
@@ -59,11 +60,13 @@
     host.emit('wallet', { delta: -n, why: why });
     return true;
   }
-  function earn(n, why) {
+  function earn(n, why, txId) {
     var s = rocketState();
-    if (!s) return 0;
+    if (!s || !Number.isFinite(n) || n <= 0 || (txId && paid.has(txId))) return 0;
+    if (txId) paid.add(txId);
     var before = s.snacks || 0;
-    s.snacks = Math.min(20, before + n); touchHud();
+    var capacity = NS.rocketData.CFG.snack.maxCarry;
+    s.snacks = before + Math.max(0, Math.min(n, capacity - before)); touchHud();
     host.emit('wallet', { delta: s.snacks - before, why: why });
     return s.snacks - before;
   }
@@ -161,8 +164,10 @@
   function assign(id) {
     var j = JOBS[id], s = jobs[id];
     if (!j || !s || s.state === 'active') return false;
-    s.state = 'active'; s.t = 0; s.nag = false; s.left = -1; st.assigned++;
+    s.state = 'active'; s.t = 0; s.nag = false; s.grace = false; s.left = -1;
+    s.txId = 'work:' + id + ':' + (++st.seq);
     if (id === 'settle') { host.addTask('mkt_settle', '去老板办公室结算工资'); callBoss(LINE.settle); return true; }
+    st.assigned++;
     if (j.kind === 'clean') { spills[j.to] = true; fx.setSpill(j.to, true); }
     if (j.fac) breakFac(j.fac, 'clown');
     host.addTask('mkt_' + id, j.name);
@@ -171,24 +176,31 @@
   }
   function complete(id) {
     var j = JOBS[id], s = jobs[id];
-    if (!j || !s || s.state !== 'active') return;
+    if (!j || !s || s.state !== 'active' || id === 'settle') return;
     s.state = 'done'; st.done++;
-    host.doneTask('mkt_' + id);                       // 走游戏自己的待办系统：计入工作完成度并发 task:done
-    if (j.pay) earn(j.pay, 'job');
+    host.doneTask('mkt_' + id);
+    var reward = earn(j.pay, 'job', s.txId);
+    if (reward > 0 && NS.modes) NS.modes.onJobPaid(reward);
     if (j.kind === 'clean') { spills[j.to] = false; fx.setSpill(j.to, false); }
     if (j.kind === 'carry') restock(id === 'unload' ? 'unloading' : j.zone);
     bossSay('clown_task_done', 'phone');
-    host.sub('完成：' + j.name + '　+' + j.pay + ' 包棍母辣条', false, 3200);
+    host.sub('完成：' + j.name + (reward ? '　+' + reward + ' 包棍母辣条' : ''), false, 3200);
   }
   function fail(id, why) {
     var j = JOBS[id], s = jobs[id];
     if (!j || !s || s.state !== 'active') return;
-    s.state = 'failed'; st.fails++;
+    s.state = 'failed';
+    if (id !== 'settle') st.fails++;
+    if (why === 'timeout') {
+      st.bossMood = Math.min(100, st.bossMood + 12);
+      spend(1, '迟交扣绩效');
+    }
     if (st.carry === id) { st.carry = null; if (carryMesh) carryMesh.visible = false; }
+    if (j.kind === 'clean') { spills[j.to] = false; fx.setSpill(j.to, false); }
     host.removeTask('mkt_' + id);
     host.emit('task:fail', { id: id, why: why });
     bossSay('clown_task_fail', 'phone');
-    host.sub('搞砸了：' + j.name, false, 3000);
+    host.sub((why === 'timeout' ? '宽限结束：' : '搞砸了：') + j.name, false, 3000);
   }
   function canSettle() {
     var G = host.G;
@@ -378,54 +390,75 @@
     var it = {}, sp = {}, jb = {}, fc = {};
     Object.keys(items).forEach(function (k) { it[k] = items[k].state; });
     Object.keys(spills).forEach(function (k) { sp[k] = !!spills[k]; });
-    Object.keys(jobs).forEach(function (k) { jb[k] = { s: jobs[k].state, t: jobs[k].t, n: jobs[k].nag }; });
+    Object.keys(jobs).forEach(function (k) {
+      var job = jobs[k];
+      jb[k] = { s: job.state, t: job.t, n: job.nag, g: job.grace, tx: job.txId };
+    });
     Object.keys(fac).forEach(function (k) { fc[k] = !!fac[k]; });
-    return { v: 1, loss: st.loss, done: st.done, fails: st.fails, assigned: st.assigned, settled: st.settled, fined: st.fined, pi: st.pi, pa: st.pa,
+    return { v: 2, loss: st.loss, done: st.done, fails: st.fails, assigned: st.assigned, seq: st.seq, settled: st.settled, fined: st.fined, pi: st.pi, pa: st.pa,
+      bossMood: st.bossMood, paid: Array.from(paid),
       items: it, spills: sp, jobs: jb, fac: fc, carry: st.carry, domain: domainSnapshot(), domainDone: st.domainDone, domainTried: st.domainTried };
   }
   function restore(c) {
     c = c || {};
     st.loss = c.loss || 0; st.done = c.done || 0; st.fails = c.fails || 0; st.assigned = c.assigned || 0;
+    st.seq = c.seq === undefined ? st.assigned : c.seq;
+    var previousSettle = c.jobs && c.jobs.settle;
+    if (c.seq === undefined && previousSettle && previousSettle.s !== 'idle' && previousSettle.s) {
+      st.assigned = Math.max(st.done, st.assigned - 1);
+    }
+    st.bossMood = c.bossMood || 0;
+    paid = new Set(Array.isArray(c.paid) ? c.paid : []);
     st.settled = !!c.settled; st.fined = c.fined || 0; st.pi = c.pi || 0; st.pa = c.pa || 0;
     st.domainDone = !!c.domainDone; st.domainTried = !!c.domainTried;
     st.carry = c.carry && c.jobs && c.jobs[c.carry] && c.jobs[c.carry].s === 'active' ? c.carry : null;
     if (carryMesh) carryMesh.visible = !!st.carry;
     applyDomain(c.domain);
     Object.keys(items).forEach(function (k) { setItem(k, (c.items && c.items[k]) || 'ok'); });
-    Object.keys(spills).forEach(function (k) { spills[k] = !!(c.spills && c.spills[k]); fx.setSpill(k, spills[k]); });
+    Object.keys(spills).forEach(function (k) { spills[k] = false; });
     Object.keys(jobs).forEach(function (k) {
       var r = (c.jobs && c.jobs[k]) || {};
       jobs[k].state = r.s || 'idle'; jobs[k].t = r.t || 0; jobs[k].nag = !!r.n; jobs[k].left = -1;
+      jobs[k].grace = !!r.g; jobs[k].txId = r.tx || (r.s === 'active' ? 'work:' + k + ':' + st.seq : null);
+      if (r.s === 'active' && JOBS[k].kind === 'clean') spills[JOBS[k].to] = true;
     });
+    Object.keys(spills).forEach(function (k) { fx.setSpill(k, spills[k]); });
     Object.keys(fac).forEach(function (k) { fac[k] = !!(c.fac && c.fac[k]); });
     applyFac();
     Object.keys(jobs).forEach(function (k) { if (jobs[k].state === 'active' && k !== 'settle') host.addTask('mkt_' + k, JOBS[k].name); });
   }
 
   /* ---------- 每帧 ---------- */
-  function update(dt) {
+  function update(taskDt, worldDt) {
     if (!host || !host.G.started || host.G.over) return;
-    var G = host.G, i, id;
-    if (!st.domain) {
-      for (i = st.pi; i < PLAN.length; i++) {
-        var p = PLAN[i];
-        if (p.sec !== undefined ? G.t < p.sec : G.min < p.min) break;
-        if (anyActive()) break;                       // 上一件还没干完：等它结束再派下一件
-        st.pi = i + 1;
-        assign(p.job);
-        break;
+    var G = host.G, clock = NS.time.state;
+    var mode = NS.modes && NS.modes.state();
+    var tutorialDone = G.flags.tutorialDone !== false;
+    var regularWork = !mode || !mode.active || mode.mode !== 'story' || mode.act === 1;
+    var p = PLAN[st.pi];
+    if (taskDt > 0 && regularWork && !st.domain && tutorialDone && clock.day === 1 && p &&
+        clock.shiftMin + 1e-9 >= p.min && !anyActive() && assign(p.job)) {
+      st.pi++;
+    }
+    for (var id in jobs) {
+      var s = jobs[id], j = JOBS[id];
+      if (s.state !== 'active' || !j.sec || taskDt <= 0) continue;
+      s.t += taskDt;
+      if (s.t >= j.sec + 15) { fail(id, 'timeout'); continue; }
+      if (s.t >= j.sec && !s.grace) {
+        s.grace = true; s.nag = true; s.left = -1;
+        host.phone('小丑', '还没做完？再给你 15 秒，赶紧交活。');
+        host.emit('task:grace', { id: id });
+      } else if (!s.nag && s.t >= j.sec * 0.65) {
+        s.nag = true; callBoss('clown_task_urgent'); host.emit('task:urgent', { id: id });
+      }
+      var left = Math.ceil((s.grace ? j.sec + 15 : j.sec) - s.t);
+      if (left !== s.left) {
+        s.left = left;
+        host.setTaskText('mkt_' + id, j.name + '（' + (s.grace ? '宽限 ' : '剩 ') + left + ' 秒）');
       }
     }
-    for (id in jobs) {
-      var s = jobs[id], j = JOBS[id];
-      if (s.state !== 'active' || !j.sec) continue;
-      s.t += dt;
-      if (!s.nag && s.t > j.sec * 0.6) { s.nag = true; callBoss('clown_task_urgent'); host.emit('task:urgent', { id: id }); }
-      if (s.t > j.sec) { fail(id, 'timeout'); continue; }
-      var left = Math.ceil(j.sec - s.t);
-      if (left !== s.left) { s.left = left; host.setTaskText('mkt_' + id, j.name + '（剩 ' + left + ' 秒）'); }
-    }
-    if (st.domain && !(NS.net && NS.net.isGuestMatch())) updateDomain(dt);
+    if (st.domain && !(NS.net && NS.net.isGuestMatch())) updateDomain(worldDt === undefined ? taskDt : worldDt);
     else if (!st.domainDone && !st.domainTried && !(NS.modes && NS.modes.isActive && NS.modes.isActive()) && G.min > 30 && G.min < 345 && (st.fails >= 3 || st.loss >= 8 || G.min >= 270)) startDomain(false);
     if (!st.pa && G.min >= 330) { st.pa = 1; pa('clown_pa_closing'); }
   }
@@ -434,7 +467,7 @@
     host = h;
     (M.shelves || []).forEach(function (s) { items[s.id] = { def: s, state: 'ok' }; });
     ['freshSpill', 'frostSpill'].forEach(function (k) { spills[k] = false; });
-    Object.keys(JOBS).forEach(function (id) { jobs[id] = { state: 'idle', t: 0, nag: false, left: -1 }; });
+    Object.keys(JOBS).forEach(function (id) { jobs[id] = { state: 'idle', t: 0, nag: false, grace: false, left: -1, txId: null }; });
     carryMesh = new host.THREE.Mesh(new host.THREE.BoxGeometry(0.42, 0.3, 0.4), NS.lam({ color: 0xb58d5c }));
     carryMesh.position.set(0.32, -0.42, -0.66); carryMesh.visible = false;
     host.camera.add(carryMesh);
@@ -445,8 +478,8 @@
     init: init, update: update, snapshot: snapshot, restore: restore,
     wallet: wallet, spend: spend, earn: earn,
     loss: function () { return st.loss; },
-    /* 工作完成度由 game.js 的待办系统统计（完成时走 host.doneTask），这里不重复计数 */
-    workDone: function () { return 0; }, workTotal: function () { return 0; },
+    workDone: function () { return st.done; }, workTotal: function () { return st.assigned; },
+    bossMood: function () { return st.bossMood; },
     items: function () { return items; }, itemState: itemState, setItem: setItem, breakItem: breakItem, vanish: vanish, vanishNear: vanishNear, take: take, restock: restock,
     broken: broken, firstBroken: firstBroken, facPos: facPos, breakFac: breakFac, repair: repair,
     manned: manned, sale: sale, assign: assign, complete: complete, fail: fail, jobs: function () { return jobs; },
