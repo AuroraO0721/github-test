@@ -550,8 +550,13 @@
   function pay(n, why) { return NS.market ? NS.market.spend(n, why) : false; }
   function earn(n, why) { return NS.market ? NS.market.earn(n, why) : 0; }
   function catchPlayer(a) {
-    var t = a.targetId && a.targetId !== 'mj' ? a.targetId : null;
-    if (t && host.damageTarget) return host.damageTarget(t, a.id);
+    var t = a.targetId && a.targetId !== 'mj' ? a.targetId : 'mj';
+    if (host.damageTarget) {
+      var tp = t === 'mj' ? host.P : a.targetPos;
+      var dx = tp ? (tp.x - a.x) : 0, dz = tp ? (tp.z - a.z) : 0;
+      var dist = Math.max(0.3, Math.hypot(dx, dz));
+      return host.damageTarget(t, a.id, 25, (dx / dist) * 4.5, (dz / dist) * 4.5, false);
+    }
     if (a.caught) return false;
     a.caught = true;
     return host.caught(a.id);

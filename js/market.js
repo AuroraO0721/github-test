@@ -204,6 +204,7 @@
   }
   function canSettle() {
     var G = host.G;
+    if (NS.modes && NS.modes.isActive && NS.modes.isActive()) return false;
     return !st.domain && !G.hunt && !G.over && (st.done > 0 || st.loss > 0) && (!st.settled || st.loss > st.fined);
   }
   function settle() {
@@ -328,7 +329,11 @@
       if (d.out > 7) { endDomain('guard'); return; }
     } else { d.out = Math.max(0, d.out - dt * 2); d.warned = false; }
     if (d.left <= 0) { endDomain('clown'); return; }
-    host.setTaskText('mkt_domain', '67餐厅：把拌面吃完（' + d.bites + ' / ' + d.need + '，剩 ' + Math.ceil(d.left) + ' 秒）');
+    if (d.bossMode) {
+      host.setTaskText('mkt_domain', '67餐厅领域：轰碎或按 E 掀翻大碗面破盾（剩 ' + Math.ceil(d.left) + ' 秒）');
+    } else {
+      host.setTaskText('mkt_domain', '67餐厅：把拌面吃完（' + d.bites + ' / ' + d.need + '，剩 ' + Math.ceil(d.left) + ' 秒）');
+    }
   }
 
   /* ---------- 交互 ---------- */
@@ -459,7 +464,6 @@
       }
     }
     if (st.domain && !(NS.net && NS.net.isGuestMatch())) updateDomain(worldDt === undefined ? taskDt : worldDt);
-    else if (!st.domainDone && !st.domainTried && !(NS.modes && NS.modes.isActive && NS.modes.isActive()) && G.min > 30 && G.min < 345 && (st.fails >= 3 || st.loss >= 8 || G.min >= 270)) startDomain(false);
     if (!st.pa && G.min >= 330) { st.pa = 1; pa('clown_pa_closing'); }
   }
 

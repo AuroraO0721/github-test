@@ -399,13 +399,11 @@
     if (cb) cb();
   }
 
-  /* ================= 规则违反 ================= */
+  /* ================= 规则违反（纯奇异搞笑模式已停用老恐怖违规惩罚） ================= */
   function violate(reason) {
+    if (NS.modes && NS.modes.isActive && NS.modes.isActive()) return;
     G.notice++;
-    G.violations.push(clockStr() + '　' + reason);
-    addDread(28 + Math.random() * 7);          // 违规是恶意度最大的来源；屏幕上不显示任何计数
-    A.breath(1.15, rearPan());
-    schedule(1.4, haunt);
+    G.violations.push(clockStr() + '　' + (reason || '违规'));
   }
 
   /* ================= 碰撞 ================= */
@@ -1799,15 +1797,15 @@
   function openCCTV() {
     if (G.cctvDown) { sub('监控是黑的——得先修好。', false, 2600); A.click(); return; }     // 设施坏了（js/market.js）
     G.cctvOpen = true; G.cctvView = 0; G.cctvShadow = false; G.cctvPage = G.cctvPage || 0;
-    G.cctvForbiddenView = cctvForbidden(); G.cctvScareAt = G.t + 0.7; G.cctvScareUntil = 0;
+    G.cctvForbiddenView = false; G.cctvScareAt = 0; G.cctvScareUntil = 0;
     selectCCTV(0); $('cctv-time').textContent = clockStr();
     $('hud').classList.add('monitoring');
     $('cctvlabels').style.display = 'block'; $('scan').style.opacity = 1;
     canvas.style.filter = 'grayscale(1) brightness(1.5) contrast(1.25) sepia(1) hue-rotate(72deg) saturate(2.6)';
-    $('cctvred').style.opacity = (G.cctvRed || cctvForbidden()) ? 1 : 0;
+    $('cctvred').style.opacity = G.cctvRed ? 1 : 0;
     $('cross').style.display = 'none'; refreshKeys(); A.click();
     $('lines').style.opacity = 0;
-    G.cctvSecondary = G.min > 240 && !G.cctvLate && Math.random() < 0.6;
+    G.cctvSecondary = false;
     cctvPlayer.group.position.set(P.x, 0, P.z);
     cctvPlayer.group.rotation.y = P.yaw + Math.PI;
   }
@@ -1826,37 +1824,10 @@
     }
   }
   function updateCCTV(dt) {
-    var alarm = G.min >= 213 && cctvForbidden();
-    var red = alarm && Math.sin(G.t * 9) > -0.3;
-    W.cctvAlarm.visible = red;
+    W.cctvAlarm.visible = false;
     if (!G.cctvOpen) return;
     G.cctvView += dt;
-    $('cctvred').style.opacity = G.cctvRed || red ? 1 : 0;
-    if (!G.cctvForbiddenView && cctvForbidden()) { G.cctvForbiddenView = true; G.cctvScareAt = G.t + 0.7; }
-    var taboo = G.cctvForbiddenView && G.t >= G.cctvScareAt && !G.flags.sawCctv;
-    if (G.cctvShadow || (!taboo && !(G.cctvSecondary && G.cctvView >= 2.2))) return;
-    var dx = Math.sin(P.yaw), dz = Math.cos(P.yaw);
-    var x = P.x + dx * 1.8, z = P.z + dz * 1.8;
-    for (var offset = 1.8; offset >= 0.6; offset -= 0.2) {
-      x = P.x + dx * offset; z = P.z + dz * offset;
-      if (clearWalk(P.x, P.z, x, z, 0.15)) break;
-    }
-    if (offset < 0.6) {
-      x = P.x + dz * 1.15; z = P.z - dx * 1.15;
-      if (!clearWalk(P.x, P.z, x, z, 0.15)) { x = P.x - dz * 1.15; z = P.z + dx * 1.15; }
-    }
-    cctvFig.group.position.set(x, 0, z);
-    cctvFig.group.rotation.y = Math.atan2(P.x - x, P.z - z);
-    G.cctvLate = G.cctvLate || G.cctvSecondary;
-    G.cctvShadow = true;
-    if (taboo) {
-      cctvScareCamera.lookAt((x + P.x) / 2, 1.1, (z + P.z) / 2);
-      G.cctvScareUntil = G.t + 2;
-      selectCCTV(1);
-      G.flags.sawCctv = true; G.notice++;
-      G.violations.push(clockStr() + '　' + S.incident.cctv); addDread(38);
-      A.sting(); A.staticBurst(0.45); glitch(0.55); flash('rgba(140,0,0,0.4)', 300);
-    }
+    $('cctvred').style.opacity = G.cctvRed ? 1 : 0;
   }
 
   /* ---------- 时间轴 ---------- */
@@ -1867,29 +1838,7 @@
   var SCRIPT = [];
   SCRIPT.sort(function (a, b) { return a[0] - b[0]; });   // 强制按时间排序：以后再往里插事件也不会乱序
   function checks() {
-    var m = G.min, f = G.flags;
-    if (!f.radio && m >= 138) {
-      f.radio = 1;
-      if (pending('radio')) {
-        A.radioOff(); if (G.hunt) G.hunt.radio = false;
-        W.radioDial.color.setHex(0x1a1a1a); removeTask('radio'); violate(S.incident.radio);
-      }
-    }
-    if (!f.rear && m >= 185) {
-      f.rear = 1;
-      if (pending('rear')) {
-        removeTask('rear'); G.cctvRed = false; G.rearState = 'locked'; W.rearDoor.led.color.setHex(0x35d07f);
-        violate(S.incident.rear);
-      }
-    }
-    if (!f.close && m >= 302) {
-      f.close = 1;
-      if (pending('closeRear')) { closeRear(); violate(S.incident.door); }
-    }
-    if (!f.receipt && m >= 332) {
-      f.receipt = 1;
-      if (pending('receipt')) { removeTask('receipt'); W.receipt.visible = false; violate(S.incident.receiptLeft); }
-    }
+    if (NS.modes && NS.modes.isActive && NS.modes.isActive()) return;
   }
 
   /* ================= 结局 ================= */
@@ -2344,14 +2293,10 @@
       W.stream.material.color.setRGB(0.75 - 0.62 * k2, 0.9 - 0.86 * k2, 1 - 0.96 * k2);
       W.pool.material.color.setRGB(0.75 - 0.62 * k2, 0.9 - 0.86 * k2, 1 - 0.96 * k2);
     }
-    // 卫生间：滴水声 / 隔间里的敲击 / 隔间自己解锁
+    // 卫生间：保留普通滴水氛围与正常镜面，移除老恐怖鬼敲门与自动反锁
     var inWC = P.x > -1.85 && P.z < -7.4;
     if (inWC && !G.waterOn) { G.dripT -= dt; if (G.dripT <= 0) { G.dripT = 2.5 + Math.random() * 5; A.drip(); } }
-    if (inWC && !G.flags.wcKnock && G.min > 120) {
-      G.flags.wcKnock = 1; G.stallLocked = true; G.stallUnlock = G.min + 50;
-      schedule(1.4, function () { A.tap(3); G.shake = 0.25; });
-    }
-    if (G.stallLocked && G.min > G.stallUnlock) { G.stallLocked = false; A.click(); }
+    if (G.stallLocked) { G.stallLocked = false; }
     updateMirror(dt);
     // 拖把立在身前，按住拖地时来回推
     if (mop.visible) {
@@ -2369,15 +2314,11 @@
       mop.rotation.y = Math.atan2(-mfx, -mfz) + (mopping ? Math.sin(G.t * 4.5) * 0.25 : 0);
       mop.rotation.x = 0.5;
     }
-    // 六点前离店会被送回门内。
+    // 未踹开正门前不能提前溜出店外
     if (NS.modes && NS.modes.state().doorKicked) return;
-    if (!G.over && P.z > 6.95 && G.min < 360) {
-      violate(S.incident.earlyExit);
+    if (!G.over && P.z > 6.95) {
       P.x = 0; P.z = 4.4; G.doorOpen = false; A.door(); A.thud();
-      flash('rgba(0,0,0,0.85)', 500);
-    }
-    if (!G.over && P.z > 6.95 && G.min >= 360 && pending('leave')) {
-      leave(false);
+      toast((S.hint && S.hint.needKey) || '先打倒胖小丑拿到钥匙再踹门跑路！');
     }
   }
   /* 镜子：倒影比你慢半拍；凑近看时，身后偶尔会多出一个影子 */
@@ -2427,12 +2368,7 @@
     var gaze = isLookingAt(1.378, 1.55, -8.9, 0.31);
     if (G.mirrorLook > 0) G.mirrorLook -= dt;
     if (gaze) m.watch = (m.watch || 0) + dt;
-    else {
-      if (G.min >= 120 && !G.flags.mirrorLag && (m.watch > 0.45 || G.mirrorLook > 0)) {
-        G.flags.mirrorLag = true; m.holdUntil = G.t + 0.95;
-      }
-      m.watch = 0;
-    }
+    else m.watch = 0;
     mirT -= dt; if (mirT > 0) return; mirT = 0.06;
     var tz = Math.max(-1.4, Math.min(1.4, (P.z + 8.9) / 0.36));
     var d = Math.max(0.3, 1.378 - P.x);
@@ -2576,26 +2512,12 @@
     }
   }
 
-  /* ---------- 招财猫：恶意度的"前台" ---------- */
-  var catT = 0, catStuck = -3, catPause = 0, catWasLooked = false;
+  /* ---------- 招财猫：正常招手（已移除老恐怖恶意盯人） ---------- */
+  var catT = 0;
   function updateCat(dt) {
     var c = W.cat; if (!c) return;
-    var st = G.dreadStage;
-    if (st === 0) { catT += dt * 3.2; c.paw.rotation.x = Math.sin(catT) * 0.55; }
-    else if (st === 1) {   // 摆爪变慢，偶尔卡住半秒
-      catStuck -= dt;
-      if (catStuck < -4 - Math.random() * 5) catStuck = 0.5;
-      if (catStuck <= 0) { catT += dt * 1.5; c.paw.rotation.x = Math.sin(catT) * 0.5; }
-    } else {               // 爪子僵住，头慢慢转过来盯着你；你回头看它，它会顿半拍
-      c.paw.rotation.x += (0 - c.paw.rotation.x) * Math.min(1, dt * 3);
-      var cp = c.group.position;
-      var looked = isLookingAt(cp.x, cp.y + 0.2, cp.z, 0.45) && Math.sqrt(Math.pow(cp.x - P.x, 2) + Math.pow(cp.z - P.z, 2)) < 9;
-      if (looked && !catWasLooked) catPause = 0.5;
-      catWasLooked = looked;
-      if (catPause > 0) { catPause -= dt; return; }
-      var want = clamp(angDiff(Math.atan2(P.x - cp.x, P.z - cp.z), c.group.rotation.y), -1.6, 1.6);
-      c.head.rotation.y += (want - c.head.rotation.y) * Math.min(1, dt * 0.55);
-    }
+    catT += dt * 3.2;
+    c.paw.rotation.x = Math.sin(catT) * 0.55;
   }
 
   /* ---------- 心跳：只有一个出口，按"此刻最该害怕的东西"统一调度 ---------- */
@@ -2901,7 +2823,7 @@
     syncAmbience(); A.radioOff(); W.radioDial.color.setHex(0x1a1a1a); A.drone(9); A.setDread(0); A.breath(1.2); A.staticBurst(0.5);
     if (final) { planNode(G.hunt, WIDX.reg); refreshKeys(); return true; }
     flicker(0.75); G.shake = 0.3;
-    sub(S.hint.hunt);
+    sub((S.hint && S.hint.hunt) || '王警卫来巡场护驾了！拿白奶轰退他！');
     emit('hunt:start', { who: who, final: !!final });
     schedule(2.2, function () { if (G.hunt) A.slam(1, rearPan()); });
     refreshKeys();
@@ -2913,13 +2835,13 @@
     scene.remove(H.h.group); G.hunt = null;
     emit('hunt:end', { who: H.who });
     showBreath(false);
-    G.dread = 25; G.dreadStage = 1;
+    G.dread = 0; G.dreadStage = 0;
     G.floorHold = G.min + 45; G.compStop = false; G.compT = 12;
     G.wanderNext = G.min + 20;
     if (G.blackoutPending) blackout();
     else { flicker(0.8); drawRegIdle(); }
     if (H.radio && !A.radioPlaying()) { A.radioOn(G.cold ? 'eerie' : 'mellow'); W.radioDial.color.setHex(0xff5533); }
-    syncAmbience(); A.setDread(0.3);
+    syncAmbience(); A.setDread(0);
     refreshKeys();
   }
   function planNode(H, to) {
@@ -3256,6 +3178,17 @@
   }
   function execute() {
     var H = G.hunt; if (!H || H.exec || H.tattle || G.noCatch) return;      // 暂退期间或验证期不会被抓
+    var pos = H.h.group.position;
+    if (NS.modes && NS.modes.isActive && NS.modes.isActive()) {
+      if (G.hide) leaveHide();
+      var dxm = P.x - pos.x, dzm = P.z - pos.z;
+      var dm = Math.max(0.3, Math.hypot(dxm, dzm));
+      rocketHost.damageTarget('mj', H.who || 'guard', 25, (dxm / dm) * 5.2, (dzm / dm) * 5.2, false);
+      H.stunUntil = G.t + 2.0;
+      H.state = 'patrol';
+      H.dragWait = 0;
+      return;
+    }
     if (G.hide) {
       var kind = G.hide.kind;
       leaveHide();
@@ -3263,7 +3196,7 @@
       else if (kind === 'stall') P.z -= 0.28;
       H.state = 'drag';
     }
-    var pos = H.h.group.position, dx = pos.x - P.x, dz = pos.z - P.z;
+    var dx = pos.x - P.x, dz = pos.z - P.z;
     var dir = Math.hypot(dx, dz) > 0.01 ? Math.atan2(-dx, -dz) : P.yaw;
     H.h.group.visible = true;
     H.exec = { t: 0, punched: false, yaw: dir };
@@ -3493,7 +3426,7 @@
     }
     W.radioDial.color.setHex(0x1a1a1a);
     if (c.W.radio) { A.radioOn(c.cold ? 'eerie' : 'mellow'); W.radioDial.color.setHex(0xff5533); }
-    G.dread = c.mode && c.mode.active ? Math.max(dreadFloor(), 45) : 0; G.dreadStage = 0;      // 重来时恶意度回落到 45，足够让你再紧张一次
+    G.dread = 0; G.dreadStage = 0;
     if (NS.Rocket) NS.Rocket.restore(c.rocket);           // 旧存档没有 rocket 字段时用默认值；库存、拾取、破坏与冷却一起回到快照
     if (NS.npc) NS.npc.restore(c.npc);
     if (NS.market) NS.market.restore(c.market);
@@ -3702,12 +3635,11 @@
         var li = channel ? 0 : i - page * 4;              // 当前页里的位置 0..3
         var x = channel ? 0 : (li % 2) * hw, y = channel || li >= 2 ? 0 : hh;
         var vw = channel ? w : (x ? w - hw : hw), vh = channel ? h : (y ? h - hh : hh);
-        var scare = i === 0 && G.t < G.cctvScareUntil;
-        var c = scare ? cctvScareCamera : W.cams[i];
+        var c = W.cams[i];
         if (c.aspect !== vw / vh) { c.aspect = vw / vh; c.updateProjectionMatrix(); }
         renderer.setViewport(x, y, vw, vh); renderer.setScissor(x, y, vw, vh);
         cctvPlayer.group.visible = i === 0;
-        cctvFig.group.visible = i === 0 && (scare || (G.cctvShadow && !G.cctvForbiddenView));
+        cctvFig.group.visible = false;
         W.lighting.prepare(c, now);
         renderer.render(scene, c);
       }
