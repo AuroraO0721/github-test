@@ -37,6 +37,7 @@
 
 | 文件 | 用途 |
 |---|---|
+| [GAME_DESIGN_OUTLINE.md](GAME_DESIGN_OUTLINE.md) | 《夜班 · 67超市》剧情与玩法总大纲（V0.1 草案，待团队讨论定稿） |
 | [VERIFY.md](VERIFY.md) | 自动化与功能验证记录、复现步骤与回归检查说明 |
 | [ASSET_HOOKS.md](ASSET_HOOKS.md) | 外部美术/贴图/音频挂载接口说明 |
 | [ASSET_REQUESTS.md](ASSET_REQUESTS.md) | 美术与素材需求清单 |
