@@ -30,7 +30,7 @@
     return {
       v: 1, rel: CFG.rel.start, snacks: 0, met: false, metT: -1, intro: false,
       x: d.x, z: d.z, yaw: d.yaw, mode: 'dance',
-      taken: {}, broken: {}, rewarded: {},
+      taken: {}, rewarded: {},
       intel: null, lastReportT: -999, lastAskT: -999, lastHour: null,
       cdUntil: 0, quietUntil: 0, protectUntil: 0, stayUntil: 0, nextMischief: 0,
       mischief: null, rescueCount: 0
@@ -84,88 +84,14 @@
     host.scene.add(g);
     return g;
   }
-  function itemMesh(kind) {
-    var g = new THREE.Group();
-    if (kind === 'can') {
-      var c = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.12, 12), lam({ color: 0xc9ccd1, specular: 0x8a8f96, shininess: 60 }));
-      c.position.y = 0.06; g.add(c);
-      var band = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.07, 12, 1, true), lam({ map: labelTex('罐装', '#1f6f4a', '#f4f1e4', 128, 64) }));
-      band.position.y = 0.06; g.add(band);
-    } else if (kind === 'glass') {
-      var pts = [[0.001, 0], [0.036, 0], [0.038, 0.09], [0.03, 0.13], [0.014, 0.17], [0.014, 0.21], [0.001, 0.21]]
-        .map(function (p) { return new THREE.Vector2(p[0], p[1]); });
-      var b = new THREE.Mesh(new THREE.LatheGeometry(pts, 12), lam({ color: 0x2f5d3a, specular: 0x9fb8a4, shininess: 80 }));
-      g.add(b);
-      var lb = new THREE.Mesh(new THREE.CylinderGeometry(0.0375, 0.0375, 0.06, 12, 1, true), lam({ map: labelTex('玻璃瓶', '#e9e2c8', '#3a2a1a', 128, 64) }));
-      lb.position.y = 0.05; g.add(lb);
-    } else if (kind === 'carton') {
-      var box = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.19, 0.07), lam({ map: labelTex('牛奶', '#f2f4f7', '#1f5fbf', 128, 256) }));
-      box.position.y = 0.095; g.add(box);
-      var top = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.05, 4), lam({ color: 0xf2f4f7 }));
-      top.position.y = 0.215; top.rotation.y = Math.PI / 4; g.add(top);
-    } else {
-      var pb = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.036, 0.19, 12), lam({ color: 0x5fa8d8, specular: 0x9fc4dd, shininess: 70 }));
-      pb.position.y = 0.095; g.add(pb);
-      var cap = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.025, 10), lam({ color: 0xe8f0f5 }));
-      cap.position.y = 0.2; g.add(cap);
-      var pl = new THREE.Mesh(new THREE.CylinderGeometry(0.0355, 0.0355, 0.07, 12, 1, true), lam({ map: labelTex('日化', '#f5d34a', '#22262b', 128, 64) }));
-      pl.position.y = 0.09; g.add(pl);
-    }
-    g.traverse(function (m) { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
-    return g;
-  }
-  function brokenMesh(kind) {
-    var g = new THREE.Group();
-    if (kind === 'glass') {
-      for (var i = 0; i < 7; i++) {
-        var sh = new THREE.Mesh(new THREE.TetrahedronGeometry(0.018 + Math.random() * 0.02), lam({ color: 0x3f7a4c, specular: 0xffffff, shininess: 90 }));
-        var a = Math.random() * 6.28, r = 0.04 + Math.random() * 0.13;
-        sh.position.set(Math.cos(a) * r, 0.012, Math.sin(a) * r); sh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
-        g.add(sh);
-      }
-      var pool = new THREE.Mesh(new THREE.CircleGeometry(0.17, 14), new THREE.MeshBasicMaterial({ color: 0x1c2a20, transparent: true, opacity: 0.55, depthWrite: false }));
-      pool.rotation.x = -Math.PI / 2; pool.position.y = 0.006; g.add(pool);
-    } else if (kind === 'can') {
-      var c = itemMesh('can'); c.rotation.z = Math.PI / 2; c.position.set(0.03, 0.034, 0); c.scale.set(1, 0.93, 1); g.add(c);
-    } else if (kind === 'carton') {
-      var b = itemMesh('carton'); b.rotation.z = Math.PI / 2; b.scale.set(1, 0.86, 1.15); b.position.set(0.06, 0.035, 0); g.add(b);
-      var spill = new THREE.Mesh(new THREE.CircleGeometry(0.12, 12), new THREE.MeshBasicMaterial({ color: 0xe9eef2, transparent: true, opacity: 0.5, depthWrite: false }));
-      spill.rotation.x = -Math.PI / 2; spill.position.y = 0.006; g.add(spill);
-    } else {
-      var p = itemMesh('bottle'); p.rotation.z = Math.PI / 2; p.position.set(0.05, 0.036, 0); g.add(p);
-      var cap = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.025, 10), lam({ color: 0xe8f0f5 }));
-      cap.position.set(-0.13, 0.014, 0.05); cap.rotation.z = 1.3; g.add(cap);
-    }
-    g.traverse(function (m) { if (m.isMesh) { m.castShadow = true; } });
-    return g;
-  }
+  /* 可捣乱商品：直接复用 world.js 摆好的那件模型与 NS.market 的商品状态机，
+     浣熊只负责把它从货架上扒下来；碎没碎、扣多少货损都由市场系统说了算。 */
   function buildItems() {
     MAP.spots.mischief.forEach(function (sp) {
-      var m = itemMesh(sp.kind);
-      m.position.set(sp.item[0], sp.item[1], sp.item[2]);
-      m.visible = !sp.hidden;
-      host.scene.add(m);
-      items[sp.id] = { spot: sp, mesh: m, state: 'rest', t: 0, from: null };
+      var w = host.W && host.W.marketItems ? host.W.marketItems[sp.id] : null;
+      if (!w) return;
+      items[sp.id] = { spot: sp, mesh: w.mesh, state: 'rest', t: 0, from: null };
     });
-  }
-  function applyItemState(id) {
-    var it = items[id];
-    if (!it) return;
-    if (S.broken[id]) {
-      if (it.mesh) host.scene.remove(it.mesh);
-      it.mesh = brokenMesh(it.spot.kind);
-      it.mesh.position.set(it.spot.floor[0], 0.004, it.spot.floor[1]);
-      it.mesh.rotation.y = (it.spot.floor[0] * 13 + it.spot.floor[1] * 7) % 6;
-      host.scene.add(it.mesh);
-      it.state = 'broken';
-    } else if (it.state === 'broken') {
-      if (it.mesh) host.scene.remove(it.mesh);
-      it.mesh = itemMesh(it.spot.kind);
-      it.mesh.position.set(it.spot.item[0], it.spot.item[1], it.spot.item[2]);
-      it.mesh.visible = !it.spot.hidden;
-      host.scene.add(it.mesh);
-      it.state = 'rest';
-    }
   }
   function syncSnacks() {
     MAP.snacks.forEach(function (s) {
@@ -377,7 +303,9 @@
     if (m !== 'dance') host.setRadioDuck(0);
   }
   function wander() {
-    var z = pick(MAP.zones);
+    var zs = MAP.zones.filter(function (z) { return z.dept !== false && z.nodes && z.nodes.length; });   // 只在店里逛
+    if (!zs.length) return;
+    var z = pick(zs);
     var n = pick(z.nodes), p = host.WP[n];
     if (!p) return;
     var f = freeNear(p[0] + (Math.random() - 0.5) * 0.8, p[1] + (Math.random() - 0.5) * 0.8);
@@ -400,8 +328,9 @@
   }
 
   /* ================= 捣乱 ================= */
+  function itemOk(id) { return !!(NS.market && NS.market.itemState(id) === 'ok'); }
   function pickMischief() {
-    var free = MAP.spots.mischief.filter(function (sp) { return !S.broken[sp.id]; });
+    var free = MAP.spots.mischief.filter(function (sp) { return items[sp.id] && itemOk(sp.id); });
     if (!free.length) return null;
     var H = host.hunt();
     if (H) {
@@ -424,19 +353,19 @@
   }
   function dropItem(sp) {
     var it = items[sp.id];
-    if (!it || it.state !== 'rest' || S.broken[sp.id]) return;
+    if (!it || it.state !== 'rest' || !itemOk(sp.id)) return;
     it.state = 'fall'; it.t = 0;
     it.from = [it.mesh.position.x, it.mesh.position.y, it.mesh.position.z];
     it.mesh.visible = true;
   }
   function impact(sp) {
     var it = items[sp.id], kind = sp.kind;
-    if (!it || it.state === 'broken' || S.broken[sp.id]) return;   // 同一物品只结算一次：碎裂表现、声音和声音事件都只发一次
-    S.broken[sp.id] = true;
-    applyItemState(sp.id);
+    if (!it || it.state !== 'fall') return;                      // 同一物品只结算一次：碎裂表现、声音和声音事件都只发一次
+    it.state = 'broken';
+    if (NS.market) NS.market.breakItem(sp.id, 'rocket');         // 货损、碎渣与「谁弄坏的」都由市场系统记账
     var sp2 = spatialToPlayer(sp.floor[0], sp.floor[1], 18, 0.7);
-    if (sp2.gain > 0.01) audio.sfx[kind](sp2.pan, clamp(sp2.gain * 1.4, 0.15, 1));
-    host.noise(sp.floor[0], sp.floor[1], CFG.mischief.noise[kind], CFG.mischief.investigate, kind);   // 真实位置的一次声音事件
+    if (sp2.gain > 0.01 && audio.sfx[kind]) audio.sfx[kind](sp2.pan, clamp(sp2.gain * 1.4, 0.15, 1));
+    host.noise(sp.floor[0], sp.floor[1], CFG.mischief.noise[kind] || 5, CFG.mischief.investigate, kind);   // 真实位置的一次声音事件
   }
   function updateMischief(dt) {
     var M = S.mischief;
@@ -796,23 +725,20 @@
   function resetItem(id) {
     var it = items[id];
     if (!it) return;
-    if (it.mesh) host.scene.remove(it.mesh);
-    it.mesh = itemMesh(it.spot.kind);
     it.mesh.position.set(it.spot.item[0], it.spot.item[1], it.spot.item[2]);
-    it.mesh.visible = !it.spot.hidden;
-    host.scene.add(it.mesh);
+    it.mesh.rotation.set(0, 0, 0);
     it.state = 'rest'; it.t = 0; it.from = null;
   }
   function restore(data) {
     audio.stopAll(); audio.musicStop(); host.setRadioDuck(0);
     var keep = R;
     S = data && data.v === 1 ? JSON.parse(JSON.stringify(data)) : defaults();
-    if (!S.taken) S.taken = {}; if (!S.broken) S.broken = {}; if (!S.rewarded) S.rewarded = {};
+    if (!S.taken) S.taken = {}; if (!S.rewarded) S.rewarded = {};
     if (S.intro === undefined) S.intro = !!S.met;           // 旧版本存档：已经见过就不再重播招呼
     S.mischief = null;
     R = runtime();
     if (keep) { R.autoFor = keep.autoFor; }
-    Object.keys(items).forEach(function (id) { if (items[id].state === 'fall') resetItem(id); applyItemState(id); });
+    Object.keys(items).forEach(function (id) { if (items[id].state === 'fall') resetItem(id); else items[id].state = 'rest'; });
     syncSnacks();
     if (S.mode === 'dance') audio.musicStart(MAP.spots.dance.speaker);
     if (model) { model.setHeld(false); model.group.position.set(S.x, 0, S.z); model.group.rotation.y = S.yaw; }

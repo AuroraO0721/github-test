@@ -21,9 +21,9 @@
   if (JOBS.fix_light) JOBS.fix_light.fac = 'light';
   if (JOBS.fix_cctv) JOBS.fix_cctv.fac = 'cctv';
   var FAC = {
-    light: { poi: 'breaker2', node: 'q2', name: '照明' },
-    cctv:  { poi: 'cctvDesk', node: 'q1', name: '监控' },
-    door:  { poi: 'cctvDoor', node: 'c4', name: '电子门' }
+    light: { poi: 'breaker2', name: '照明' },
+    cctv:  { poi: 'cctvDesk', name: '监控' },
+    door:  { poi: 'cctvDoor', name: '电子门' }
   };
   var LINE = {
     restock_fresh: 'clown_task_1', replenish_frozen: 'clown_task_2', serve: 'clown_task_3', unload: 'clown_task_4',
@@ -138,7 +138,16 @@
   /* ---------- 设施 ---------- */
   function broken(f) { return !!fac[f]; }
   function firstBroken() { var k = ['light', 'cctv', 'door']; for (var i = 0; i < k.length; i++) if (fac[k[i]]) return k[i]; return null; }
-  function facPos(f) { var n = FAC[f] && FAC[f].node, p = n && host.WP[n]; return p ? { x: p[0], z: p[1] } : null; }
+  function facPos(f) {                                 // 维修位旁的路点：按设施交互点几何取最近节点，不写死节点名
+    var d = FAC[f] && FAC[f].poi, p = d && posOf(d);
+    if (!p || !host.WN || !host.WP) return null;
+    var best = null, bd = Infinity;
+    for (var i = 0; i < host.WN.length; i++) {
+      var w = host.WP[host.WN[i]], dd = Math.pow(w[0] - p.x, 2) + Math.pow(w[1] - p.z, 2);
+      if (dd < bd) { bd = dd; best = w; }
+    }
+    return best ? { x: best[0], z: best[1] } : null;
+  }
   function applyFac() {
     if (!host) return;
     (host.W.marketDoors || []).forEach(function (d) { if (d.id === 'cctvDoor') d.locked = !!fac.door; });
@@ -535,7 +544,7 @@
   function init(h) {
     host = h;
     (M.shelves || []).forEach(function (s) { items[s.id] = { def: s, state: 'ok' }; });
-    ['freshSpill', 'frostSpill'].forEach(function (k) { spills[k] = false; });
+    Object.keys(JOBS).forEach(function (id) { if (JOBS[id].kind === 'clean') spills[JOBS[id].to] = false; });
     Object.keys(JOBS).forEach(function (id) { jobs[id] = { state: 'idle', t: 0, nag: false, grace: false, left: -1, txId: null, limit: JOBS[id].sec, free: false }; });
     kinds = {};
     carryMesh = new host.THREE.Mesh(new host.THREE.BoxGeometry(0.42, 0.3, 0.4), NS.lam({ color: 0xb58d5c }));

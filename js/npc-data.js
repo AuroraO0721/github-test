@@ -40,6 +40,15 @@
       tick: function (a) { return !N.waiting(a); }
     };
   }
+  /* 巡游路点：按语义区域从地图数据里取，不写死路点名 */
+  function nodesOf(zoneIds) {
+    var out = [];
+    zoneIds.forEach(function (id) {
+      var z = M.zone(id); if (!z) return;
+      (z.nodes || []).forEach(function (n) { if (out.indexOf(n) < 0) out.push(n); });
+    });
+    return out;
+  }
   function roamAct(id, names, o) {
     o = o || {};
     return {
@@ -112,21 +121,25 @@
   }
 
   /* ================= 讲解师：声音纠缠 + 轮椅涡轮飘移疯咬型 ================= */
-  var LECT = { fr_milk: 4, fr_sausage: 5, fz_dumpling: 6, fr_apple: 7, fr_egg: 8, fz_ice: 9, un_box: 10, un_can: 11 };
+  /* 讲解台词按货架对号；没有对应台词的货架不选，免得站在苹果堆前讲矿泉水 */
+  var LECT = { dr_milk: 4, sn_chips: 2, fz_dump: 6, fr_apple: 7, fz_ice: 9, un_box: 10, un_can: 11 };
   var lecture = {
     id: 'lecture', cd: 5, stick: 0.2,
     score: function (a, w) {
       if (NS.modes && NS.modes.lecturerTurbo && NS.modes.lecturerTurbo()) return 0;
       return w.hunt ? 0 : (a.anger < 40 ? 0.5 : 0.2);
     },
-    start: function (a) { a.d.s = N.pick(M.shelves || []); a.d.said = 0; },
+    start: function (a) {
+      a.d.s = N.pick((M.shelves || []).filter(function (s) { return LECT[s.id]; }));
+      a.d.said = 0;
+    },
     tick: function (a, w, dt) {
       var s = a.d.s; if (!s) return true;
       var r = moveTo(a, s.stand[0], s.stand[1], a.def.speed.walk, dt);
       if (r === 'moving') return;
       if (r === 'blocked') return true;
       a.yaw = s.yaw; a.pose = 'talk';
-      if (!a.d.said) { a.d.said = 1; N.say(a, 'lecturer_item_' + (LECT[s.id] || 1), { prio: 1 }); N.wait(a, 7); return; }
+      if (!a.d.said) { a.d.said = 1; N.say(a, 'lecturer_item_' + LECT[s.id], { prio: 1 }); N.wait(a, 7); return; }
       return !N.waiting(a);
     }
   };
@@ -205,7 +218,7 @@
     name: '讲解师', model: 'lecturer', voice: true,
     sense: { sight: 8.5, fov: 2.6, wallMul: 0.55, minHear: 2.5, crouchMul: 0.6 },
     think: 0.35, loco: 'walk', speed: { walk: 1.35, run: 2.4 }, calm: 1.2,
-    actions: [turboDrift, entangle, lectHold, lecture, roamAct('roam', ['fb0', 'fb1', 'fb2', 'fa0', 'fa1', 'fa2', 'fz0', 'fz1', 'fz2', 'ar0', 'a2s', 'sN0'], { score: 0.28 }), idleAct(0.05, [2, 5])],
+    actions: [turboDrift, entangle, lectHold, lecture, roamAct('roam', nodesOf(['fresh', 'frozen']), { score: 0.28 }), idleAct(0.05, [2, 5])],
     onSpawn: function (a) { a.st.stage = a.st.stage || 'in'; },
     onEvent: function (a, ev, d) {
       if (ev === 'item:broken' && N.dist(a, d.x, d.z) < 9) N.say(a, 'lecturer_anomaly_2', { prio: 1 });
@@ -321,7 +334,7 @@
     name: '贵宾犬', model: 'poodle', voice: true,
     sense: { sight: 6, fov: 2.6, wallMul: 0.5, minHear: 1.5, crouchMul: 0.7 },
     think: 0.5, loco: 'walk', speed: { walk: 1.5, run: 3.5 }, calm: 2,
-    actions: [lunge, ambush, stalk, unease, roamAct('roam', ['fz0', 'fz1', 'fz2', 'sv0', 'sv1', 'fb1', 'fo0', 'c5', 'u0'], { score: 0.25, when: function (a) { return !a.st.ambushing; } }), idleAct(0.04, [2, 4])],
+    actions: [lunge, ambush, stalk, unease, roamAct('roam', nodesOf(['frozen', 'fresh', 'service', 'cashier']), { score: 0.25, when: function (a) { return !a.st.ambushing; } }), idleAct(0.04, [2, 4])],
     onSpawn: function (a) { a.st.stage = a.st.stage || 'in'; }
   };
 
@@ -411,7 +424,7 @@
     name: '大禹治水鸭', model: 'duck', voice: true,
     sense: { sight: 6.5, fov: 2.4, wallMul: 0.55, minHear: 2, crouchMul: 0.6 },
     think: 0.45, loco: 'walk', speed: { walk: 1.35, run: 2.9 }, calm: 1.0,
-    actions: [duckChase, askMj, wageRun, seekBoss, countTill, roamAct('roam', ['u0', 'u1', 'u2', 'c5', 'c4', 'c3', 'c2', 'l0', 'l1'], { score: 0.25 }), idleAct(0.05, [2, 5])],
+    actions: [duckChase, askMj, wageRun, seekBoss, countTill, roamAct('roam', nodesOf(['dock', 'corridor', 'cashier']), { score: 0.25 }), idleAct(0.05, [2, 5])],
     onSpawn: function (a) { a.st.stage = a.st.stage || 'in'; },
     onEvent: function (a, ev) {
       if (ev === 'wage:settle') { N.angerAdd(a, 30); N.say(a, 'duck_salary', { prio: 1 }); }
@@ -625,7 +638,7 @@
   };
 
   /* ================= 奇异博士：空间异常型中立 NPC ================= */
-  var SAFE = ['l1', 'u1', 'fz2', 'b3', 'q2'];
+  var SAFE = nodesOf(['lounge', 'dock', 'frozen', 'warehouse', 'cashier']);
   var portal = {
     id: 'portal', cd: 60, commit: 2,
     score: function (a, w) {
@@ -741,7 +754,9 @@
   }
 
   /* ================= 小丑：老板 / 幕后 Boss ================= */
-  var ROUND = ['b0', 'c3', 'c5', 'c6', 'sv2', 'sv1', 'sv0', 'fz0', 'fz1', 'fo0', 'fb1', 'ar0', 'a2s', 'sN0', 'stf2', 'sDoor', 'h0', 'e2', 'w0', 'c0', 'c1', 'c2', 'c3', 'b0'];
+  /* 巡视路线：办公室 → 卸货区（顺便给货车打广告）→ 卖场一圈 → 回办公室 */
+  var ROUND = ['of1', 'h_11', 'h_13', 'dk1', 'h_13', 'h_11', 's9_0', 's9_2', 's6_2', 's6_4', 'en1', 'sv0', 'dn3',
+    's11_4', 's11_0', 's8_2', 's6_2', 's4_2', 's2_0', 'h_2', 'h_11', 'of1'];
   var desk = {
     id: 'desk', quiet: true, stick: 0.3,
     score: function (a, w) {
@@ -772,7 +787,7 @@
       if (r === 'moving') return;
       a.d.i++;
       if (r === 'blocked') return;
-      if (name === 'stf2' && !a.d.said) { a.d.said = 1; N.say(a, 'clown_van_ad', { prio: 1, filter: 'speaker' }); }
+      if (name === 'dk1' && !a.d.said) { a.d.said = 1; N.say(a, 'clown_van_ad', { prio: 1, filter: 'speaker' }); }
       if (!a.d.hi && N.seesPlayer(a, w) && N.dist(a, w.P.x, w.P.z) < 4) { a.d.hi = 1; N.say(a, 'clown_friend', { prio: 1 }); }
     }
   };
@@ -836,11 +851,11 @@
   function nodeOf(name) { return M.nodes[name]; }
   D.schedule = [
     { id: 'clown',    from: 0,   to: 360, at: S.bossDesk, yaw: 0 },
-    { id: 'duck',     from: 40,  to: 335, at: nodeOf('u1'),  yaw: -1.5708 },      // 卸货区
-    { id: 'lecturer', from: 60,  to: 345, at: nodeOf('fb1'), yaw: 1.5708 },       // 生鲜区
+    { id: 'duck',     from: 40,  to: 335, at: nodeOf('dk2'),  yaw: -1.5708 },      // 卸货区
+    { id: 'lecturer', from: 60,  to: 345, at: nodeOf('s11_2'), yaw: 1.5708 },      // 生鲜区
     { id: 'thanos',   from: 70,  to: 348, at: S.doorOut, yaw: 3.1416, init: asCustomer },
     { id: 'ironman',  from: 100, to: 348, at: S.doorOut, yaw: 3.1416, init: asCustomer },
-    { id: 'poodle',   from: 120, to: 350, at: nodeOf('fz2'), yaw: -1.5708 },      // 冷冻区
+    { id: 'poodle',   from: 120, to: 350, at: nodeOf('s11_0'), yaw: -1.5708 },     // 冷冻区
     { id: 'strange',  from: 150, to: 348, at: S.doorOut, yaw: 3.1416, init: asCustomer }
   ];
 
@@ -853,7 +868,7 @@
     { id: 'iron_tease',    at: 36,   deadline: 64,  voice: true,  entry: { ironman: 'doorOut' }, after: ['thanos_shop'] },
     { id: 'strange_tease', at: 54,   deadline: 86,  voice: true,  entry: { strange: 'doorOut' }, after: ['thanos_shop'] },
     { id: 'jarvis_rebel',  at: 88,   deadline: 104, voice: true,  after: ['iron_tease'] },
-    { id: 'poodle_unease', at: 104,  deadline: 118, voice: true,  entry: { poodle: 'fz2' } }
+    { id: 'poodle_unease', at: 104,  deadline: 118, voice: true,  entry: { poodle: 's11_0' } }
   ];
   D.directorWindow = 150;          // 现实秒：超过这个时间把出场权交还给 D.schedule
 
