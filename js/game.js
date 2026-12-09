@@ -1835,8 +1835,6 @@
     if (!G.noteSeen[i]) W.notes[i].visible = true;
   }
   // 原版恐怖时间轴已清空，主流程由 js/modes.js 驱动五幕与无尽波次
-  var SCRIPT = [];
-  SCRIPT.sort(function (a, b) { return a[0] - b[0]; });   // 强制按时间排序：以后再往里插事件也不会乱序
   function checks() {
     if (NS.modes && NS.modes.isActive && NS.modes.isActive()) return;
   }
@@ -2002,6 +2000,16 @@
   }
   function updateLights(dt) {
     var hunt = !!G.hunt, st = G.dreadStage;
+    /* 第二幕（没枪、被追）卖场固定坏两盏顶灯，留一片暗区；拿到 M870 的那一刻全店亮回来——
+       这是「有枪 / 没枪」最直观的反差，不是忘了开灯。 */
+    var hunted = !!(NS.modes && NS.modes.state && (function (ms) {
+      return ms.active && ms.mode === 'story' && ms.act === 2 && !ms.hasGun && !ms.boss.on;
+    })(NS.modes.state()));
+    if (!hunted) G.dim = null;
+    else if (!G.dim) {
+      var idx = [0, 1, 2, 3].sort(function () { return Math.random() - 0.5; });
+      G.dim = {}; G.dim[idx[0]] = 1; G.dim[idx[1]] = 1;
+    }
     var f = 1;
     if (flickT > 0) { flickT -= dt; f = Math.random() < 0.45 ? 0.12 : 0.5 + Math.random() * 0.5; }
     // Stage 1：顶灯偶尔抽一下
@@ -2017,7 +2025,7 @@
     var off = G.blackout || G.lightsOff || hunt || (NS.modes && NS.modes.isBlackout && NS.modes.isBlackout());
     NS.surf.setEnvStrength(off ? 0 : f);
     L.ceil.forEach(function (pl, i) {
-      var dead = st >= 2 && G.dim && G.dim[i];      // Stage 2 起：卖场固定灭掉两盏，留一片暗区
+      var dead = !!G.dim && G.dim[i];               // 第二幕：卖场固定灭掉两盏，留一片暗区
       var mk = pl.userData.mktDim || 1;                                        // 新翼照明故障时整体变暗（js/market.js）
       pl.intensity = (off || dead) ? 0 : pl.userData.base * f * mk;
       var pc = W.panels[i].color; pc.setScalar(off ? 0.03 : dead ? 0.05 : (0.3 + 0.7 * f) * mk);
@@ -3314,6 +3322,7 @@
       mktDoors: MKT_DOORS.map(function (d) { return { open: d.open, locked: !!d.locked }; }),
       npc: NS.npc ? NS.npc.snapshot() : null,
       market: NS.market ? NS.market.snapshot() : null,
+      director: NS.director ? NS.director.snapshot() : null,
       mode: NS.modes ? NS.modes.save() : null,
       weapons: NS.weapons ? NS.weapons.save() : null
     };
@@ -3363,11 +3372,7 @@
     $('hud').style.opacity = 1; $('toasts').replaceChildren();
     flickT = fxT = 0;
     A.radioOff(); A.setHeart(0); A.setPant(0); A.setDread(0);
-    time.restore(c.time || { realSec: c.t, shiftMin: c.min }); G.si = c.si;
-    if (c.timeline !== 2) {
-      G.si = 0;
-      while (G.si < SCRIPT.length && SCRIPT[G.si][0] <= c.min) G.si++;
-    }
+    time.restore(c.time || { realSec: c.t, shiftMin: c.min });
     G.notice = c.notice; G.violations = c.violations.slice();
     G.routineDone = c.routineDone; G.sales = c.sales || 0;
     G.noteSeen = c.noteSeen ? c.noteSeen.slice() : W.notes.map(function (_, i) { return i < c.notesRead; });
@@ -3430,6 +3435,9 @@
     if (NS.Rocket) NS.Rocket.restore(c.rocket);           // 旧存档没有 rocket 字段时用默认值；库存、拾取、破坏与冷却一起回到快照
     if (NS.npc) NS.npc.restore(c.npc);
     if (NS.market) NS.market.restore(c.market);
+    if (NS.director) NS.director.restore(c.director);   // 旧存档没有导演数据：开场窗口直接判为已过，交还给 D.schedule
+    if (NS.onboarding && NS.onboarding.reset) NS.onboarding.reset();
+    if (NS.tension && NS.tension.reset) NS.tension.reset();
     MKT_DOORS.forEach(function (d, i) {
       var s = c.mktDoors && c.mktDoors[i];
       d.open = !!(s && s.open); d.locked = !!(s && s.locked); d.a = d.open ? 1 : 0; d.until = 0;
@@ -3570,9 +3578,11 @@
   if (NS.weapons && NS.weapons.init) NS.weapons.init(rocketHost);
   if (NS.modes && NS.modes.init) NS.modes.init(rocketHost);
   if (NS.net && NS.net.init) NS.net.init(rocketHost);
+  if (NS.director && NS.director.init) NS.director.init(rocketHost);
+  if (NS.onboarding && NS.onboarding.init) NS.onboarding.init(rocketHost);
+  if (NS.tension && NS.tension.init) NS.tension.init(rocketHost);
 
   /* ================= 原版卡点软节点已由 js/modes.js 接管 ================= */
-  var GATES = [];
 
   function update(rawDt) {
     var previousClock = Math.floor(G.min + 1e-9);
@@ -3587,8 +3597,7 @@
       if (hrNow !== G.lastHour) { G.lastHour = hrNow; emit('shift:hour', { hour: hrNow }); }
       if (!G.cust && !powerOut() && !holdTarget) drawRegIdle();
     }
-    if (!G.keysFaded && G.t > 20) { G.keysFaded = true; refreshKeys(); }
-    while (G.si < SCRIPT.length && SCRIPT[G.si][0] <= G.min) { SCRIPT[G.si][1](); G.si++; if (G.over) return; }
+    if (NS.onboarding && !G.keysFaded && NS.onboarding.state().all) { G.keysFaded = true; refreshKeys(); }
     if (!NS.net || !NS.net.isGuestMatch()) checks();
     if (G.min >= G.cpNext) takeCheckpoint();
     updateStoreDetails();
@@ -3598,12 +3607,15 @@
     updateLights(dt);
     updateProps(dt);
     if (NS.Rocket) NS.Rocket.update(frame.npcDt);
+    if (NS.director) NS.director.update();
     if (NS.npc) NS.npc.update(frame.npcDt);
     if (NS.market) NS.market.update(frame.taskDt, dt);
     if (NS.weapons) NS.weapons.update(frame.combatDt);
     if (NS.modes) NS.modes.update(dt, frame.storyDt);
     if (NS.net) NS.net.update(dt);
     if (NS.voice) NS.voice.update(dt);
+    if (NS.onboarding) NS.onboarding.update(dt);
+    if (NS.tension) NS.tension.update(dt);
     updateDroppedStock();
     updateSpillPrints();
     updateInteract(dt);
@@ -3724,10 +3736,11 @@
     if (G.paused || (NS.modes && NS.modes.panelOpen()) || (G.hunt && G.hunt.exec)) return;
     if (NS.net && NS.net.isDowned()) return;
     if (code === 'KeyT') {
-      G.flashOn = !G.flashOn; A.click();
+      G.flashOn = !G.flashOn; A.click(); emit('coach:key', { code: code, hit: false });
       if (!G.flashOn) peekMsg('fl');
       return;
     }
+    if (code === 'KeyP') { emit('coach:key', { code: code, hit: false }); return; }   // 老手：随时跳过带班
     if (G.hide) { if (code === 'KeyF') leaveHide(); return; }
     if (G.receiptOpen) { if (code === 'KeyE' || code === 'KeyF' || code === 'Space') closeReceipt(); return; }
     if (G.noteOpen) { if (code === 'KeyE' || code === 'KeyF' || code === 'Space') { closeNote(); A.paper(); } return; }
@@ -3771,7 +3784,7 @@
       if (msSp && msSp.scooterOn && A.scooterHorn) { A.scooterHorn(); return; }
     }
     if (code === 'KeyR') {
-      if (NS.weapons && NS.weapons.state && NS.weapons.state().unlocked) { NS.weapons.reload(); return; }
+      if (NS.weapons && NS.weapons.state && NS.weapons.state().unlocked) { emit('coach:key', { code: code, hit: true }); NS.weapons.reload(); return; }
     }
     if (code === 'KeyV') {
       var msV = NS.modes && NS.modes.state ? NS.modes.state() : null;
@@ -3784,15 +3797,19 @@
     if (code === 'KeyC') { G.crouchToggle = !G.crouchToggle; return; }
     if (code === 'KeyE') {
       var t = findTarget('E');
+      emit('coach:key', { code: code, hit: !!t });
       if (t && !(t.hold && t.hold() > 0)) t.act();
     } else if (code === 'KeyF') {
       var t2 = findTarget('F');
+      emit('coach:key', { code: code, hit: !!t2 });
       if (t2) t2.act();
     } else if (code === 'KeyG') {          // 请浣熊喊名字（救场）
       var t3 = findTarget('G');
+      emit('coach:key', { code: code, hit: !!t3 });
       if (t3) t3.act();
     } else if (code === 'KeyX') {          // 劝它安静点
       var t4 = findTarget('X');
+      emit('coach:key', { code: code, hit: !!t4 });
       if (t4) t4.act();
     }
   }
@@ -4040,13 +4057,8 @@
     var t = /[?&]t=([\d.]+)/.exec(location.search);
     if (t) {
       G.min = clamp(+t[1], 0, 360); G.t = G.min * time.secPerGameMin(SET.diff); paintClock();
-      // 跳时间：把事件指针直接拨到对应位置，而不是一帧之内把所有旧事件全触发一遍
-      G.si = 0; while (G.si < SCRIPT.length && SCRIPT[G.si][0] < G.min) G.si++;
-      G.gate = 0; while (G.gate < GATES.length && GATES[G.gate].at <= G.min) G.gate++;
       G.cold = G.min >= 120;
     }
-    var gt = /[?&]gate=(\d)/.exec(location.search);
-    if (gt) G.gate = Math.max(0, Math.min(GATES.length, +gt[1]));   // 调试：把软节点指针拨到第 n 道
     if (cpParam && cpParam !== '1') restoreSavedRun();
     var dr = /[?&]dread=([\d.]+)/.exec(location.search);
     if (dr) G.dread = +dr[1];
@@ -4110,7 +4122,6 @@
     spawnWander: spawnWander, spawnEyes: spawnEyes, glitch: glitch, violate: violate,
     CS: function () { return CS; }, cutscene: cutscene, MANN: MANN,
     collides: collides, inWorld: inWorld, inWarehouse: inWarehouse,
-    SCRIPT: SCRIPT, GATES: GATES,
     setDread: function (v) { G.dread = v; }, addDread: addDread, setDiff: setDiff, lureHunter: lureHunter,
     startHunt: startHunt, endHunt: endHunt, execute: function () { if (G.hunt) execute(); },
     hideIn: hideIn, leaveHide: leaveHide, snapshot: snapshot, applyCheckpoint: applyCheckpoint,

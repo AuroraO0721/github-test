@@ -60,6 +60,8 @@
     reloadT: 0,
     kickPos: 0,
     kickPitch: 0,
+    camKick: 0,             // 镜头后坐：开火瞬间上抬，随后自己回正（玩家不用压枪，也不会被顶飞）
+    camKickYaw: 0,
     flashT: 0,
     swayT: 0,
     meleeT: 0,
@@ -360,17 +362,22 @@
     }
     if (!st.infiniteAmmo && st.mag <= 0) {
       if (st.reserve > 0) startReload();
-      else host.sub((NS.story && NS.story.hint.ammoEmpty) || '没奶弹了！去冷柜/后仓补给！', false, 2000);
+      else {
+        if (host.A && host.A.dryFire) host.A.dryFire();
+        host.sub((NS.story && NS.story.hint.ammoEmpty) || '没奶弹了！去冷柜/后仓补给！', false, 2000);
+      }
       return false;
     }
     // 打断换弹
-    st.reloading = false;
+    if (st.reloading) { st.reloading = false; updateWeaponHud(); }
     if (loadShell) loadShell.visible = false;
     if (!st.infiniteAmmo) st.mag--;
     st.fireT = def.fireCd;
     st.pumpT = def.sausage ? 0 : 0.001;
     st.kickPos = def.recoil * st.recoilMul;
     st.kickPitch = def.recoil * 0.42 * st.recoilMul;
+    st.camKick = 0.055 * st.recoilMul * (1 - st.ads * 0.45);
+    st.camKickYaw = (Math.random() - 0.5) * 0.022 * st.recoilMul;
     st.flashT = 0.07;
     st.stats.shots++;
     if (NS.modes) NS.modes.onShotFired();
@@ -451,6 +458,8 @@
     st.reloading = true;
     st.reloadT = 0;
     if (loadShell) loadShell.visible = true;
+    if (host.A && host.A.reloadStart) host.A.reloadStart();
+    updateWeaponHud();
     return true;
   }
 
@@ -652,6 +661,17 @@
       crEl.style.transform = 'translate(-50%,-50%) scale(' + Math.max(0.55, spreadScale).toFixed(2) + ')';
     }
 
+    // 镜头后坐：开火时上抬一下再回正。game.js 每帧都会把相机重置成玩家朝向，所以这里直接叠加就行。
+    if (st.camKick > 0 || st.camKickYaw !== 0) {
+      st.camKick = Math.max(0, st.camKick - dt * 0.3);
+      st.camKickYaw *= Math.exp(-dt * 11);
+      if (Math.abs(st.camKickYaw) < 2e-3) st.camKickYaw = 0;      // 小于 0.1° 直接归零，免得永远留着一点偏航
+      if (host.camera && !msScooter) {
+        host.camera.rotation.x += st.camKick;
+        host.camera.rotation.y += st.camKickYaw;
+      }
+    }
+
     // 第一人称武器动画：呼吸晃动 + 后坐力 + 泵动拉栓 + 逐发换弹 + 拖把横扫
     if (root && root.visible) {
       st.swayT += dt * (host.G.running ? 9 : 3.2);
@@ -700,6 +720,7 @@
           if (st.mag >= curMagMax() || st.reserve <= 0) {
             st.reloading = false;
             if (loadShell) loadShell.visible = false;
+            updateWeaponHud();
           }
         }
       }
@@ -826,15 +847,25 @@
     return false;
   }
 
+  /* 弹药面板：只改现有元素的内容，不整块重写——否则 index.html 里那几行静态样式和
+     「V 切换 · R 换弹 · U 牛奶陷阱」提示会在第一次刷新时被 innerHTML 冲掉。 */
   function updateWeaponHud() {
     var el = document.getElementById('ammo-hud');
     if (!el) return;
     if (!st.unlocked) { el.style.display = 'none'; return; }
     el.style.display = 'block';
     var def = curDef();
-    var ammoStr = def.melee ? '近战横扫（无限）' : (st.infiniteAmmo ? '∞ / ∞' : (st.mag + ' / ' + st.reserve));
-    var trapStr = st.trapsLeft > 0 ? '  ·  陷阱 ×' + st.trapsLeft + ' [U]' : '';
-    el.innerHTML = '<div class="wname">' + def.name + '</div><div class="wammo">' + ammoStr + trapStr + '</div>';
+    var nameEl = document.getElementById('ammo-name'), cntEl = document.getElementById('ammo-cnt'), resEl = document.getElementById('ammo-res');
+    if (nameEl) nameEl.textContent = def.name;
+    if (cntEl) cntEl.textContent = def.melee ? '∞' : (st.infiniteAmmo ? '∞ / ∞' : st.mag + ' / ' + st.reserve);
+    if (resEl) {
+      var notes = [];
+      if (st.reloading) notes.push('换弹中…');
+      if (st.trapsLeft > 0) notes.push('陷阱 ×' + st.trapsLeft + ' [U]');
+      resEl.textContent = notes.join('  ·  ');
+    }
+    var gunKeys = document.getElementById('keys-gun');
+    if (gunKeys) gunKeys.style.display = st.unlocked ? '' : 'none';      // 没枪的时候不教开枪
   }
 
   function clearAll() {
@@ -843,6 +874,7 @@
     decals.forEach(function (d) { NS.disposeModel(d.mesh); }); decals = [];
     traps.forEach(function (t) { NS.disposeModel(t.mesh); }); traps = [];
     st.reloading = false; st.pumpT = 0; st.fireT = 0; st.milkFaceT = 0; st.flashT = 0;
+    st.camKick = 0; st.camKickYaw = 0;
     if (muzzleFlash) muzzleFlash.visible = false;
     if (muzzleLight) muzzleLight.intensity = 0;
     var mf = document.getElementById('milkface'); if (mf) { mf.classList.remove('on'); mf.style.opacity = 0; }
@@ -888,7 +920,7 @@
     },
     restore: function (saved) {
       if (!saved || !saved.state) return;
-      Object.assign(st, saved.state, { adsWant: false, milkFaceT: 0, flashT: 0 });
+      Object.assign(st, saved.state, { adsWant: false, milkFaceT: 0, flashT: 0, camKick: 0, camKickYaw: 0 });
       ammoByWeapon = saved.ammo || {};
       (saved.traps || []).forEach(function (trap) {
         if (trap.until >= host.now()) spawnTrap(trap.x, trap.z, trap.until, trap.radius, trap.opacity);

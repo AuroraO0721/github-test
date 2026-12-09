@@ -30,7 +30,7 @@
       poodle:   { name: '贵宾犬', style: '平板、贴近耳边的女声，没有任何起伏地复读同一句话；不要演成搞笑', look: '白色贵宾犬，站起来与成年人身高相仿，模仿人类举动，不停复读「我等着你回来」；配乐《等着你回来》', planned: true },
       duck:     { name: '大禹治水鸭', style: '委屈巴巴的打工鸭腔，带一点鸭叫的扁音；像在念歌词一样数落', look: '头戴安全帽的鸭子，每次出场都说「我怀疑大禹治水治没了我的薪水」', planned: true },
       thanos:   { name: '灭霸', style: '憨厚老实的低沉男声，被欺负时带哭腔；说话慢，尾音发虚', look: '泰坦星人，有无限手套（打一次扣 30 级原神或 50 点王者信用分）；被欺负后丢下手套边跑边说「你们老是欺负我，我不跟你们玩了」；爸爸叫灭建国', planned: true },
-      ironman:  { name: '钢铁侠', style: '轻佻、抖机灵的公子腔，习惯性地下命令', look: '喜欢捉弄灭霸，高度依赖贾维斯；迷因「贾维斯指令」；贾维斯经常和他对着干', planned: true },
+      ironman:  { name: '钢铁侠', style: '轻佻、抖机灵的公子腔，习惯性地下命令', look: '喜欢捉弄灭霸，高度依赖贾基巴；迷因「贾基巴指令」；贾基巴经常和他对着干', planned: true },
       strange:  { name: '奇异博士', style: '慢条斯理、故作高深的学者腔，喜欢吊人胃口', look: '又称也够博士、奇异硕士/本科/大专/中专；智囊团，喜欢捉弄灭霸、玩疯狂水世界', planned: true },
       antman:   { name: '蚁人', style: '很小的声音，像从很远的地方传来；说话短促', look: '「哦对了，蚁人去哪了？」；常待在灭霸肠道；会在绿色或紫色的隧道里奔跑，被紫薯或黄瓜追；浮木名：蚁福根、蚁狗蛋、蚁大勇、蚁志强、蚁翠花、蚁秀华', planned: true },
       dario:    { name: '达里奥', style: '待确认（原梗未核实，暂不设计声线）', look: '在 MJ宇宙资料里查不到这个角色；只保留接口，不编造台词与形象', planned: true, needsSource: true }
@@ -215,6 +215,11 @@
     clown_fire:     { who: 'clown', text: '你被开除了。工资？没有。', emo: 'happy', src: '原创', batch: 3, event: 'shift:end', act: '干脆利落', trigger: '夜班结束且表现极差', scene: '结局' },
     clown_friend:   { who: 'clown', text: '咱俩一起找的工作，你每次都搞砸。行吧，回来上班。', emo: 'neutral', src: '原梗改写', batch: 3, act: '无奈，像在照顾一个老朋友', trigger: '玩家连续失败后回到岗位', scene: '任意' },
     clown_pa_closing: { who: 'clown', text: '本店即将打烊，请顾客尽快结账。', emo: 'neutral', src: '原创', batch: 3, filter: 'speaker', act: '广播腔，礼貌而空洞', trigger: '临近下班', scene: '广播喇叭' },
+    /* 异常广播：深夜的卖场广播自己响起来，语气还是那套礼貌的营业用语，内容却不对劲。
+       触发在 js/tension.js（只挑玩家听不清来源的时段放，不与角色对话抢通道）。 */
+    clown_pa_glitch_1: { who: 'clown', text: '欢迎光临 67 超市。本店……本店……（电流声）', emo: 'neutral', src: '原创', filter: 'speaker', act: '广播腔，说到一半卡住，像磁带被扯断', trigger: '深夜异常广播', scene: '广播喇叭' },
+    clown_pa_glitch_2: { who: 'clown', text: '温馨提示：货架之间的通道，请不要数。', emo: 'happy', src: '原创', filter: 'speaker', act: '播音腔，一字不差地念完，尾音照旧上扬', trigger: '深夜异常广播', scene: '广播喇叭' },
+    clown_pa_glitch_3: { who: 'clown', text: '本店即将打烊。……本店从未打烊。', emo: 'neutral', src: '原创', filter: 'speaker', act: '前半句是营业广播，后半句压低、拖慢', trigger: '深夜异常广播', scene: '广播喇叭' },
     clown_task_clean: { who: 'clown', text: '新任务：地上有水，去拖干净。', emo: 'neutral', src: '原创', batch: 2, event: 'task:assign', act: '简短，不容商量', trigger: '发布任务（清洁）', scene: '电话 / 广播' },
     clown_task_fix: { who: 'clown', text: '新任务：设施坏了，去修。我不想再看到它坏着。', emo: 'neutral', src: '原创', batch: 2, event: 'task:assign', act: '笑着说，但不容商量', trigger: '发布任务（维修）', scene: '电话 / 广播' },
     clown_task_door: { who: 'clown', text: '新任务：监控室的门卡死了，去弄开。', emo: 'neutral', src: '原创', batch: 2, event: 'task:assign', act: '随口使唤', trigger: '发布任务（电子门）', scene: '电话 / 广播' },
@@ -259,7 +264,7 @@
     guard_found_nothing: { who: 'guard', text: '……没人。', emo: 'neutral', src: '原创', batch: 2, act: '平板', trigger: '调查结束没发现', scene: '调查' },
     guard_duck:     { who: 'guard', text: '……鸭子，你的工资不归我管。', emo: 'neutral', src: '原创', batch: 3, act: '平板', trigger: '鸭子来讨薪', scene: 'NPC 互动' },
     guard_rocket:   { who: 'guard', text: '……浣熊，你又打碎东西。', emo: 'neutral', src: '原创', batch: 3, act: '平板', trigger: '火箭浣熊打碎商品后', scene: 'NPC 互动' },
-    guard_ironman:  { who: 'guard', text: '……贾维斯，闭嘴。', emo: 'neutral', src: '原创', batch: 3, act: '平板', trigger: '钢铁侠在场', scene: 'NPC 互动' },
+    guard_ironman:  { who: 'guard', text: '……贾基巴，闭嘴。', emo: 'neutral', src: '原创', batch: 3, act: '平板', trigger: '钢铁侠在场', scene: 'NPC 互动' },
     guard_tattle_react: { who: 'guard', text: '……浮木。规定里没有这一条。', emo: 'neutral', src: '原创', batch: 3, act: '僵住，一字一顿，头一抽一抽', trigger: '被火箭浣熊叫出浮木名字', scene: '猎杀中' },
     guard_tattle_go: { who: 'guard', text: '……我去报告老师。', emo: 'neutral', src: '原创', batch: 3, act: '平板，说完转身就走', trigger: '决定去告老师', scene: '猎杀中' },
     guard_tattle_return: { who: 'guard', text: '……老师不在。', emo: 'neutral', src: '原创', batch: 3, act: '垂头丧气，但语气没有起伏', trigger: '告老师失败返回', scene: '猎杀中' }
@@ -343,16 +348,16 @@
 
   /* ---------- 钢铁侠（技术型顾客） ---------- */
   V.addLines({
-    iron_jarvis_cmd: { who: 'ironman', text: '贾维斯，指令。', emo: 'neutral', src: '原梗', batch: 1, act: '习惯性地下命令', trigger: '需要贾维斯时', scene: '任意', note: '原梗迷因：「贾维斯指令」' },
-    iron_jarvis_scan: { who: 'ironman', text: '贾维斯，扫描一下他。', emo: 'neutral', src: '原梗改写', batch: 2, act: '随意', trigger: '打量某人', scene: '任意' },
-    iron_jarvis_no:  { who: 'ironman', text: '贾维斯说不行。贾维斯，你又跟我对着干。', emo: 'angry', src: '原梗改写', batch: 2, act: '无奈，转头抱怨', trigger: '贾维斯拒绝', scene: '任意', note: '原梗：贾维斯经常和钢铁侠对着干' },
+    iron_jarvis_cmd: { who: 'ironman', text: '贾基巴，指令。', emo: 'neutral', src: '原梗', batch: 1, act: '习惯性地下命令', trigger: '需要贾基巴时', scene: '任意', note: '原梗迷因：「贾基巴指令」' },
+    iron_jarvis_scan: { who: 'ironman', text: '贾基巴，扫描一下他。', emo: 'neutral', src: '原梗改写', batch: 2, act: '随意', trigger: '打量某人', scene: '任意' },
+    iron_jarvis_no:  { who: 'ironman', text: '贾基巴说不行。贾基巴，你又跟我对着干。', emo: 'angry', src: '原梗改写', batch: 2, act: '无奈，转头抱怨', trigger: '贾基巴拒绝', scene: '任意', note: '原梗：贾基巴经常和钢铁侠对着干' },
     iron_tease_1:   { who: 'ironman', text: '灭霸，你手套借我玩一下。', emo: 'happy', src: '原创', batch: 1, act: '轻佻', trigger: '捉弄灭霸', scene: '卖场' },
     iron_tease_2:   { who: 'ironman', text: '灭霸，你爸呢？叫灭建国出来。', emo: 'happy', src: '原梗', batch: 2, act: '坏笑', trigger: '捉弄灭霸', scene: '卖场', note: '原梗：灭霸的爸爸叫灭建国' },
     iron_antman:    { who: 'ironman', text: '哦对了，蚁人去哪了？', emo: 'neutral', src: '原梗', batch: 1, event: 'antman:rumor', act: '像突然想起来一样随口问', trigger: '与灭霸 / 奇异博士对话时', scene: '任意', note: '蚁人条目的引语；用户指定必须还原' },
     iron_bribe_thanos: { who: 'ironman', text: '灭霸你先别打响指，我给你你想要的，我给你十个女仆装浩克。', emo: 'happy', src: '原梗', batch: 2, act: '一本正经地谈判', trigger: '灭霸准备打响指', scene: '卖场', note: '原梗弹幕' },
     iron_digest:    { who: 'ironman', text: '快，加速他的消化系统！', emo: 'angry', src: '原梗', batch: 3, act: '急中生智', trigger: '阻止灭霸', scene: '卖场', note: '原梗弹幕：「加速灭霸的消化系统」' },
     iron_shop:      { who: 'ironman', text: '老板，把那个给我包起来。', emo: 'neutral', src: '原创', batch: 2, act: '财大气粗', trigger: '购物', scene: '货架前' },
-    iron_repair:    { who: 'ironman', text: '修好了。贾维斯，记一笔。', emo: 'happy', src: '原创', batch: 1, event: 'repair:done', act: '轻松', trigger: '修好设施', scene: '监控室 / 配电箱' },
+    iron_repair:    { who: 'ironman', text: '修好了。贾基巴，记一笔。', emo: 'happy', src: '原创', batch: 1, event: 'repair:done', act: '轻松', trigger: '修好设施', scene: '监控室 / 配电箱' },
     iron_offer:     { who: 'ironman', text: '要修东西？拿辣条来。', emo: 'happy', src: '原创', batch: 1, act: '谈生意', trigger: '玩家请求维修', scene: '任意' }
   });
 

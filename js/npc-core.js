@@ -203,7 +203,7 @@
     var A = a.act; if (!A) return;
     if (A.cd) a.cd[A.id] = time + A.cd;
     a.act = null; a.actId = ''; a.d = {}; a.path = null; a.goal = null; a.pose = 'idle'; a.alert = false;
-    a.thinkAt = 0;
+    a.thinkAt = 0; a.lockUntil = 0;      // 动作已经收尾：commit 锁必须跟着解除，否则角色会原地发呆到 commit 到期
   }
   function force(a, id, w) {
     var acts = a.def.actions || [];
@@ -352,15 +352,18 @@
     var it = host.addInt(o); a.ints.push(it); return it;
   }
 
-  /* 出场时间表：按游戏内分钟数决定谁在场 */
+  /* 出场时间表：按游戏内分钟数决定谁在场。
+     开场窗口内由 js/director.js 按现实对局时间接管（它负责把人带进场），这里只保留每秒一次的全局逻辑。 */
   function runSchedule() {
     var D = data(), G = host.G; if (!D.schedule) return;
-    for (var i = 0; i < D.schedule.length; i++) {
-      var s = D.schedule[i], has = !!byId[s.id];
-      if (!has && G.min >= s.from && G.min < s.to) {
-        var a = spawn(s.id, { x: s.at[0], z: s.at[1], yaw: s.yaw || 0 });
-        if (a && s.init) s.init(a, world());
-      } else if (has && (G.min >= s.to || G.min < s.from - 0.01) && !byId[s.id].keep && !byId[s.id].modeOwned) despawn(s.id);
+    if (!(NS.director && NS.director.active())) {
+      for (var i = 0; i < D.schedule.length; i++) {
+        var s = D.schedule[i], has = !!byId[s.id];
+        if (!has && G.min >= s.from && G.min < s.to) {
+          var a = spawn(s.id, { x: s.at[0], z: s.at[1], yaw: s.yaw || 0 });
+          if (a && s.init) s.init(a, world());
+        } else if (has && (G.min >= s.to || G.min < s.from - 0.01) && !byId[s.id].keep && !byId[s.id].modeOwned && !byId[s.id].directorOwned) despawn(s.id);
+      }
     }
     if (D.onTick) D.onTick(world());          // 角色数据每秒一次的全局逻辑（离场者返场、特殊事件）
   }
@@ -497,6 +500,7 @@
     hit = hit || {};
     var dmg = hit.damage || 0;
     var slm = hit.slime || 0;
+    a.hitAt = time; a.hitSide = (a.hitN = (a.hitN || 0) + 1) % 2 ? 1 : -1;
     if (slm > 0) a.slime = clamp((a.slime || 0) + slm, 0, 1.25);
     if (hit.vx || hit.vz) {
       var scale = a.id === 'clown' ? 0.55 : (a.id === 'thanos' ? 0.3 : 1.0);
@@ -574,7 +578,9 @@
     a.model.animate(dt, {
       pose: pose, speed: a.speed,
       talk: NS.voice && a.def.voice !== false ? NS.voice.mouth(a.id) : 0,
-      alert: a.alert, look: a.look, slime: a.slime || 0, driftTilt: a.driftTilt || 0
+      alert: a.alert, look: a.look, slime: a.slime || 0, driftTilt: a.driftTilt || 0,
+      hit: a.hitAt !== undefined ? clamp(1 - (time - a.hitAt) / 0.34, 0, 1) : 0,
+      hitSide: a.hitSide || 1
     });
   }
   function update(dt) {
@@ -642,7 +648,7 @@
         var d = {};
         Object.keys(a.d).forEach(function (k) { var v = a.d[k]; if (typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') d[k] = v; });
         return { id: a.id, x: a.x, z: a.z, yaw: a.yaw, wallet: a.wallet, anger: a.anger, fear: a.fear, rel: a.rel, cd: a.cd, d: d, cart: a.cart, visible: a.visible, st: a.st, active: a.active, keep: !!a.keep,
-          modeOwned: !!a.modeOwned, hp: a.hp, slime: a.slime, stunUntil: a.stunUntil, slipUntil: a.slipUntil };
+          modeOwned: !!a.modeOwned, directorOwned: !!a.directorOwned, hp: a.hp, slime: a.slime, stunUntil: a.stunUntil, slipUntil: a.slipUntil };
       })
     };
   }
@@ -659,7 +665,7 @@
       a.wallet = r.wallet || 0; a.anger = r.anger || 0; a.fear = r.fear || 0; a.rel = r.rel || {}; a.cd = r.cd || {}; a.cart = r.cart || [];
       a.visible = r.visible !== false; a.mood = moodOf(a);
       a.st = r.st || {}; a.active = r.active !== false; a.keep = !!r.keep;
-      a.modeOwned = !!r.modeOwned; a.hp = r.hp; a.slime = r.slime || 0;
+      a.modeOwned = !!r.modeOwned; a.directorOwned = !!r.directorOwned; a.hp = r.hp; a.slime = r.slime || 0;
       a.stunUntil = r.stunUntil || 0; a.slipUntil = r.slipUntil || 0;
       if (a.model) a.model.group.visible = a.visible;
       if (a.def.onRestore) a.def.onRestore(a, r.d || {}, world());
@@ -674,11 +680,15 @@
     var H = host.hunt();
     if ((id === 'guard' || id === 'monster') && H) { var p = H.h.group.position; return { x: p.x, z: p.z }; }
     if (id === 'rocket' && NS.Rocket) { var S = NS.Rocket.state(); return { x: S.x, z: S.z }; }
-    if (id === 'clown') return { x: 0.9, z: -17.6 };                      // 不在场时：老板办公室
+    if (id === 'clown') { var bd = NS.marketData && NS.marketData.spots.bossDesk; return { x: bd[0], z: bd[1] }; }   // 不在场时：老板办公室
     return null;
   }
   function anyNear(x, z, r) { for (var i = 0; i < agents.length; i++) if (agents[i].active && Math.hypot(agents[i].x - x, agents[i].z - z) < r) return true; return false; }
-  function atFrontDoor() { for (var i = 0; i < agents.length; i++) { var a = agents[i]; if (Math.abs(a.x) < 1.4 && a.z > 4.5 && a.z < 8.0) return true; } return false; }
+  function atFrontDoor() {
+    var S = NS.marketData && NS.marketData.spots, cx = S.doorIn[0], z0 = S.doorIn[1] - 0.7, z1 = S.doorOut[1] + 0.1;
+    for (var i = 0; i < agents.length; i++) { var a = agents[i]; if (Math.abs(a.x - cx) < 1.4 && a.z > z0 && a.z < z1) return true; }
+    return false;
+  }
   function debug() {
     return agents.map(function (a) {
       return { id: a.id, x: Math.round(a.x * 100) / 100, z: Math.round(a.z * 100) / 100, yaw: Math.round(a.yaw * 100) / 100, act: a.actId, mood: a.mood,
@@ -706,8 +716,13 @@
     init: function (h) { host = h; },
     update: update, onEvent: onEvent, spawn: spawn, despawn: despawn,
     get: function (id) { return byId[id] || null; }, list: function () { return agents.slice(); },
-    posOf: posOf, anyNear: anyNear, atFrontDoor: atFrontDoor,
+    posOf: posOf, anyNear: anyNear, atFrontDoor: atFrontDoor, world: world,
     hitAgent: hitAgent, stunNearby: stunNearby,
+    /* 客机自己不做命中结算：房主把命中次数同步过来，这里补一次受击抽动 */
+    flinch: function (id, n) {
+      var a = byId[id]; if (!a || !n || n === a.hitN) return;
+      a.hitN = n; a.hitAt = time; a.hitSide = n % 2 ? 1 : -1;
+    },
     snapshot: snapshot, restore: restore, debug: debug, log: function () { return log.slice(-120); },
     force: function (id, act) { var a = byId[id]; return a ? force(a, act) : false; },
     say: function (id, line, o) { var a = byId[id]; return a ? say(a, line, o) : sayAt(line, posOf(id) ? posOf(id).x : 0, posOf(id) ? posOf(id).z : 0, o); },

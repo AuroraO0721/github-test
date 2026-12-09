@@ -394,6 +394,7 @@
         a.active = npc.active; a.visible = npc.visible;
         a.x = npc.x; a.z = npc.z; a.yaw = npc.yaw;
         a.pose = npc.pose || 'idle'; a.slime = npc.slime || 0;
+        if (NS.npc.flinch) NS.npc.flinch(a.id, npc.hitN);
       });
     }
     if (NS.market) NS.market.applyDomain(m.domain);
@@ -645,7 +646,7 @@
       };
     });
     var npcs = NS.npc.list().map(function (a) {
-      return { id: a.id, x: a.x, z: a.z, yaw: a.yaw, pose: a.pose, active: a.active, visible: a.visible, slime: a.slime || 0 };
+      return { id: a.id, x: a.x, z: a.z, yaw: a.yaw, pose: a.pose, active: a.active, visible: a.visible, slime: a.slime || 0, hitN: a.hitN || 0 };
     });
     sendPacket({
       t: 'state', mode: st.matchMode, ffMilk: st.ffMilk, minute: host.G.min, clock: NS.time.netSnapshot(),

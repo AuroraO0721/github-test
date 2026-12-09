@@ -48,6 +48,16 @@ canvas#c.psx{image-rendering:pixelated}
 #sub{position:absolute;left:50%;bottom:13%;transform:translateX(-50%);font-size:17px;color:#f1efe9;text-align:center;
   text-shadow:0 2px 8px #000,0 0 2px #000;opacity:0;transition:opacity .5s;max-width:80vw}
 #sub.creep{color:#ff6a5e}
+/* 带班教练：夹在交互提示（57%）和字幕（13%）之间，键帽 + 一句话 + 进度点 */
+#coach{position:absolute;left:50%;bottom:22%;transform:translateX(-50%);display:none;align-items:center;gap:10px;
+  padding:7px 14px;background:rgba(10,12,16,.74);border:1px solid rgba(255,209,102,.3);border-radius:4px;
+  font-size:14px;color:#f1efe9;white-space:nowrap}
+#coach.on{display:flex}
+#coach .ck{display:flex;gap:5px}
+#coach kbd{font:inherit;font-size:12px;font-weight:700;color:#14161a;background:#ffd166;border-radius:3px;padding:1px 7px}
+#coach .cd{display:flex;gap:4px;margin-left:2px}
+#coach .cd i{width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.22)}
+#coach .cd i.on{background:#ffd166}
 #toasts{position:absolute;left:50%;top:18px;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;align-items:center}
 .toast{background:rgba(18,20,26,.92);border:1px solid rgba(255,255,255,.14);border-left:3px solid #4cd964;
   padding:9px 16px;font-size:14px;border-radius:4px;max-width:520px;animation:tin .35s ease-out}
@@ -339,6 +349,7 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
 .award-val{font-size:12px;color:#c9d5ce}
 
 .mode-group{display:flex;gap:8px;margin-bottom:10px}
+.coach-opt{display:flex;align-items:center;gap:6px;margin:8px 0 2px;font-size:12px;color:#9fb0aa;cursor:pointer}
 .mode-btn{flex:1;padding:9px 10px;border:1px solid #425954;background:#132022;color:#b8c5c0;border-radius:8px;cursor:pointer;font:inherit;font-weight:700}
 .mode-btn.on{background:#ed907f;color:#111;border-color:#ed907f}
 .shop-buy{white-space:nowrap;padding:8px 12px;font-size:13px;flex-shrink:0;border-radius:8px;min-width:84px}
@@ -387,6 +398,7 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
   <div id="hp-hud"><div id="hp-txt">心态 / HP 100/100</div><div id="hp-bar"><div id="hp-fill"></div></div></div>
   <div id="prompt"></div>
   <div id="holdbar"><i></i></div>
+  <div id="coach"><span class="ck"></span><span class="ct"></span><span class="cd"></span></div>
   <div id="sub"></div>
   <div id="snack"></div>
   <div id="breath-prompt">按住 <b>空格</b> 屏住呼吸</div>
@@ -397,7 +409,7 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
     <div id="ammo-switch">V 切换 · R 换弹 · U 牛奶陷阱</div>
   </div>
   <div id="keys">
-    <b>WASD</b>移动 &nbsp; <b>Shift</b>跑 &nbsp; <b>左键</b>开火 &nbsp; <b>R</b>换弹 &nbsp; <b>V</b>切武器 &nbsp; <b>E</b>互动/救人 &nbsp; <b>F</b>躲藏 &nbsp; <b>G</b>火箭救场 &nbsp; <b>B</b>表情轮盘 &nbsp; <b>T</b>手电 &nbsp; <b>N</b>小地图 &nbsp; <b>Esc</b>暂停
+    <b>WASD</b>移动 &nbsp; <b>Shift</b>跑 &nbsp; <span id="keys-gun" style="display:none"><b>左键</b>开火 &nbsp; <b>R</b>换弹 &nbsp; <b>V</b>切武器 &nbsp; </span><b>E</b>互动/救人 &nbsp; <b>F</b>躲藏 &nbsp; <b>G</b>火箭救场 &nbsp; <b>B</b>表情轮盘 &nbsp; <b>T</b>手电 &nbsp; <b>N</b>小地图 &nbsp; <b>Esc</b>暂停
   </div>
 </div>
 
@@ -489,6 +501,7 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
         <button class="mode-btn" data-mode="endless" type="button">无尽黑市波次</button>
       </div>
       <button class="menu-action" id="gobtn" type="button">打卡发车（开玩！）</button>
+      <label class="coach-opt"><input id="opt-skip-coach" type="checkbox">老手：跳过带班提示（局内按 P 也能随时跳过）</label>
       <div class="lan-box">
         <div><b>局域网 / Radmin VPN 联机（最多 4 人）</b> · 本机地址：<code id="lan-ip">检测中...</code> <button class="lan-btn" id="btn-lan-copy" type="button">复制地址</button></div>
         <div class="lan-row">
@@ -621,6 +634,9 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
 <script src="js/net.js"></script>
 <script src="js/opening.js"></script>
 <script src="js/rocket.js"></script>
+<script src="js/director.js"></script>
+<script src="js/onboarding.js"></script>
+<script src="js/tension.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>
