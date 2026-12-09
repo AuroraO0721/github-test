@@ -88,6 +88,29 @@
   }
   function revokePay(a) { if (a.payInt) { N.delInt(a, a.payInt); a.payInt = null; } }
 
+  /* ================= 导演专用动作（score 恒为 0：只会由 NS.director 用 NS.npc.force 触发） =================
+     它们的共同点：都是「角色自己走过去做一件事」，而不是把角色摆到玩家面前。
+     commit 只是一道保险（最长占用时长），真正的收尾由 tick 返回 true 或导演写 a.d.release 决定。 */
+  function directorAct(id, commit, o) {
+    return { id: id, quiet: true, commit: commit, score: function () { return 0; }, start: o.start, tick: o.tick, stop: o.stop };
+  }
+  /* 走到某个角色身边，贴脸发起指定对话；对方正在说话就等 */
+  function confrontAct(id, targetId, convId, commit) {
+    return directorAct(id, commit || 50, {
+      start: function (a) { a.d.done = 0; },
+      tick: function (a, w, dt) {
+        if (a.conv) { a.d.done = 1; return; }
+        if (a.d.done) return true;
+        var t = w.byId[targetId];
+        if (!t || !t.active || t.st.stage === 'out') return true;
+        if (N.dist2(a, t) > 2.5) { if (moveTo(a, t.x, t.z, a.def.speed.walk, dt) === 'moving') return; }
+        else N.face(a, t.x, t.z, 1);
+        if (N.converseWith(a, t, w, convId)) a.d.done = 1;
+        if (a.actT > (commit || 50) - 4) return true;
+      }
+    });
+  }
+
   /* ================= 讲解师：声音纠缠 + 轮椅涡轮飘移疯咬型 ================= */
   var LECT = { fr_milk: 4, fr_sausage: 5, fz_dumpling: 6, fr_apple: 7, fr_egg: 8, fz_ice: 9, un_box: 10, un_can: 11 };
   var lecture = {
@@ -258,11 +281,47 @@
       if (a.actT > 3.2) { a.st.spot = null; return true; }
     }
   };
+  /* 开场两分钟里的「短暂不安」：挑一个玩家背后、看不见的拐角站过去，哼两声再走开。
+     不扑人、不贴脸——它的作用是让玩家第一次意识到「这里还有别的东西在看着我」。 */
+  var unease = directorAct('unease', 46, {
+    start: function (a, w) {
+      /* 找落脚点：优先「玩家背后 + 玩家看不见」，实在没有就放宽到「背后」，再没有就挑个够远的。
+         宁可位置没那么完美，也不能因为找不到点就整段不演。 */
+      var P = w.P, bx = Math.sin(P.yaw), bz = Math.cos(P.yaw), names = Object.keys(M.nodes || {}), best = null;
+      for (var pass = 0; pass < 3 && !best; pass++) {
+        var bs = -1e9;
+        for (var i = 0; i < names.length; i++) {
+          var n = M.nodes[names[i]], dx = n[0] - P.x, dz = n[1] - P.z, d = Math.hypot(dx, dz);
+          if (d < 5.5 || d > (pass === 2 ? 16 : 12)) continue;
+          if (pass < 2 && w.los(n[0], n[1], P.x, P.z)) continue;
+          var s = pass === 2 ? d : (dx * bx + dz * bz) / d;      // 越在玩家背后分越高
+          if (s > bs) { bs = s; best = { x: n[0], z: n[1] }; }
+        }
+      }
+      a.st.unease = best; a.d.s = 0;
+    },
+    tick: function (a, w, dt) {
+      if (w.hunt) return true;
+      var s = a.st.unease;
+      if (!s) return true;
+      if (a.d.s === 0) {
+        var r = moveTo(a, s.x, s.z, a.def.speed.walk, dt);
+        if (r === 'moving') { a.pose = 'hide'; return; }
+        a.d.s = 1; a.d.t = w.time; a.pose = 'ambush';           // 走不到也照样在原地哼：被挡住不算演砸
+        N.say(a, 'poodle_hum', { prio: 1, force: true });
+        return;
+      }
+      a.pose = 'ambush';
+      if (!a.d.said && w.time - a.d.t > 2.4) { a.d.said = 1; N.say(a, 'poodle_wait', { variant: 2, prio: 1 }); }
+      if (w.time - a.d.t > 9) return true;
+    },
+    stop: function (a) { a.st.unease = null; N.cd(a, 'stalk', 150); }   // 走开以后先闲逛一阵，别马上又去埋伏
+  });
   D.chars.poodle = {
     name: '贵宾犬', model: 'poodle', voice: true,
     sense: { sight: 6, fov: 2.6, wallMul: 0.5, minHear: 1.5, crouchMul: 0.7 },
     think: 0.5, loco: 'walk', speed: { walk: 1.5, run: 3.5 }, calm: 2,
-    actions: [lunge, ambush, stalk, roamAct('roam', ['fz0', 'fz1', 'fz2', 'sv0', 'sv1', 'fb1', 'fo0', 'c5', 'u0'], { score: 0.25, when: function (a) { return !a.st.ambushing; } }), idleAct(0.04, [2, 4])],
+    actions: [lunge, ambush, stalk, unease, roamAct('roam', ['fz0', 'fz1', 'fz2', 'sv0', 'sv1', 'fb1', 'fo0', 'c5', 'u0'], { score: 0.25, when: function (a) { return !a.st.ambushing; } }), idleAct(0.04, [2, 4])],
     onSpawn: function (a) { a.st.stage = a.st.stage || 'in'; }
   };
 
@@ -346,11 +405,13 @@
       if (a.actT > 14) return true;
     }
   };
+  /* 开场两分钟里的讨薪：追着老板走到卖场里当面要工资条（不是站在办公室里自言自语） */
+  var wageRun = confrontAct('wageRun', 'clown', 'duck_clown_1', 55);
   D.chars.duck = {
     name: '大禹治水鸭', model: 'duck', voice: true,
     sense: { sight: 6.5, fov: 2.4, wallMul: 0.55, minHear: 2, crouchMul: 0.6 },
     think: 0.45, loco: 'walk', speed: { walk: 1.35, run: 2.9 }, calm: 1.0,
-    actions: [duckChase, askMj, seekBoss, countTill, roamAct('roam', ['u0', 'u1', 'u2', 'c5', 'c4', 'c3', 'c2', 'l0', 'l1'], { score: 0.25 }), idleAct(0.05, [2, 5])],
+    actions: [duckChase, askMj, wageRun, seekBoss, countTill, roamAct('roam', ['u0', 'u1', 'u2', 'c5', 'c4', 'c3', 'c2', 'l0', 'l1'], { score: 0.25 }), idleAct(0.05, [2, 5])],
     onSpawn: function (a) { a.st.stage = a.st.stage || 'in'; },
     onEvent: function (a, ev) {
       if (ev === 'wage:settle') { N.angerAdd(a, 30); N.say(a, 'duck_salary', { prio: 1 }); }
@@ -371,11 +432,14 @@
   }
   function customerActs(cfg) {
     return [
-      { id: 'enter', commit: 1.5, score: function (a) { return a.st.stage === 'out' ? 0.95 : 0; },
-        start: function (a) { a.visible = true; a.active = true; a.x = S.doorOut[0]; a.z = S.doorOut[1]; a.yaw = Math.PI; a.st.stage = 'in'; },
+      { id: 'enter', commit: 1.5, score: function (a) { return (a.st.stage === 'out' || a.st.stage === 'in') ? 0.95 : 0; },
+        start: function (a) {
+          if (a.st.stage !== 'out') return;                      // 进门走到一半被打断：接着走完，别把人晾在原地
+          a.visible = true; a.active = true; a.x = S.doorOut[0]; a.z = S.doorOut[1]; a.yaw = Math.PI; a.st.stage = 'in';
+        },
         tick: function (a, w, dt) { if (moveTo(a, S.doorIn[0], S.doorIn[1], a.def.speed.walk, dt) === 'moving') return; a.st.stage = 'shop'; return true; } },
       { id: 'shop', quiet: true, score: function (a) { return a.st.stage === 'shop' ? 0.7 : 0; },
-        start: function (a, w) { a.d.s = N.pick(shopShelves(w)); a.d.said = 0; },
+        start: function (a, w) { a.d.s = N.pick(shopShelves(w)); a.d.said = 0; a.d.left = 1; },
         tick: function (a, w, dt) {
           var s = a.d.s; if (!s) { a.st.stage = 'queue'; return true; }
           var r = moveTo(a, s.stand[0], s.stand[1], a.def.speed.walk, dt);
@@ -383,7 +447,15 @@
           if (r === 'blocked') { a.st.stage = 'queue'; return true; }
           a.yaw = s.yaw;
           if (!a.d.said) { a.d.said = 1; N.say(a, N.pick(cfg.shop), { prio: 0 }); N.wait(a, N.rr(2.5, 5)); return; }
-          if (!N.waiting(a)) { a.cart.push(s.id); a.st.stage = 'queue'; return true; }
+          if (N.waiting(a)) return;
+          a.cart.push(s.id);
+          if (a.d.left > 0) {                                   // 再逛一个货架：顾客在店里待够久，玩家才看得见、也才有时间被找上门
+            a.d.left--;
+            var rest = shopShelves(w).filter(function (x) { return x !== s; });
+            a.d.s = rest.length ? N.pick(rest) : null; a.d.said = 0;
+            return;
+          }
+          a.st.stage = 'queue'; return true;
         } },
       { id: 'queue', score: function (a) { return a.st.stage === 'queue' ? 0.75 : 0; },
         start: function (a, w) { a.d.i = queueIndex(a, w); a.d.said = 0; },
@@ -448,8 +520,7 @@
     }
   };
   var thanosActs = customerActs({ shop: ['thanos_shop_1', 'thanos_shop_2'], queue: 'thanos_queue', pay: 'thanos_pay', angry: 'thanos_queue', angryN: 30, back: [150, 240] });
-  thanosActs.unshift(snap, bully);
-  D.chars.thanos = {
+  thanosActs.unshift(snap, bully);  D.chars.thanos = {
     name: '灭霸', model: 'thanos', voice: true,
     sense: { sight: 6, fov: 2.4, wallMul: 0.6, minHear: 2 }, think: 0.45, loco: 'walk', speed: { walk: 1.2, run: 2.6 }, calm: 0.25,   // 灭霸记仇：怒气消得慢
     actions: thanosActs,
@@ -516,7 +587,7 @@
     }
   };
   var ironActs = customerActs({ shop: ['iron_shop'], queue: 'iron_jarvis_cmd', pay: 'iron_shop', angry: 'iron_jarvis_no', back: [150, 230] });
-  ironActs.unshift(bribe, repair);
+  ironActs.unshift(bribe, repair, confrontAct('tease', 'thanos', 'iron_thanos_1', 50));
   D.chars.ironman = {
     name: '钢铁侠', model: 'ironman', voice: true,
     sense: { sight: 7, fov: 2.4, wallMul: 0.6, minHear: 2 }, think: 0.45, loco: 'walk', speed: { walk: 1.35, run: 2.8 }, calm: 1.5,
@@ -583,7 +654,7 @@
     tick: function (a) { return a.actT > 2; }
   };
   var strangeActs = customerActs({ shop: ['strange_shop'], queue: 'strange_anomaly', pay: 'strange_thanks', angry: 'strange_worldline', back: [160, 250] });
-  strangeActs.unshift(portal);
+  strangeActs.unshift(portal, confrontAct('tease', 'thanos', 'strange_thanos_1', 50));
   D.chars.strange = {
     name: '奇异博士', model: 'strange', voice: true,
     sense: { sight: 7, fov: 2.4, wallMul: 0.6, minHear: 2 }, think: 0.45, loco: 'walk', speed: { walk: 1.25, run: 2.6 }, calm: 1.5,
@@ -725,10 +796,28 @@
       N.face(a, S.food[0], S.food[1], Math.min(1, dt * 4));
     }
   };
+  /* 开场两分钟：老板亲自走到卖场里派活（第一份工作的台词因此是当面说的，而不是电话里）。
+     a.d.release 由导演在鸭子讨完薪之后写入；没人来讨薪就等 commit 到期自己回办公室。 */
+  var dispatch = directorAct('dispatch', 75, {
+    start: function (a) { a.d.s = 0; },
+    tick: function (a, w, dt) {
+      if (a.conv) return;                                    // 正被鸭子堵着：站着别动
+      if (a.d.s === 0) {
+        if (N.dist(a, w.P.x, w.P.z) <= 3.2) { a.d.s = 1; return; }   // 留出说话的距离：贴脸站着会挡住玩家看卖场的视线
+        var r = moveTo(a, S.bossStand[0], S.bossStand[1], a.def.speed.walk, dt);
+        if (r === 'moving') return;
+        if (r === 'blocked') return true;
+        a.d.s = 1;
+        return;
+      }
+      N.face(a, w.P.x, w.P.z, Math.min(1, dt * 3));
+      if (a.d.release) return true;
+    }
+  });
   D.chars.clown = {
     name: '小丑', model: 'clown', voice: true,
     sense: { sight: 9, fov: 3.0, wallMul: 0.7, minHear: 3 }, think: 0.6, loco: 'walk', speed: { walk: 1.2, run: 2.2 }, calm: 3,
-    actions: [bossAct, round, desk, idleAct(0.05, [3, 6])],
+    actions: [bossAct, dispatch, round, desk, idleAct(0.05, [3, 6])],
     onSpawn: function (a) { a.st.stage = a.st.stage || 'in'; }
   };
 
@@ -740,17 +829,33 @@
     onSpawn: function (a) { a.st.stage = a.st.stage || 'in'; }
   };
 
-  /* ================= 出场时间表（单位：游戏内分钟） ================= */
+  /* ================= 出场时间表（单位：游戏内分钟） =================
+     开场前 150 秒由 js/director.js 按现实时间接管（见 D.cast）；之后回到这张表。
+     坐标一律取自 M.nodes / M.spots，不写死数字。 */
   function asCustomer(a) { a.st.stage = a.st.stage || 'out'; }
+  function nodeOf(name) { return M.nodes[name]; }
   D.schedule = [
     { id: 'clown',    from: 0,   to: 360, at: S.bossDesk, yaw: 0 },
-    { id: 'duck',     from: 40,  to: 335, at: [7.5, -18.6], yaw: -1.5708 },      // 卸货区
-    { id: 'lecturer', from: 60,  to: 345, at: [12.4, 1.9], yaw: 1.5708 },        // 生鲜区
+    { id: 'duck',     from: 40,  to: 335, at: nodeOf('u1'),  yaw: -1.5708 },      // 卸货区
+    { id: 'lecturer', from: 60,  to: 345, at: nodeOf('fb1'), yaw: 1.5708 },       // 生鲜区
     { id: 'thanos',   from: 70,  to: 348, at: S.doorOut, yaw: 3.1416, init: asCustomer },
     { id: 'ironman',  from: 100, to: 348, at: S.doorOut, yaw: 3.1416, init: asCustomer },
-    { id: 'poodle',   from: 120, to: 350, at: [15.0, -3.9], yaw: -1.5708 },       // 冷冻区
+    { id: 'poodle',   from: 120, to: 350, at: nodeOf('fz2'), yaw: -1.5708 },      // 冷冻区
     { id: 'strange',  from: 150, to: 348, at: S.doorOut, yaw: 3.1416, init: asCustomer }
   ];
+
+  /* ================= 开场导演的节目单（js/director.js 读；单位：现实秒） =================
+     at 是「最早」发生时间，deadline 之前条件不满足就整段跳过——宁可少演一段，也不要一堆人同时开口。 */
+  D.cast = [
+    { id: 'boss_dispatch', at: 0.5,  deadline: 20,  voice: true,  entry: { clown: 'doorIn' } },
+    { id: 'duck_wage',     at: 7,    deadline: 32,  voice: true,  entry: { duck: 'stock' } },
+    { id: 'thanos_shop',   at: 26,   deadline: 44,  voice: false, entry: { thanos: 'doorOut' } },
+    { id: 'iron_tease',    at: 36,   deadline: 64,  voice: true,  entry: { ironman: 'doorOut' }, after: ['thanos_shop'] },
+    { id: 'strange_tease', at: 54,   deadline: 86,  voice: true,  entry: { strange: 'doorOut' }, after: ['thanos_shop'] },
+    { id: 'jarvis_rebel',  at: 88,   deadline: 104, voice: true,  after: ['iron_tease'] },
+    { id: 'poodle_unease', at: 104,  deadline: 118, voice: true,  entry: { poodle: 'fz2' } }
+  ];
+  D.directorWindow = 150;          // 现实秒：超过这个时间把出场权交还给 D.schedule
 
   /* ================= 对话后果：对话本身改变角色关系与行为 ================= */
   function pick(w, id) { return w.byId[id] || null; }

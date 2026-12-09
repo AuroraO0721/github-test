@@ -13,6 +13,7 @@
   var st = { loss: 0, done: 0, fails: 0, assigned: 0, seq: 0, settled: false, fined: 0, pi: 0, carry: null,
     bossMood: 0, domain: null, domainDone: false, domainTried: false, pa: 0 };
   var paid = new Set();
+  var kinds = {};                    // 做过哪几类活（第一次做某类活时多给 25 秒）
 
   var JOBS = {};
   (M.jobs || []).forEach(function (j) { JOBS[j.id] = j; });
@@ -29,11 +30,14 @@
     clean_fresh: 'clown_task_clean', clean_frost: 'clown_task_clean', fix_light: 'clown_task_fix', fix_cctv: 'clown_task_fix',
     fix_door: 'clown_task_door', settle: 'clown_task_settle'
   };
-  /* 派活只看班次分钟，可在后续剧情里为不同日期添加独立日程。 */
+  /* 派活只看班次分钟，可在后续剧情里为不同日期添加独立日程。
+     第一份活在开场 3 秒（标准难度）就派下来：老板已经站在卖场里当面交代了，不需要玩家先干等。 */
   var PLAN = [
-    { min: 4, job: 'restock_fresh' }, { min: 12, job: 'clean_fresh' }, { min: 70, job: 'replenish_frozen' },
+    { min: 1, job: 'restock_fresh' }, { min: 8, job: 'clean_fresh' }, { min: 70, job: 'replenish_frozen' },
     { min: 105, job: 'serve' }, { min: 140, job: 'unload' }, { min: 175, job: 'fix_light' }
   ];
+  /* 卖场矩形（67餐厅领域要求玩家留在卖场里）：取自地图数据，四周各留出门洞厚度 */
+  var FLOOR = (M.walkBase && M.walkBase[0]) || [-7.7, -6.3, 7.7, 6.4];
 
   /* ---------- 坐标 ---------- */
   function posOf(name) {
@@ -83,7 +87,9 @@
   }
   function callBoss(line) {
     var t = NS.voice && NS.voice.text ? NS.voice.text(line) : '';
-    if (t) host.phone('小丑', t);
+    var c = NS.npc && NS.npc.get ? NS.npc.get('clown') : null;
+    var face = c && c.active && host.P && Math.hypot(c.x - host.P.x, c.z - host.P.z) < 7;   // 老板就站在面前：不弹手机消息
+    if (t && !face) host.phone('小丑', t);
     bossSay(line, 'phone');
     host.emit('task:assign', { line: line });
   }
@@ -161,10 +167,58 @@
 
   /* ---------- 工作 ---------- */
   function anyActive() { for (var k in jobs) if (jobs[k].state === 'active') return true; return false; }
+
+  /* 限时按「实际要走的路 + 交互耗时 + 危险程度 + 是不是第一次做这类活」算出来，
+     而不是所有人共用一个写死的秒数。拿不到寻路接口（单测桩 / 无导航）时退回数据表里的固定值。 */
+  function pathLen(ax, az, bx, bz) {
+    if (!host.findPath || !host.nearestNode || !host.WP || !host.WN) return -1;
+    var a = host.nearestNode(ax, az), b = host.nearestNode(bx, bz);
+    if (!(a >= 0) || !(b >= 0)) return -1;
+    var idx = [a].concat(host.findPath(a, b) || []), len = 0, px = ax, pz = az;
+    for (var i = 0; i < idx.length; i++) {
+      var p = host.WP[host.WN[idx[i]]];
+      if (!p) return -1;
+      len += Math.hypot(p[0] - px, p[1] - pz); px = p[0]; pz = p[1];
+    }
+    return len + Math.hypot(bx - px, bz - pz);
+  }
+  function stopXZ(name) {
+    if (name === 'stock') return S.stock;
+    if (name === 'register') return S.cashier;
+    var p = M.poi[name];
+    if (p) return [p[0], p[2]];
+    for (var i = 0; i < (M.doors || []).length; i++) {
+      var d = M.doors[i];
+      if (d.id === name) return [(d.col[0] + d.col[2]) / 2, (d.col[1] + d.col[3]) / 2];
+    }
+    return null;
+  }
+  var INTERACT_SEC = { carry: 5, clean: 7, fix: 16, serve: 62 };
+  function limitFor(j) {
+    if (!j.sec || j.kind === 'settle') return j.sec;
+    if (!host.P || !host.findPath) return j.sec;
+    var stops = [];
+    if (j.from) stops.push(stopXZ(j.from));
+    if (j.to) stops.push(stopXZ(j.to));
+    if (!stops.length || stops.some(function (s) { return !s; })) return j.sec;
+    var dist = 0, x = host.P.x, z = host.P.z;
+    for (var i = 0; i < stops.length; i++) {
+      var L = pathLen(x, z, stops[i][0], stops[i][1]);
+      if (L < 0) return j.sec;
+      dist += L; x = stops[i][0]; z = stops[i][1];
+    }
+    var first = !kinds[j.kind];
+    var danger = host.G && host.G.hunt ? 22 : (NS.modes && NS.modes.state().act >= 2 ? 9 : 0);
+    var limit = Math.round(dist / 2.2 * 1.8 + (INTERACT_SEC[j.kind] || 8) + danger + (first ? 25 : 0));
+    return Math.max(Math.round(j.sec * 0.75), Math.min(240, limit));
+  }
+
   function assign(id) {
     var j = JOBS[id], s = jobs[id];
     if (!j || !s || s.state === 'active') return false;
-    s.state = 'active'; s.t = 0; s.nag = false; s.grace = false; s.left = -1;
+    s.state = 'active'; s.t = 0; s.nag = false; s.grace = false; s.left = -1; s.free = false;
+    s.limit = limitFor(j);
+    kinds[j.kind] = 1;
     s.txId = 'work:' + id + ':' + (++st.seq);
     if (id === 'settle') { host.addTask('mkt_settle', '去老板办公室结算工资'); callBoss(LINE.settle); return true; }
     st.assigned++;
@@ -319,7 +373,7 @@
     if (d.bites === 2) bossSay('clown_domain_warn', undefined, true);
     if (d.bites >= d.need) endDomain('done');
   }
-  function inSalesFloor(P) { return P.x >= -7.7 && P.x <= 7.7 && P.z >= -6.1 && P.z <= 6.1; }
+  function inSalesFloor(P) { return P.x >= FLOOR[0] && P.x <= FLOOR[2] && P.z >= FLOOR[1] + 0.2 && P.z <= FLOOR[3] - 0.3; }
   function updateDomain(dt) {
     var d = st.domain, P = host.P;
     d.t += dt; d.left -= dt; d.biteCd -= dt;
@@ -397,11 +451,11 @@
     Object.keys(spills).forEach(function (k) { sp[k] = !!spills[k]; });
     Object.keys(jobs).forEach(function (k) {
       var job = jobs[k];
-      jb[k] = { s: job.state, t: job.t, n: job.nag, g: job.grace, tx: job.txId };
+      jb[k] = { s: job.state, t: job.t, n: job.nag, g: job.grace, tx: job.txId, l: job.limit || 0 };
     });
     Object.keys(fac).forEach(function (k) { fc[k] = !!fac[k]; });
     return { v: 2, loss: st.loss, done: st.done, fails: st.fails, assigned: st.assigned, seq: st.seq, settled: st.settled, fined: st.fined, pi: st.pi, pa: st.pa,
-      bossMood: st.bossMood, paid: Array.from(paid),
+      bossMood: st.bossMood, paid: Array.from(paid), kinds: Object.keys(kinds),
       items: it, spills: sp, jobs: jb, fac: fc, carry: st.carry, domain: domainSnapshot(), domainDone: st.domainDone, domainTried: st.domainTried };
   }
   function restore(c) {
@@ -414,6 +468,8 @@
     }
     st.bossMood = c.bossMood || 0;
     paid = new Set(Array.isArray(c.paid) ? c.paid : []);
+    kinds = {};
+    (Array.isArray(c.kinds) ? c.kinds : []).forEach(function (k) { kinds[k] = 1; });
     st.settled = !!c.settled; st.fined = c.fined || 0; st.pi = c.pi || 0; st.pa = c.pa || 0;
     st.domainDone = !!c.domainDone; st.domainTried = !!c.domainTried;
     st.carry = c.carry && c.jobs && c.jobs[c.carry] && c.jobs[c.carry].s === 'active' ? c.carry : null;
@@ -424,6 +480,7 @@
     Object.keys(jobs).forEach(function (k) {
       var r = (c.jobs && c.jobs[k]) || {};
       jobs[k].state = r.s || 'idle'; jobs[k].t = r.t || 0; jobs[k].nag = !!r.n; jobs[k].left = -1;
+      jobs[k].limit = r.l || JOBS[k].sec; jobs[k].free = false;
       jobs[k].grace = !!r.g; jobs[k].txId = r.tx || (r.s === 'active' ? 'work:' + k + ':' + st.seq : null);
       if (r.s === 'active' && JOBS[k].kind === 'clean') spills[JOBS[k].to] = true;
     });
@@ -439,6 +496,7 @@
     var G = host.G, clock = NS.time.state;
     var mode = NS.modes && NS.modes.state();
     var tutorialDone = G.flags.tutorialDone !== false;
+    var protect = !!(NS.onboarding && NS.onboarding.jobProtected && NS.onboarding.jobProtected());
     var regularWork = !mode || !mode.active || mode.mode !== 'story' || mode.act === 1;
     var p = PLAN[st.pi];
     if (taskDt > 0 && regularWork && !st.domain && tutorialDone && clock.day === 1 && p &&
@@ -446,18 +504,25 @@
       st.pi++;
     }
     for (var id in jobs) {
-      var s = jobs[id], j = JOBS[id];
+      var s = jobs[id], j = JOBS[id], limit = s.limit || j.sec;
       if (s.state !== 'active' || !j.sec || taskDt <= 0) continue;
+      /* 带班期间的第一份工作：不计时、不催、不扣钱（读地图、学按键不该被罚） */
+      if (protect) {
+        if (!s.free) { s.free = true; host.setTaskText('mkt_' + id, j.name + '（带班中 · 不限时）'); }
+        s.left = -1;
+        continue;
+      }
+      if (s.free) { s.free = false; s.left = -1; }
       s.t += taskDt;
-      if (s.t >= j.sec + 15) { fail(id, 'timeout'); continue; }
-      if (s.t >= j.sec && !s.grace) {
+      if (s.t >= limit + 15) { fail(id, 'timeout'); continue; }
+      if (s.t >= limit && !s.grace) {
         s.grace = true; s.nag = true; s.left = -1;
         host.phone('小丑', '还没做完？再给你 15 秒，赶紧交活。');
         host.emit('task:grace', { id: id });
-      } else if (!s.nag && s.t >= j.sec * 0.65) {
+      } else if (!s.nag && s.t >= limit * 0.65) {
         s.nag = true; callBoss('clown_task_urgent'); host.emit('task:urgent', { id: id });
       }
-      var left = Math.ceil((s.grace ? j.sec + 15 : j.sec) - s.t);
+      var left = Math.ceil((s.grace ? limit + 15 : limit) - s.t);
       if (left !== s.left) {
         s.left = left;
         host.setTaskText('mkt_' + id, j.name + '（' + (s.grace ? '宽限 ' : '剩 ') + left + ' 秒）');
@@ -471,7 +536,8 @@
     host = h;
     (M.shelves || []).forEach(function (s) { items[s.id] = { def: s, state: 'ok' }; });
     ['freshSpill', 'frostSpill'].forEach(function (k) { spills[k] = false; });
-    Object.keys(JOBS).forEach(function (id) { jobs[id] = { state: 'idle', t: 0, nag: false, grace: false, left: -1, txId: null }; });
+    Object.keys(JOBS).forEach(function (id) { jobs[id] = { state: 'idle', t: 0, nag: false, grace: false, left: -1, txId: null, limit: JOBS[id].sec, free: false }; });
+    kinds = {};
     carryMesh = new host.THREE.Mesh(new host.THREE.BoxGeometry(0.42, 0.3, 0.4), NS.lam({ color: 0xb58d5c }));
     carryMesh.position.set(0.32, -0.42, -0.66); carryMesh.visible = false;
     host.camera.add(carryMesh);
