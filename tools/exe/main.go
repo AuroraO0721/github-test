@@ -283,13 +283,9 @@ func main() {
         // 1. Test all 3 difficulties and quality modes
         ['easy', 'hard', 'normal'].forEach(function (df) { D.setDiff(df); D.update(0.05); });
         tests.diffOk = D.SET.diff === 'normal';
-        // 2. Test hiding spots
-        D.hideIn('locker', 0); D.update(0.05); D.leaveHide();
-        D.hideIn('stall', 0); D.update(0.05); D.leaveHide();
-        D.hideIn('counter', 0); D.update(0.05); D.leaveHide();
-        D.hideIn('rack', 0); D.update(0.05); D.leaveHide();
-        D.hideIn('rack', 1); D.update(0.05); D.leaveHide();
-        tests.hideOk = !D.G.hide;
+        // 2. Test hiding spots（V5 起 hideIn 收的是 market-data.js 里的躲藏点对象，不再是 kind + idx）
+        D.HIDE_SPOTS.forEach(function (hs) { D.hideIn(hs); D.update(0.05); D.leaveHide(); });
+        tests.hideOk = !D.G.hide && D.HIDE_SPOTS.length > 0;
         // 3. Test hunt + sound lure + radio dial sync + endHunt
         A.radioOn('mellow');
         D.startHunt(false);
