@@ -43,9 +43,30 @@
 - `r2_5_boss.jpg` Boss 战（血条、钢铁侠在场、货架）
 - `r2_6_awards.jpg` 颁奖台
 
+### Windows EXE 打包与桌面烟测（已验证）
+
+| 检查 | 实测结果 |
+| --- | --- |
+| Go 工具链 | 本机原本没有 Go，临时解压 go1.27.5 windows/amd64 到 `%LOCALAPPDATA%\Temp\ns-go`（未写入系统 PATH）。压缩包 SHA-256 `d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847` 与 go.dev 官方清单一致。 |
+| `powershell -ExecutionPolicy Bypass -File tools/build_exe.ps1` | 退出码 `0`。`tools/exe/assets.zip` 打包 78 个文件、9.73 MB；`夜班.exe` 17.34 MB。 |
+| `夜班.exe --smoke-test`（`NS_SMOKE_LOG` 记日志） | 退出码 `0`。日志依次出现 `HTTP_OK`、`WV2_READY`、`NAV_DONE ok=true errStatus=0`；`SMOKE_REPORT` 中 `caught: []`、`errText: ""`、`graphBad: []`，`tests` 六项（`diffOk` / `hideOk` / `huntStarted` / `huntEnded` / `cpOk` / `dieOk`）全为 true，画布 1582×853。 |
+
+打包产物（`夜班.exe`、`tools/exe/assets.zip`、`tools/exe/*.syso`、`tools/exe/nightshift.ico`）都在 `.gitignore` 里，没有提交。本轮没改 Go 代码，所以没再跑 `go test ./...` 与 `go vet`。
+
+### v4.0 Release 成品复核
+
+推送 `v4.0` 标签后，`.github/workflows/release.yml` 在 `windows-latest` 上重新编译并发布（[运行记录](https://github.com/zzltdazhouzi/github-test/actions/runs/48257284146)，`build-and-release` 全步骤 success）。
+
+| 检查 | 实测结果 |
+| --- | --- |
+| 下载发布成品 | `NightShift-67Market-win64.exe` 16382976 字节（15.62 MB），SHA-256 `598130abb7c8381856c6d253a38a1ccb3bcc0a9f2c6db7f7b7c7dc5a4f76053d`。 |
+| 成品 `--smoke-test` | 退出码 `0`。`SMOKE_REPORT` 与本机构建完全一致：`caught: []`、`errText: ""`、`graphBad: []`、六项 `tests` 全 true、画布 1582×853。 |
+
+体积比本机构建的 17.34 MB 小约 1.7 MB，差在 Go 工具链（CI 按 `go.mod` 用 Go 1.22，本机临时用的是 1.27.5），内嵌资源包内容相同（同样 78 个文件、三条 `assets/voice/**` 404 均为未录制配音的预期降级）。
+
 ### 本轮未完成
 
-- **Windows EXE 打包未在本机验证**：本机没有 Go 工具链（`go: command not found`），`tools/build_exe.ps1`、`go test ./...` 与桌面烟测都跑不了。`tools/exe/server.go` 本轮没有新增 WebSocket 消息（只在既有 `state` 消息的 `npcs[]` 里加了一个字段，服务端按原样转发），但仍需在有 Go 的机器或 CI 上复核。
+- `tools/exe/server.go` 本轮没有新增 WebSocket 消息（只在既有 `state` 消息的 `npcs[]` 里加了一个 `hitN` 字段，服务端按原样转发），桌面版联机仍建议在 CI 或有 Go 的机器上复核一次。
 - 第三刀剩余项：堆头与价签促销海报、字幕 / 任务 / 提示的视觉层级、音效混音与语音冲突。
 - 第四刀（`js/modes.js` 里 `zoneKey` / `pickSpawn` 的硬编码坐标改读地图数据）尚未开工。
 - 敌人丢失目标后的搜索打磨、视线盲区布置仍在待办里。
