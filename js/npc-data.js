@@ -811,15 +811,17 @@
       N.face(a, S.food[0], S.food[1], Math.min(1, dt * 4));
     }
   };
-  /* 开场两分钟：老板亲自走到卖场里派活（第一份工作的台词因此是当面说的，而不是电话里）。
+  /* 开场两分钟：老板亲自走到收银区派活（第一份工作就是收银，台词当面说比电话里清楚）。
+     坐标读 S.dispatchStand（收银台之间），没配就退回老板自己的站位。
      a.d.release 由导演在鸭子讨完薪之后写入；没人来讨薪就等 commit 到期自己回办公室。 */
   var dispatch = directorAct('dispatch', 75, {
     start: function (a) { a.d.s = 0; },
     tick: function (a, w, dt) {
       if (a.conv) return;                                    // 正被鸭子堵着：站着别动
+      var stand = S.dispatchStand || S.bossStand;
       if (a.d.s === 0) {
         if (N.dist(a, w.P.x, w.P.z) <= 3.2) { a.d.s = 1; return; }   // 留出说话的距离：贴脸站着会挡住玩家看卖场的视线
-        var r = moveTo(a, S.bossStand[0], S.bossStand[1], a.def.speed.walk, dt);
+        var r = moveTo(a, stand[0], stand[1], a.def.speed.walk, dt);
         if (r === 'moving') return;
         if (r === 'blocked') return true;
         a.d.s = 1;

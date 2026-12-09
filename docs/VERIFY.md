@@ -2,6 +2,39 @@
 
 本文件只记录**实际执行过**的验证命令、覆盖场景与实测输出。
 
+## 2026-12-09 晚 V5.0 体验补丁（7 条）
+
+运行环境：Windows 11、Node.js v22.23.4、`node tools/serve.js 8123`（8000 被系统占用）、Microsoft Edge 无头模式
+（`--headless=new --enable-unsafe-swiftshader`，渲染后端 `ANGLE (NVIDIA GeForce RTX 4080 SUPER ... D3D11)`）。
+
+改动本身（细节见 `docs/handoffs/2026-12-09_V5_REVIEW_AND_PATCH.md`）：带班提示条可单条跳过、字幕挂角色名牌并按距离显示、
+交互判定放宽 + 交互点浮标 + 收银台交互优先级、手电阴影预热、受伤反馈链、小丑派活站位改到收银区。
+
+| 命令 | 实测结果 |
+| --- | --- |
+| `node tools/check_map.mjs` | 退出码 `0`；路点 165 / 边 217 / 区域 21 / 碰撞体 126，连通性与站位全过 |
+| `node tools/verify_v2.mjs` | 退出码 `0`（静态部分 4 项 OK） |
+| `NS_VERIFY_ORIGIN=http://127.0.0.1:8123 node tools/verify_v2.mjs` | 退出码 `0`；15 盏点光源、21 个区域、带班步骤顺序与第一份工作不计时、出生点 101 次 draw call |
+| `NS_VERIFY_ORIGIN=... NS_VERIFY_WORK=1` | 退出码 `0`；键盘搬箱、两单汇报、武器反馈、猎杀 9 盏应急灯、黑市 8 件、真实 WebSocket 主客机 |
+| `NS_VERIFY_ORIGIN=... NS_VERIFY_ENDGAME=1` | 退出码 `0`；办公桌汇报进第二幕、丢失视线转搜索、躲货架不掉血、撬笼取枪、三阶段 Boss、踹门骑电驴、检查点与双人救援 |
+| `NS_VERIFY_ORIGIN=... NS_VERIFY_DIRECTOR=1` | 连跑 4 次，**3 次通过**（七段分别 104s / 106.4s / 104s 演完）；1 次 `jarvis_rebel` 被 deadline 跳过，见下方「未改的问题」 |
+
+### 补丁行为实测（一次性 CDP 脚本，跑完即删）
+
+| 项 | 实测 |
+| --- | --- |
+| 带班跳过 | 提示条出现「P 跳过」「✕ 全部」两个出口；`press('KeyP')` 后 `state().done.rocket === 1`、`stepId() === null`、提示条 `display:none`；点「✕ 全部」后 `state().all === true` |
+| 名牌字幕 | `#sub` 内出现 `.sp`「火箭浣熊」`rgb(255,179,71)` + 台词；60m 外的同一条台词不再出字幕（`opacity 0`） |
+| 受伤 | `damagePlayer(35)` 后 `#hurt` 计算样式透明度 0.96 → 1.2s 后归 0，`#hurt-dir` 0.95 且 `rotate(-135.7deg)`，血条 65/100 并带 `hurt` 脉冲 |
+| 交互浮标 | 收银台附近 18 个交互点已建浮标，单帧可见 13 个；站在柜台前 2.7m 时提示回到「收银机」（此前被收银台上的监控小屏抢走） |
+| 手电 | 预热后 `castShadow` 恒为 `true`，按 T 只让 `shadow.autoUpdate` 变 `true`、亮度 2.6；开关不再触发 shader 重编 |
+| 小丑站位 | `M.spots.dispatchStand [-14.6,11.6]` 落在 `cashier` 区域内，`bossStand` 保持促销广场不动 |
+
+### 本轮未改的问题（留给下一刀）
+
+- **`jarvis_rebel` 的 deadline 只有 104s，压线**：四次实测最后一次登场时间 104s / 104s / 106.4s，一次 `iron_tease` 收尾偏晚就整段被跳过（验证脚本会失败）。建议把 `D.cast` 里 `jarvis_rebel.deadline` 放宽到 110 左右，或去掉它对 `iron_tease` 的 `after` 依赖。
+- **第四幕 Boss 场地坐标没跟着 V5 地图走**：`M.spots.bossStand [2.4,1.5]` / `M.bossArena {x:0,z:1.5}` / `M.spots.food [0,1.5]` 仍在旧「67餐厅」位置（现在是促销广场，餐厅搬去了 x 9.5–20.8 / z 9.3–15.8）。「67餐厅领域展开」这句文案与实际场地对不上。
+
 ## 2026-12-09 玩家体验第五刀（分支 `feat/v5-market-map-experience`）
 
 运行环境：Windows 11、Node.js v24.19.0、`node tools/serve.js 8000`、Google Chrome 无头模式（`--headless=new --enable-unsafe-swiftshader`），渲染后端实测为 `ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 (0x00002882) Direct3D11 vs_5_0 ps_5_0, D3D11)`。

@@ -103,6 +103,11 @@
     st.hp = Math.max(0, st.hp - (amount || 20));
     if (host.G) host.G.shake = Math.max(host.G.shake || 0, 0.28);
     if (doSplash && NS.slimeFX) NS.slimeFX.splashScreen(0.55, 2.0);
+    /* 打击感：红色边缘 + 方向楔形 + 血条脉冲 + 闷响。攻击者位置能拿到就朝它转。 */
+    if (host.hurt) {
+      var src = by && NS.npc && NS.npc.get ? NS.npc.get(by) : null;
+      host.hurt(amount || 20, src ? src.x : undefined, src ? src.z : undefined);
+    }
     syncHud();
     if (st.hp <= 0) {
       if (host.caught) host.caught(by || 'clown');

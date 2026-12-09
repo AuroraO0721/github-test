@@ -331,6 +331,7 @@
     if (m.t === 'hurt' && m.from === st.hostId && m.targetId === st.id) {
       if (m.kx || m.kz) host.applyKnockback(m.kx, m.kz);
       if (m.splash && NS.slimeFX) NS.slimeFX.splashScreen(0.55, 2);
+      if (host.hurt) host.hurt(m.amount || 20);          // 客机也要看得见自己挨打
     }
     if (m.t === 'hit_credit' && m.from === st.hostId && m.targetId === st.id) {
       if (m.hitType === 'enemy' || m.hitType === 'boss') {
@@ -456,7 +457,7 @@
     if (!p.hp) {
       p.downed = true; p.rescueLeft = 20; p.rescueUntil = now + 20000;
     }
-    sendPacket({ t: 'hurt', targetId: id, to: id, kx: kx || 0, kz: kz || 0, splash: !!splash });
+    sendPacket({ t: 'hurt', targetId: id, to: id, amount: amount || 20, kx: kx || 0, kz: kz || 0, splash: !!splash });
     publishState();
     return true;
   }

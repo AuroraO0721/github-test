@@ -46,8 +46,24 @@ canvas#c.psx{image-rendering:pixelated}
 #holdbar{position:absolute;left:50%;top:calc(57% + 38px);transform:translateX(-50%);width:150px;height:4px;background:rgba(255,255,255,.15);opacity:0}
 #holdbar i{display:block;height:100%;width:0;background:#ffd166}
 #sub{position:absolute;left:50%;bottom:13%;transform:translateX(-50%);font-size:17px;color:#f1efe9;text-align:center;
-  text-shadow:0 2px 8px #000,0 0 2px #000;opacity:0;transition:opacity .5s;max-width:80vw}
+  text-shadow:0 2px 8px #000,0 0 2px #000;opacity:0;transition:opacity .5s;max-width:80vw;line-height:1.45}
 #sub.creep{color:#ff6a5e}
+/* 说话人名牌：每条对白前面挂一个角色色的名字，一眼分清是谁在说 */
+#sub .sp{display:inline-block;margin-right:7px;padding:1px 8px;border-radius:3px;font-size:13px;font-weight:700;
+  letter-spacing:1px;vertical-align:2px;background:rgba(6,8,12,.72);border:1px solid currentColor;color:#ffd166;
+  text-shadow:none}
+#sub .tx{vertical-align:baseline}
+/* 受伤：红色边缘压暗 + 受击方向楔形 + 血条脉冲 */
+#hurt{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .5s ease-out;
+  background:radial-gradient(ellipse at center,rgba(150,0,0,0) 34%,rgba(196,14,10,.62) 100%)}
+#hurt .edge{position:absolute;inset:0;opacity:0;
+  background:radial-gradient(ellipse at center,rgba(255,40,28,0) 46%,rgba(255,64,40,.85) 100%)}
+#hurt-dir{position:absolute;left:50%;top:50%;width:340px;height:340px;margin:-170px 0 0 -170px;opacity:0;
+  transition:opacity .55s;pointer-events:none;transform-origin:50% 50%}
+#hurt-dir:before{content:"";position:absolute;left:50%;top:2px;width:190px;height:64px;margin-left:-95px;border-radius:50%;
+  background:radial-gradient(ellipse at center,rgba(255,58,34,.9),rgba(255,58,34,0) 72%);filter:blur(3px)}
+#hp-hud.hurt{animation:hpPulse .5s ease-out}
+@keyframes hpPulse{0%{box-shadow:0 0 0 0 rgba(255,64,40,.75);border-color:#ff6a4a}100%{box-shadow:0 0 0 16px rgba(255,64,40,0);border-color:rgba(110,224,154,.45)}}
 /* 带班教练：夹在交互提示（57%）和字幕（13%）之间，键帽 + 一句话 + 进度点 */
 #coach{position:absolute;left:50%;bottom:22%;transform:translateX(-50%);display:none;align-items:center;gap:10px;
   padding:7px 14px;background:rgba(10,12,16,.74);border:1px solid rgba(255,209,102,.3);border-radius:4px;
@@ -55,6 +71,13 @@ canvas#c.psx{image-rendering:pixelated}
 #coach.on{display:flex}
 #coach .ck{display:flex;gap:5px}
 #coach kbd{font:inherit;font-size:12px;font-weight:700;color:#14161a;background:#ffd166;border-radius:3px;padding:1px 7px}
+/* 带班提示条上的「跳过」：点一下或按 P，先跳当前这条，再按一次收掉整条带班 */
+#coach .cp{font-size:11px;color:#9aa0a8;border-left:1px solid rgba(255,255,255,.16);padding-left:9px;margin-left:1px;
+  cursor:pointer;pointer-events:auto;user-select:none}
+#coach .cp b{color:#ffd166;border:1px solid #6b5a2c;border-radius:2px;padding:0 4px;font-weight:700}
+#coach .cp.cc{color:#8b9099}
+#coach .cp.cc:hover{color:#ff6a5e;border-left-color:#ff6a5e}
+#coach .cp:hover{color:#f1efe9}
 #coach .cd{display:flex;gap:4px;margin-left:2px}
 #coach .cd i{width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.22)}
 #coach .cd i.on{background:#ffd166}
@@ -379,6 +402,8 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
 <canvas id="slime-canvas"></canvas>
 
 <div id="hud" class="layer">
+  <div id="hurt"><div class="edge"></div></div>
+  <div id="hurt-dir"></div>
   <div id="clock">00:00</div>
   <div id="clocksub">67超市 · 夜班暴走</div>
   <div id="tasks"><div class="hd">当前目标</div><div id="tasklist"></div></div>
@@ -409,7 +434,7 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
     <div id="ammo-switch">V 切换 · R 换弹 · U 牛奶陷阱</div>
   </div>
   <div id="keys">
-    <b>WASD</b>移动 &nbsp; <b>Shift</b>跑 &nbsp; <span id="keys-gun" style="display:none"><b>左键</b>开火 &nbsp; <b>R</b>换弹 &nbsp; <b>V</b>切武器 &nbsp; </span><b>E</b>互动/救人 &nbsp; <b>F</b>躲藏 &nbsp; <b>G</b>火箭救场 &nbsp; <b>B</b>表情轮盘 &nbsp; <b>T</b>手电 &nbsp; <b>N</b>小地图 &nbsp; <b>Esc</b>暂停
+    <b>WASD</b>移动 &nbsp; <b>Shift</b>跑 &nbsp; <span id="keys-gun" style="display:none"><b>左键</b>开火 &nbsp; <b>R</b>换弹 &nbsp; <b>V</b>切武器 &nbsp; </span><b>E</b>互动/救人 &nbsp; <b>F</b>躲藏 &nbsp; <b>G</b>火箭救场 &nbsp; <b>B</b>表情轮盘 &nbsp; <b>T</b>手电 &nbsp; <b>N</b>小地图 &nbsp; <b>P</b>跳过带班 &nbsp; <b>Esc</b>暂停
   </div>
 </div>
 

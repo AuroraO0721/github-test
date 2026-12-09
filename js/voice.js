@@ -311,13 +311,14 @@
     if (node.chain.pan) { try { node.chain.pan.disconnect(); } catch (e) { } }
   }
 
-  /* ---------- 字幕：按实际配音时长显示；高优先级可以顶掉低优先级 ---------- */
-  function showSub(text, dur, prio, creep) {
+  /* ---------- 字幕：按实际配音时长显示；高优先级可以顶掉低优先级 ----------
+     char 决定字幕前面挂哪个角色的名牌；pos 用来在说话人走远后把这条字幕收掉。 */
+  function showSub(text, dur, prio, creep, char, pos) {
     if (!host || !host.sub || !text) return;
     var t = now(), o = sub.owner;
-    if (o && t < o.until && prio < o.prio) { if (sub.queue.length < 2) sub.queue.push({ text: text, dur: dur, prio: prio, creep: creep }); return; }
-    sub.owner = { text: text, prio: prio, until: t + dur + 0.7 };
-    host.sub(text, !!creep, Math.round((dur + 0.7) * 1000));
+    if (o && t < o.until && prio < o.prio) { if (sub.queue.length < 2) sub.queue.push({ text: text, dur: dur, prio: prio, creep: creep, char: char, pos: pos }); return; }
+    sub.owner = { text: text, prio: prio, until: t + dur + 0.7, pos: pos || null };
+    host.sub(text, !!creep, Math.round((dur + 0.7) * 1000), char);
   }
 
   /* ---------- 播放 ---------- */
@@ -339,7 +340,16 @@
     lastSaid[req.id] = t;
     stats.played++;
     if (o.onStart) o.onStart(req.dur);                    // 字幕与口型从真正开口那一刻算起（排队中的台词不会提前出字幕）
-    if (o.subtitle !== false && req.subText) showSub(req.subText, req.dur, req.prio, o.creep);
+    /* 只在能听见的范围内出字幕：站远了就别把别人的对话糊到屏幕底部。
+       电话 / 对讲机 / 广播喇叭本来就是全店都能听到的，不按距离裁。 */
+    var broadcast = o.filter === 'phone' || o.filter === 'intercom' || o.filter === 'speaker';
+    var positioned = o.x !== undefined && o.z !== undefined;
+    /* 12m 以内才出字幕：再远就是「听得见听不清」的距离，别把半层楼的闲聊糊到屏幕底部 */
+    var subRange = o.subRange || Math.min(12, cur.maxD);
+    var away = positioned && !broadcast && host && host.P && Math.hypot(o.x - host.P.x, o.z - host.P.z) > subRange;
+    if (o.subtitle !== false && req.subText && !away) {
+      showSub(req.subText, req.dur, req.prio, o.creep, req.char, positioned ? { x: o.x, z: o.z, range: subRange * 1.25 } : null);
+    }
     if (cur.silent) { stats.silent++; return cur; }
     var c = ctx();
     if (!c) return cur;
@@ -433,7 +443,15 @@
     });
     if (sub.owner && t >= sub.owner.until) {
       sub.owner = null;
-      if (sub.queue.length) { var q = sub.queue.shift(); showSub(q.text, q.dur, q.prio, q.creep); }
+      if (sub.queue.length) { var q = sub.queue.shift(); showSub(q.text, q.dur, q.prio, q.creep, q.char, q.pos); }
+    }
+    /* 玩家走开了：说话人已经在字幕范围外，挂着的这句直接收掉 */
+    if (sub.owner && sub.owner.pos && host.P) {
+      var so = sub.owner.pos;
+      if (Math.hypot(so.x - host.P.x, so.z - host.P.z) > (so.range || 18)) {
+        sub.owner = null;
+        if (host.subClear) host.subClear();
+      }
     }
     Object.keys(convs).forEach(function (k) {
       var h = convs[k];

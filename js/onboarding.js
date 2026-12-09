@@ -10,7 +10,7 @@
   'use strict';
   var NS = (window.NS = window.NS || {});
   var M = NS.marketData || { jobs: [] };
-  var host = null, el = null, elKeys = null, elText = null, elDots = null;
+  var host = null, el = null, elKeys = null, elText = null, elDots = null, elSkip = null;
   var local = null;                 // 客人端用的本地状态（不写 G.flags）
   var ORDER = [], STEP = {};
 
@@ -70,9 +70,9 @@
       done: function () { return false; }             // 纯讲解：到点自动过
     });
     mk('rocket', {
-      keys: [], after: ['wage'], max: 70,
-      text: function () { return '货架中间有只浣熊在跳舞放音乐——过去找它'; },
-      done: function () { return rocketNear(3.2); }
+      keys: [], after: ['wage'], max: 45,
+      text: function () { return '货架中间有只浣熊在跳舞放音乐——过去找它（不想找就跳过）'; },
+      done: function () { return rocketNear(5.5); }
     });
     mk('feed', {
       keys: ['F', 'G'], after: ['rocket'], max: 45,
@@ -163,10 +163,27 @@
     } catch (e) { return false; }
   }
 
+  /* 按 P / 点提示条上的「跳过」：先跳掉当前这一条，没有当前条就整条带班收掉。
+     单条跳过只写 done，不写 all —— 后面的步骤（比如被追时的躲藏、拿枪）照旧会来。 */
+  function skipOne() {
+    if (!host || !host.G.started || host.G.over) return;
+    var s = state();
+    if (!s.started || s.all) { finish(true); return; }
+    if (s.on) {
+      var id = s.on;
+      s.done[id] = 1; s.on = null;
+      if (s.wait) s.wait[id] = 0;
+      show(null);
+      if (host.toast) host.toast('已跳过这一条指引（再按 P 收掉整条带班）', 2600);
+      return;
+    }
+    finish(true);
+  }
+
   /* 玩家按下的教学相关按键（game.js 的 onKey 转发：hit 表示真的打到了交互目标） */
   function onKey(code, hit) {
     if (!host || !host.G.started || host.G.over) return;
-    if (code === 'KeyP') { skip(); return; }
+    if (code === 'KeyP') { skipOne(); return; }
     var s = state();
     if (s.all) return;
     if (code === 'KeyR' && hit) s.reloaded = true;
@@ -179,13 +196,35 @@
       host = h;
       if (!ORDER.length) build();
       el = document.getElementById('coach');
-      if (el) { elKeys = el.querySelector('.ck'); elText = el.querySelector('.ct'); elDots = el.querySelector('.cd'); }
+      if (el) {
+        elKeys = el.querySelector('.ck'); elText = el.querySelector('.ct'); elDots = el.querySelector('.cd');
+        /* 提示条自带两个出口：按 P（或点左边那块）只跳当前这条；点 ✕ 全部一次收掉整条带班。
+           老手不用回开始菜单翻勾选项。 */
+        if (!elSkip) {
+          elSkip = document.createElement('span');
+          elSkip.className = 'cp';
+          elSkip.innerHTML = '<b>P</b> 跳过';
+          elSkip.title = '跳掉当前这条指引（后面的躲藏 / 拿枪提示还会照常出现）';
+          elSkip.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); skipOne(); });
+          el.appendChild(elSkip);
+          var all = document.createElement('span');
+          all.className = 'cp cc';
+          all.textContent = '✕ 全部';
+          all.title = '一次关掉整条带班提示';
+          all.addEventListener('click', function (e) {
+            e.preventDefault(); e.stopPropagation();
+            if (host && host.G.started && !state().all) finish(true);
+          });
+          el.appendChild(all);
+        }
+      }
       NS.bus.on('weapon:fire', function () { if (host && host.G.started) state().shots = (state().shots || 0) + 1; });
-      NS.bus.on('coach:key', function (d) { onKey(d.code, d.hit); });
+      NS.bus.on('coach:key', function (d) { if (host && host.G.started) onKey(d.code, d.hit); });
     },
     update: update,
     onKey: onKey,
     skip: function () { if (host && host.G.started && !state().all) finish(true); },
+    skipStep: skipOne,
     active: function () { var s = state(); return !!(host && host.G.started && !host.G.over && s.started && !s.all); },
     /* 第一份工作在做带班期间不计时 */
     jobProtected: function () { return this.active() && !!NS.market && NS.market.workDone() === 0; },

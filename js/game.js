@@ -64,6 +64,24 @@
   var nav = NS.nav = NS.createNavigation((MKT.walkBase || []).concat(MKT_WALK), MKT.zones, W.colliders);
   var FOG_BASE = scene.fog ? scene.fog.density : 0.034;      // 雾的基准浓度由世界搭建决定，猎杀 / 压迫只是按比例加浓
   camera.add(L.flash); camera.add(L.flash.target);
+  /* 手电阴影预热：第一次按 T 才把 castShadow 从 false 翻到 true，会让所有材质重编一遍带阴影的
+     shader、再新建 512² 阴影贴图 —— 表现就是开局第一次开手电卡半秒。
+     这里在开场菜单之前就用一次「几乎为 0 亮度 + 强制出一帧阴影」把程序和贴图都备好；
+     之后 castShadow 恒定 true，开关手电只改亮度、只停/开阴影重绘（shadow.autoUpdate），
+     不再触发任何 shader 重编。 */
+  (function warmUpFlashShadow() {
+    L.flash.castShadow = true;
+    L.flash.shadow.autoUpdate = false;
+    L.flash.shadow.needsUpdate = true;
+    L.flash.intensity = 0.00001;
+    camera.position.set(-6.6, 2.0, 12.9);
+    camera.lookAt(-7.0, 2.05, 6);
+    camera.updateMatrixWorld();
+    try { renderer.compile(scene, camera); } catch (e) { }
+    renderer.render(scene, camera);
+    L.flash.intensity = 0;
+    L.flash.shadow.needsUpdate = false;
+  })();
   // 记下每盏灯的原始颜色（恶意度升高时要往上面染红 / 染冷）
   Object.keys(L).forEach(function (k) {
     var v = L[k];
@@ -294,12 +312,50 @@
       msgs.forEach(appendMsg);
     }
   }
+  /* 字幕说话人：角色 id → 名字 + 颜色（每条对白前面挂名牌，一眼分清谁在说）。
+     名字取自 voice-data.js 的角色设定，颜色只是辨识用，不参与任何判定。 */
+  var SPEAK = {
+    rocket:   { name: '火箭浣熊', color: '#ffb347' },
+    monster:  { name: '无面的人', color: '#c9b6ff' },
+    clown:    { name: '小丑·老板', color: '#ff5f6d' },
+    mj:       { name: 'MJ', color: '#6ec4ff' },
+    guard:    { name: '王警卫', color: '#9fb0c4' },
+    lecturer: { name: '讲解师', color: '#5fe0b8' },
+    poodle:   { name: '贵宾犬', color: '#f2c6ff' },
+    duck:     { name: '大禹鸭', color: '#ffe066' },
+    thanos:   { name: '灭霸', color: '#b07bff' },
+    ironman:  { name: '钢铁侠', color: '#ff8a3d' },
+    strange:  { name: '奇异博士', color: '#63d2ff' },
+    antman:   { name: '蚁人', color: '#9ae04e' },
+    dario:    { name: '达里奥', color: '#c9c9c9' }
+  };
   var subTimer = null;
-  function sub(text, creep, dur) {
+  /* text 为空 = 只清屏；char 给了就渲染名牌（系统提示、环境旁白不挂名字） */
+  function sub(text, creep, dur, char) {
     var el = $('sub');
-    el.textContent = text; el.className = creep ? 'creep' : ''; el.style.opacity = 1;
+    el.innerHTML = '';
+    el.className = creep ? 'creep' : '';
+    var who = char ? SPEAK[char] : null;
+    if (text) {
+      if (who) {
+        var s = document.createElement('span');
+        s.className = 'sp'; s.textContent = who.name; s.style.color = who.color;
+        el.appendChild(s);
+      }
+      var t = document.createElement('span');
+      t.className = 'tx'; t.textContent = text;
+      el.appendChild(t);
+    }
+    el.style.opacity = text ? 1 : 0;
     clearTimeout(subTimer);
-    subTimer = setTimeout(function () { el.style.opacity = 0; }, dur || 3200);
+    if (text) subTimer = setTimeout(function () { el.style.opacity = 0; }, dur || 3200);
+  }
+  /* 说话的人走远了 / 进门了：字幕立刻收掉，不要留一条听不见的台词挂在屏幕底部 */
+  function subClear() {
+    var el = $('sub');
+    if (!el) return;
+    clearTimeout(subTimer);
+    el.style.opacity = 0;
   }
   function flash(color, ms) {
     var f = $('flash');
@@ -307,6 +363,34 @@
     requestAnimationFrame(function () {
       requestAnimationFrame(function () { f.style.transition = 'opacity ' + ms + 'ms'; f.style.opacity = 0; });
     });
+  }
+  /* 受击反馈：红色边缘压暗 + 受伤方向楔形 + 血条脉冲 + 一记闷响。
+     amount 决定红得有多狠（20 点以下也看得见），fromX/fromZ 给了就转出攻击方向。 */
+  function hurtFX(amount, fromX, fromZ) {
+    var k = Math.max(0.45, Math.min(1, (amount || 20) / 38));
+    var el = $('hurt'), dir = $('hurt-dir');
+    function pulse(node, peak, ms) {
+      if (!node) return;
+      node.style.transition = 'none'; node.style.opacity = peak;
+      void node.offsetWidth;                                  // 强制回排，让下一次过渡从峰值重新起跑
+      node.style.transition = 'opacity ' + ms + 'ms ease-out'; node.style.opacity = 0;
+    }
+    pulse(el, 0.55 + k * 0.45, 900);
+    if (el) {
+      var edge = el.querySelector('.edge');
+      if (edge) { edge.style.transition = 'opacity 420ms ease-out'; edge.style.opacity = 0; }
+    }
+    if (dir) {
+      if (fromX !== undefined && fromZ !== undefined && fromX !== null) {
+        var fx = -Math.sin(P.yaw), fz = -Math.cos(P.yaw), dx = fromX - P.x, dz = fromZ - P.z;
+        var deg = Math.atan2(fx * dz - fz * dx, fx * dx + fz * dz) * 180 / Math.PI;   // 正前方 0°，屏幕顺时针为正
+        dir.style.transform = 'rotate(' + deg.toFixed(1) + 'deg)';
+        pulse(dir, 0.95, 720);
+      } else dir.style.opacity = 0;
+    }
+    var hph = $('hp-hud');
+    if (hph) { hph.classList.remove('hurt'); void hph.offsetWidth; hph.classList.add('hurt'); }
+    if (A && A.thud) A.thud();
   }
   /* 暂停、查看清单、手机和躲藏时显示按键提示。 */
   function refreshKeys() {
@@ -422,6 +506,10 @@
     _f.set(-Math.sin(P.yaw) * cp, Math.sin(P.pitch), -Math.cos(P.yaw) * cp);
     _eye.set(P.x, P.y, P.z);
   }
+  /* 交互判定：原来的 2.2~2.6m / 30° 只在「正对着鼻子底下」才认，玩家经常站在货架前点不动东西。
+     现在给一个宽容系数：判定半径放大到 1.45 倍、视线张开到 1.9 倍；贴到 1.6m 以内时干脆不看朝向
+     （站在交互点跟前按 E 一定有反应），远处仍要求大致看向目标，避免隔着人乱点。 */
+  var REACH = 1.45, SPREAD = 1.9, NEAR_FREE = 1.6;
   function findTarget(key) {
     syncView();
     var best = null, nearby = null, bs = 1e9;
@@ -436,13 +524,60 @@
       if (it.near && !it.near()) continue;                     // 带位置的 near 型（NPC 身上的交互）：还得满足 near() 条件
       _v.subVectors(it.pos, _eye);
       var dist = _v.length();
-      if (dist > (it.range || 2.5)) continue;
+      if (dist > (it.range || 2.5) * (it.rangeMul || REACH)) continue;
       var ang = Math.acos(Math.max(-1, Math.min(1, _v.normalize().dot(_f))));
-      if (ang > (it.angle || 0.55)) continue;
-      var sc = ang * 2 + dist * 0.3 - (it.prio || 0);
+      if (dist > NEAR_FREE && ang > (it.angle || 0.55) * (it.angleMul || SPREAD)) continue;
+      var sc = ang * 2.2 + dist * 0.26 - (it.prio || 0);
       if (sc < bs) { bs = sc; best = it; }
     }
     return best || nearby;
+  }
+
+  /* 交互点浮标：一定范围内把还能用的交互位置点亮，走近了才在屏幕中间出按键提示。
+     用 Sprite 挂在场景里，天然被墙挡住（不会隔墙透视），也自带远近缩放。 */
+  var MARK_RANGE = 9.5, markerTex = null;
+  function markerTexture() {
+    if (markerTex) return markerTex;
+    var c = document.createElement('canvas'); c.width = c.height = 64;
+    var g = c.getContext('2d');
+    g.beginPath(); g.arc(32, 32, 22, 0, Math.PI * 2);
+    g.strokeStyle = 'rgba(255,209,102,.95)'; g.lineWidth = 4.5; g.stroke();
+    g.beginPath(); g.arc(32, 32, 5.5, 0, Math.PI * 2);
+    g.fillStyle = 'rgba(255,209,102,.95)'; g.fill();
+    markerTex = new THREE.CanvasTexture(c);
+    markerTex.minFilter = THREE.LinearFilter;
+    return markerTex;
+  }
+  function markerFor(it) {
+    if (it.mk) return it.mk;
+    var mat = new THREE.SpriteMaterial({ map: markerTexture(), transparent: true, depthWrite: false, opacity: 0 });
+    var sp = new THREE.Sprite(mat);
+    sp.scale.set(0.3, 0.3, 1);
+    sp.visible = false;
+    sp.renderOrder = 4;
+    scene.add(sp);
+    it.mk = sp;
+    return sp;
+  }
+  function updateMarkers(show) {
+    for (var i = 0; i < INT.length; i++) {
+      var it = INT[i];
+      if (!it.pos) continue;                                   // NPC 身上的 near 型没有固定位置，不挂浮标
+      var sp = it.mk, on = false;
+      if (show && it.enabled()) {
+        var dx = it.pos.x - P.x, dz = it.pos.z - P.z, d = Math.hypot(dx, dz);
+        on = d < MARK_RANGE && d > 0.35;
+        if (on) {
+          sp = sp || markerFor(it);
+          sp.position.set(it.pos.x, it.pos.y + 0.24, it.pos.z);
+          var k = 1 - Math.min(1, Math.max(0, (d - 1.2) / (MARK_RANGE - 1.2)));
+          sp.material.opacity = 0.22 + 0.66 * k;
+          var s = 0.28 + Math.min(0.2, d * 0.016);
+          sp.scale.set(s, s, 1);
+        }
+      }
+      if (sp) sp.visible = on;
+    }
   }
   function isLookingAt(x, y, z, maxAng) {
     syncView();
@@ -477,7 +612,8 @@
   }
 
   var registerInt = addInt({
-    pos: W.poi.register, range: 2.3, angle: 0.6,
+    /* prio 1：守夜的主要动作是收银，收银台上还挤着监控小屏和收音机，别让它们抢焦点 */
+    pos: W.poi.register, range: 2.3, angle: 0.6, prio: 1,
     enabled: function () { return true; },
     label: function () {
       if (!registerPowered()) return '<b>E</b> 收银机（没电）';
@@ -504,16 +640,17 @@
     }
   });
   addInt({
-    pos: W.poi.cctv, range: 2.3, angle: 0.6,
+    /* 收银台上那台小监视器：范围收紧，只在凑到跟前、正对着它时才抢得过收银机 */
+    pos: W.poi.cctv, range: 2.3, angle: 0.6, rangeMul: 0.72, angleMul: 0.72,
     enabled: function () { return true; },
-    label: function () { return '<b>E</b> 查看监控'; },
+    label: function () { return '<b>E</b> 查看收银台监控小屏'; },
     act: function () { openCCTV(); }
   });
   if (MKT.poi && MKT.poi.cctvDesk) {
     addInt({
       pos: new THREE.Vector3(MKT.poi.cctvDesk[0], MKT.poi.cctvDesk[1], MKT.poi.cctvDesk[2]), range: 2.4, angle: 0.6,
       enabled: function () { return true; },
-      label: function () { return '<b>E</b> 查看监控（新翼 4 路）'; },
+      label: function () { return '<b>E</b> 查看监控（全店 8 路）'; },
       act: function () { G.cctvPage = 1; openCCTV(); }
     });
   }
@@ -1832,7 +1969,12 @@
     var interference = hunter ? clamp(1 - Math.hypot(hunter.x - P.x, hunter.z - P.z) / 7, 0, 1) : 0;
     var flashFlicker = Math.sin(G.t * 52) * Math.sin(G.t * 17) > 0.45 ? 1 - interference * 0.92 : 1;
     L.flash.intensity = G.flashOn ? 2.6 * flashFlicker : 0;
-    L.flash.castShadow = G.flashOn && !G.cctvOpen;
+    /* castShadow 在预热时已经固定为 true（见 warmUpFlashShadow）：这里只控制阴影重绘，
+       关手电时停掉阴影这一趟，开手电时立刻重绘一次。切换过程不碰任何 shader。 */
+    var flashShadow = !!(G.flashOn && !G.cctvOpen);
+    L.flash.shadow.autoUpdate = flashShadow;
+    if (flashShadow && !G.flashShadowOn) L.flash.shadow.needsUpdate = true;
+    G.flashShadowOn = flashShadow;
     W.regScreen.color.setScalar(registerPowered() ? 1 : 0.018);
     if (G.invHunt && registerPowered()) {
       var blink = 0.72 + Math.sin(G.t * 9) * 0.23;
@@ -1941,6 +2083,7 @@
     var free = !(NS.net && NS.net.isDowned()) && !(NS.modes && NS.modes.panelOpen()) && !G.hide && !G.cctvOpen && !G.phoneOpen && !G.rulesOpen && !G.receiptOpen && !G.noteOpen && !(G.hunt && G.hunt.exec);
     var cur = free ? findTarget('E') : null, curF = free ? findTarget('F') : null,
       curG = free ? findTarget('G') : null, curX = free ? findTarget('X') : null;
+    updateMarkers(free && G.started && !G.over);
     var txt = '';
     if (G.hide) txt = '<b>F</b> 出来';
     else if (free) {
@@ -3050,7 +3193,8 @@
     Object.assign(G, JSON.parse(initialState), { started: true });
     CS.on = false; CS.onDone = null; keys = {}; holdTarget = null; holdT = 0;
     ['bars', 'cs-skip', 'start', 'pause', 'dead', 'ending', 'slit'].forEach(function (id) { $(id).style.display = 'none'; });
-    ['static', 'flash', 'prompt', 'sub', 'fade', 'cs-sub'].forEach(function (id) { $(id).style.opacity = 0; });
+    ['static', 'flash', 'prompt', 'sub', 'fade', 'cs-sub', 'hurt', 'hurt-dir'].forEach(function (id) { $(id).style.opacity = 0; });
+    updateMarkers(false);
     $('grab-hands').classList.remove('on');
     $('hud').style.opacity = 1; $('toasts').replaceChildren();
     flickT = fxT = 0;
@@ -3139,7 +3283,9 @@
     scene: scene, W: W, A: A, G: G, P: P, camera: camera, THREE: THREE,
     now: function () { return G.t; },
     after: function (sec, fn) { schedule(sec, fn); },           // 模拟时间定时：暂停 / 菜单不偷跑，检查点恢复时一起清
-    sub: sub, phone: phone,
+    sub: sub, phone: phone, subClear: subClear,
+    /* 受伤反馈的唯一入口：attacker 可以给 [x, z]，用来转出受击方向楔形 */
+    hurt: function (amount, fromX, fromZ) { hurtFX(amount, fromX, fromZ); },
     addTask: addTask, doneTask: doneTask, removeTask: removeTask, setTaskText: setTaskText, pending: pending,   // 经营系统派活用
     addInt: addInt, delInt: delInt,
     collides: collides, inWorld: inWorld, inWarehouse: inWarehouse,
