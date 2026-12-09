@@ -232,7 +232,7 @@
       ensureEnemyReady('lecturer', 6.2, 1.4);
       if (host && host.flickerLights) host.flickerLights(5);
     } else if (n === 3) {
-      if (NS.audio && NS.audio.bgm) NS.audio.bgm('chase');
+      if (NS.audio && NS.audio.bgm) NS.audio.bgm(st.hasGun ? 'armed' : 'chase');
       setTask('act_cage', '第三幕：拾取 M870 散弹枪，回收银区找老板对质', true);
       if (NS.voice) NS.voice.say('rk_cage_hint', { prio: 3, force: true });
       if (host && host.sub) host.sub(Story.acts[3].tip, false, 5000);
@@ -484,7 +484,13 @@
     var W = host && host.W;
     if (W && W.gunPickup) W.gunPickup.visible = false;
     if (NS.weapons) NS.weapons.unlock('shotgun');
-    if (NS.audio && NS.audio.shotgunPump) NS.audio.shotgunPump();
+    if (NS.audio) {
+      if (NS.audio.shotgunPump) NS.audio.shotgunPump();
+      /* 拿到枪的那一刻把「被追」的压抑整个换掉：音乐换成推进感，心跳和低频压迫退场 */
+      if (NS.audio.bgm && !isGuest() && st.mode === 'story' && !st.boss.on) NS.audio.bgm('armed');
+      if (NS.audio.setHeart) NS.audio.setHeart(0);
+      if (NS.audio.setDread) NS.audio.setDread(0);
+    }
     if (host && host.toast) host.toast('获得 M870 过期牛奶喷！左键开火 · R换弹 · B表情');
     if (!isGuest()) {
       if (st.mode === 'story' && st.act < 3) setAct(3);
@@ -498,7 +504,9 @@
 
   function evaluateStoryTransitions(ctx) {
     if (ctx.mode !== 'story' || !ctx.active || ctx.day !== 1 || !ctx.tutorialDone) return 0;
-    var canReport = ctx.shiftMin + 1e-9 >= 12 && (ctx.requiredTasksCompleted || ctx.bossMood >= 24 || ctx.shiftMin >= 360);
+    /* 汇报只看「两件活干完没有」——目标栏写的就是这一句，不该再藏一条「必须干满 12 分钟」的时间门槛，
+       否则玩家会站在办公室里不知道该干什么。 */
+    var canReport = ctx.requiredTasksCompleted || ctx.bossMood >= 24 || ctx.shiftMin >= 360;
     if (ctx.act === 1 && ctx.playerZone === 'office' && canReport && !ctx.activeThreat && ctx.storyFlags.reported) return 2;
     if (ctx.act === 3 && ctx.playerZone === 'cashier' && ctx.hasGun && !ctx.bossOrDomainActive && ctx.storyFlags.challenged) return 4;
     return 0;

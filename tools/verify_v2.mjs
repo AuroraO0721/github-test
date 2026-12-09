@@ -9,6 +9,9 @@ import vm from 'node:vm';
 import THREE from '../three.min.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+/* 开场节目单与带班教练的约定：谁先登场、最晚什么时候、武器教学必须排在最后。 */
+const OPENING_CUES = ['boss_dispatch', 'duck_wage', 'thanos_shop', 'iron_tease', 'strange_tease', 'jarvis_rebel', 'poodle_unease'];
+const COACH_STEPS = ['move', 'sprint', 'job', 'wage', 'rocket', 'feed', 'chase', 'cctv', 'gun'];
 const source = file => readFileSync(path.join(root, 'js', file), 'utf8');
 function load(context, ...files) {
   for (const file of files) vm.runInContext(source(file), context, { filename: file });
@@ -158,8 +161,10 @@ const transition = modes.evaluateStoryTransitions;
 const report = { mode: 'story', active: true, act: 1, day: 1, tutorialDone: true, shiftMin: 12,
   requiredTasksCompleted: true, bossMood: 0, playerZone: 'office', activeThreat: false, storyFlags: { reported: true } };
 assert.equal(transition(report), 2);
+// 汇报不卡时间：两件活干完就能报，早报晚报都不该把人晾在办公室里。
+assert.equal(transition({ ...report, shiftMin: 3 }), 2);
 for (const patch of [{ mode: 'endless' }, { active: false }, { day: 2 }, { tutorialDone: false },
-  { shiftMin: 11 }, { requiredTasksCompleted: false }, { activeThreat: true }, { playerZone: null }, { storyFlags: {} }]) {
+  { requiredTasksCompleted: false, bossMood: 23 }, { activeThreat: true }, { playerZone: null }, { storyFlags: {} }]) {
   assert.equal(transition({ ...report, ...patch }), 0);
 }
 assert.equal(transition({ ...report, requiredTasksCompleted: false, bossMood: 24 }), 2);
@@ -260,6 +265,95 @@ console.log('OK  JS syntax, clock rates and sequences, timers, events, navigatio
 console.log('OK  12 hardware lights, six emergency lights during outage, 9+2 allocation, timed fade and per-camera cache');
 console.log('OK  failure work totals (0/1, 2/2), settlement exclusion, spill cleanup, task grace period, single payouts and safe shop rendering');
 
+/* ---------- 环境压迫层（js/tension.js）：只在没枪、没猎杀的夜里响，而且只响在玩家看不见的地方 ---------- */
+const tensionMath = Object.create(Math);
+const tensionContext = vm.createContext({ window: {}, Math: tensionMath });
+load(tensionContext, 'tension.js');
+const T = tensionContext.window.NS;
+const tensionEvents = [], tensionAudio = [];
+let tensionRandom = 0.1, directorOn = true;
+tensionMath.random = () => tensionRandom;
+T.marketData = { nodes: { hidden: [-3, -11], visible: [3, 9], tooClose: [1, 1], tooFar: [30, 30] } };
+T.bus = { emit: (name, data) => tensionEvents.push({ name, data }) };
+T.voice = {
+  spatial: (x, z, maxD, wall) => {
+    const d = Math.hypot(x, z), k = Math.max(0, 1 - d / maxD), smooth = k * k * (3 - 2 * k), occ = x === -3 && z === -11 ? 1 : 0;
+    return { gain: smooth * (1 - (1 - wall) * occ), pan: 0, occ, rear: 0, d };
+  },
+  busy: () => null,
+  say: (id, o) => { tensionAudio.push(['say', id, o]); return { dur: 2.5 }; }
+};
+T.audio = {};
+['wheelRoll', 'farSteps', 'creak', 'farThud', 'paChime'].forEach(name => {
+  T.audio[name] = (...args) => tensionAudio.push([name, ...args]);
+});
+const storyState = { mode: 'story', active: true, act: 1, hasGun: false, boss: { on: false } };
+T.modes = { state: () => storyState };
+T.director = { active: () => directorOn };
+T.net = { isGuestMatch: () => false };
+const tensionHost = {
+  P: { x: 0, z: 0, yaw: 0 }, G: { hunt: null, invHunt: false }, A: T.audio,
+  clearWalk: (x0, z0) => !(x0 === -3 && z0 === -11)          // 只有 hidden 这个路点被墙挡着
+};
+T.tension.init(tensionHost);
+
+assert.equal(T.tension.level(), 0, '开场演出期间不该有压迫音效');
+directorOn = false;
+assert.equal(T.tension.level(), 0.3);
+storyState.act = 2;
+assert.equal(T.tension.level(), 0.85);
+storyState.act = 1;
+const silent = (patch, why) => {
+  Object.assign(storyState, patch.state || {});
+  Object.assign(tensionHost.G, patch.host || {});
+  assert.equal(T.tension.level(), 0, why + ' 时压迫层必须闭嘴');
+  Object.assign(storyState, { act: 1, hasGun: false, boss: { on: false }, mode: 'story', active: true });
+  Object.assign(tensionHost.G, { hunt: null, invHunt: false });
+};
+silent({ host: { hunt: {} } }, '猎杀进行中');
+silent({ host: { invHunt: true } }, '盘点猎杀');
+silent({ state: { hasGun: true } }, '已拿到 M870');
+silent({ state: { act: 3 } }, '第三幕');
+silent({ state: { boss: { on: true } } }, 'Boss 战');
+silent({ state: { mode: 'endless' } }, '无尽模式');
+silent({ state: { active: false } }, '剧情未开始');
+
+function runTension(seconds) {
+  for (let i = 0; i < seconds * 10; i++) T.tension.update(0.1);
+  return tensionEvents.splice(0).map(e => e.data);
+}
+T.tension.reset();
+assert.equal(T.tension.state().count, 0, 'reset 之后不该有历史');
+const firstAct = runTension(200);
+assert.ok(firstAct.length >= 5, `第一幕 200 秒只响了 ${firstAct.length} 次`);
+for (const e of firstAct) {
+  assert.deepEqual([e.x, e.z], [-3, -11], '声音必须出现在玩家看不见的路点');
+  assert.ok(e.gain >= 0.14, JSON.stringify(e));
+  assert.notEqual(e.kind, 'pa', '第一幕不该放异常广播');
+}
+assert.ok(firstAct.every((e, i) => i === 0 || e.at - firstAct[i - 1].at >= 12), '第一幕两次之间至少隔 12 秒');
+assert.ok(tensionAudio.some(a => a[0] === 'wheelRoll'), '轮椅声没有响过');
+assert.equal(tensionAudio.find(a => a[0] === 'wheelRoll')[2].muffle, 1, '隔墙的声音必须变闷');
+
+storyState.act = 2;
+tensionRandom = 0.95;
+const secondAct = runTension(120);
+assert.ok(secondAct.some(e => e.kind === 'pa'), '第二幕应该出现异常广播');
+assert.ok(secondAct.every((e, i) => i === 0 || e.at - secondAct[i - 1].at >= 7), '第二幕两次之间至少隔 7 秒');
+assert.ok(tensionAudio.some(a => a[0] === 'paChime' && a[1].broken), '异常广播必须先响走调的提示音');
+assert.ok(tensionAudio.some(a => a[0] === 'say' && a[2].filter === 'speaker' && a[2].channel === 'ambient'));
+
+storyState.hasGun = true;
+assert.equal(runTension(200).length, 0, '拿到 M870 之后压迫层必须立刻熄火');
+assert.equal(T.tension.state().level, 0);
+storyState.hasGun = false;
+storyState.act = 2;
+tensionHost.G.hunt = {};
+assert.equal(runTension(200).length, 0, '猎杀期间不该再叠一层环境音');
+tensionHost.G.hunt = null;
+assert.ok(runTension(60).length > 0, '猎杀结束后压迫感应该回来');
+console.log('OK  dread ambience: silent during the opening show / hunt / boss / after the M870, fires only out of sight with occlusion');
+
 if (process.env.NS_VERIFY_ORIGIN) await verifyBrowser(process.env.NS_VERIFY_ORIGIN);
 
 async function eventually(action, description, timeout = 15000, interval = 100) {
@@ -300,7 +394,7 @@ async function connectPage(tab, origin, sockets) {
     });
   }
   async function evaluate(expression) {
-    const response = await command('Runtime.evaluate', { expression, returnByValue: true });
+    const response = await command('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     assert.equal(response.exceptionDetails, undefined, JSON.stringify(response.exceptionDetails));
     return response.result.value;
   }
@@ -389,10 +483,20 @@ async function verifyBrowser(origin) {
       await delay(50);
     }
     assert.equal(await evaluate('NS.modes.state().act'), 1);
+    await verifyOpeningContract(evaluate);
+    await verifyTension(evaluate);
+    await verifyDimLights(evaluate);
+    assert.deepEqual(await evaluate(`[getComputedStyle(document.querySelector('#keys-gun')).display,
+      getComputedStyle(document.querySelector('#ammo-hud')).display]`), ['none', 'none'], '没枪的时候不该教开枪');
     if (process.env.NS_VERIFY_IDLE === '1') {
       await eventually(() => evaluate('NS.time.state.realSec >= 120'), '120 seconds of idle play', 240000);
       assert.equal(await evaluate('NS.modes.state().act'), 1);
       assert.equal(await evaluate('NS.modes.state().boss.on'), false);
+    }
+    if (process.env.NS_VERIFY_DIRECTOR === '1') {
+      assert.equal(process.env.NS_VERIFY_IDLE, undefined, 'Run the opening scenario on its own');
+      assert.equal(process.env.NS_VERIFY_WORK, undefined, 'Run the opening scenario on its own');
+      await verifyOpeningRun(evaluate);
     }
     if (process.env.NS_VERIFY_WORK === '1') {
       assert.equal(process.env.NS_VERIFY_IDLE, undefined, 'Run idle and active job scenarios separately');
@@ -459,7 +563,12 @@ async function verifyBrowser(origin) {
       assert.equal(await evaluate('NS.market.wallet()'), before + 3);
       assert.equal(await evaluate('NS.modes.state().act'), 1);
       assert.deepEqual(await evaluate('(({ workDone, workTotal }) => [workDone, workTotal])(NS.debug.failStats())'), [2, 2]);
-      assert.equal(await evaluate('NS.modes.snapshot().canReport'), true);
+      const reportContext = await evaluate(`({ shiftMin: NS.debug.G.min, workDone: NS.market.workDone(),
+        mood: NS.market.bossMood(), hunt: !!NS.debug.G.hunt, invHunt: !!NS.debug.G.invHunt,
+        domain: NS.market.domainOn(), boss: NS.modes.state().boss.on,
+        tutorialDone: NS.debug.G.flags.tutorialDone, act: NS.modes.state().act,
+        director: NS.director.elapsed(), coach: NS.onboarding.stepId() })`);
+      assert.equal(await evaluate('NS.modes.snapshot().canReport'), true, JSON.stringify(reportContext));
 
       const toOffice = [[12.4, 1.9], [12.5, -3.9], [9.6, -3.9], [9.6, -13.3], [0.9, -13.3], [0.9, -16.35]];
       for (const [x, z] of toOffice) await go(x, z);
@@ -475,6 +584,7 @@ async function verifyBrowser(origin) {
       })()`);
       assert.deepEqual(await evaluate('[NS.modes.state().act, NS.modes.state().hasGun, NS.nav.isInZone(-1, 3, "cashier")]'), [3, true, false]);
       assert.match(await evaluate('NS.debug.find("E")'), /和胖小丑当面对质/);
+      await verifyWeaponFeedback(evaluate);
       assert.equal(await evaluate('NS.debug.startHunt()'), true);
       const emergencyCount = () => evaluate(`(() => {
         const { scene, W } = NS.debug;
@@ -513,6 +623,206 @@ async function verifyBrowser(origin) {
     assert.ok(path.basename(profile).startsWith('nightshift-verify-'));
     rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
   }
+}
+
+async function verifyOpeningContract(evaluate) {
+  const contract = await evaluate(`(() => {
+    const D = NS.npcData, cast = D.cast || [];
+    return {
+      ids: cast.map(cue => cue.id), at: cast.map(cue => cue.at), deadline: cast.map(cue => cue.deadline),
+      entry: cast.map(cue => Object.keys(cue.entry || {})), window: D.directorWindow,
+      steps: NS.onboarding.steps(), coach: !!document.querySelector('#coach'),
+      protectedNow: NS.onboarding.jobProtected(), workDone: NS.market.workDone(),
+      free: NS.market.jobs().restock_fresh.free, state: NS.market.jobs().restock_fresh.state
+    };
+  })()`);
+  assert.deepEqual(contract.ids, OPENING_CUES, '开场节目单的顺序变了');
+  assert.deepEqual(contract.steps, COACH_STEPS, '带班步骤的顺序变了');
+  assert.ok(contract.coach, '带班提示条没有挂到页面上');
+  for (let i = 0; i < contract.ids.length; i++) {
+    assert.ok(contract.at[i] >= 0 && contract.at[i] < 120, `${contract.ids[i]} 必须在前两分钟内登场`);
+    assert.ok(contract.deadline[i] >= contract.at[i], `${contract.ids[i]} 的 deadline 早于 at`);
+    if (i > 0) assert.ok(contract.at[i] >= contract.at[i - 1], `${contract.ids[i]} 排在了上一段之前`);
+  }
+  assert.ok(contract.window >= Math.max(...contract.deadline), '导演窗口比最后一段的 deadline 还短');
+  // 第一份工作在做带班期间不许计时
+  assert.equal(contract.state, 'active');
+  assert.equal(contract.workDone, 0);
+  assert.equal(contract.protectedNow, true);
+  assert.equal(contract.free, true);
+  console.log('OK  opening cast order, two-minute deadlines, coach step order and first-job protection');
+}
+
+/* 压迫层在真实地图上跑一遍：借第二幕的状态推 60 秒，看它是不是真的能找到「看不见但听得见」的位置出声。 */
+async function verifyTension(evaluate) {
+  const probe = await evaluate(`(() => {
+    const ms = NS.modes.state(), real = { act: ms.act, hasGun: ms.hasGun };
+    const realDirector = NS.director.active, seen = [];
+    const off = NS.bus.on('tension:event', d => seen.push(d));
+    try {
+      ms.act = 2; ms.hasGun = false;
+      NS.director.active = () => false;
+      NS.tension.reset();
+      for (let i = 0; i < 600; i++) NS.tension.update(0.1);
+    } finally {
+      NS.director.active = realDirector;
+      ms.act = real.act; ms.hasGun = real.hasGun;
+      if (off) off();
+      NS.tension.reset();
+    }
+    return { events: seen, level: NS.tension.level(), player: { x: NS.debug.P.x, z: NS.debug.P.z },
+      shapes: [typeof NS.audio.wheelRoll, typeof NS.audio.paChime] };
+  })()`);
+  assert.deepEqual(probe.shapes, ['function', 'function']);
+  assert.equal(probe.level, 0, '开场演出期间压迫层必须闭嘴');
+  assert.ok(probe.events.length >= 3, '真实地图上 60 秒只出了 ' + probe.events.length + ' 次声');
+  const kinds = new Set();
+  for (const e of probe.events) {
+    kinds.add(e.kind);
+    assert.ok(e.gain >= 0.14, JSON.stringify(e));
+    if (e.kind === 'pa') continue;                       // 广播是全店的，不算「远处」
+    assert.ok(Math.hypot(e.x - probe.player.x, e.z - probe.player.z) >= 5, '声音不该出现在玩家脚边：' + JSON.stringify(e));
+  }
+  console.log(`OK  dread ambience found ${probe.events.length} out-of-sight spots in 60s on the real map (${[...kinds].join(', ')})`);
+}
+
+/* 灯光跟着剧情走：第二幕卖场坏两盏顶灯，拿到 M870 的那一刻全店亮回来。 */
+async function verifyDimLights(evaluate) {
+  const probe = await evaluate(`(async () => {
+    const ms = NS.modes.state(), real = { act: ms.act, hasGun: ms.hasGun };
+    const frames = async n => { for (let i = 0; i < n; i++) await new Promise(r => requestAnimationFrame(r)); };
+    const dead = () => NS.debug.W.panels.slice(0, 4).filter(p => p.color.r > 0.04 && p.color.r < 0.08).length;
+    const lit = () => NS.debug.W.panels.slice(0, 4).filter(p => p.color.r > 0.25).length;
+    const clear = () => !(NS.debug.G.hunt || NS.debug.G.invHunt || NS.debug.G.blackout || NS.debug.G.lightsOff || NS.debug.G.paused);
+    let act2 = null, armed = null;
+    try {
+      ms.act = 2; ms.hasGun = false;
+      await frames(6);
+      act2 = { clear: clear(), dead: dead(), lit: lit() };
+      ms.hasGun = true;
+      await frames(6);
+      armed = { clear: clear(), dead: dead(), lit: lit() };
+    } finally {
+      ms.act = real.act; ms.hasGun = real.hasGun;
+      await frames(6);
+    }
+    return { act2, armed, restored: dead(), lit: lit(), panels: NS.debug.W.panels.length };
+  })()`);
+  assert.equal(probe.panels, 12, '卖场四盏 + 新翼八盏');
+  assert.equal(probe.act2.clear, true, '灯光断言要在没有猎杀 / 断电 / 暂停的时候跑');
+  assert.equal(probe.act2.dead, 2, '第二幕应该正好坏两盏顶灯');
+  assert.equal(probe.act2.lit, 2);
+  assert.equal(probe.armed.dead, 0, '拿到 M870 之后灯必须亮回来');
+  assert.equal(probe.armed.lit, 4);
+  assert.equal(probe.restored, 0, '探针结束之后不该留下坏灯');
+  console.log('OK  two ceiling lights die in Act 2 and come back the moment the M870 is in hand');
+}
+
+/* 拿到枪之后的操作手感：按键栏才教开枪、弹药面板不被冲掉、开火顶镜头并自己回正、换弹与空仓都有反馈。 */
+async function verifyWeaponFeedback(evaluate) {
+  const hud = await evaluate(`(() => {
+    const s = NS.weapons.state();
+    return { keys: getComputedStyle(document.querySelector('#keys-gun')).display,
+      hud: getComputedStyle(document.querySelector('#ammo-hud')).display,
+      name: document.querySelector('#ammo-name').textContent, expected: NS.weapons.defs[s.cur].name,
+      cnt: document.querySelector('#ammo-cnt').textContent, mag: s.mag, reserve: s.reserve,
+      hint: document.querySelector('#ammo-switch').textContent };
+  })()`);
+  assert.notEqual(hud.keys, 'none', '拿到枪之后按键栏必须教开枪');
+  assert.equal(hud.hud, 'block');
+  assert.equal(hud.name, hud.expected);
+  assert.equal(hud.cnt, hud.mag + ' / ' + hud.reserve);
+  assert.match(hud.hint, /R.*换弹/, '换弹提示被 innerHTML 冲掉了');
+
+  const kick = await evaluate(`(async () => {
+    const frames = async n => { for (let i = 0; i < n; i++) await new Promise(r => requestAnimationFrame(r)); };
+    const s = NS.weapons.state();
+    const fired = NS.weapons.fire();
+    const peak = s.camKick;
+    await frames(45);
+    const settled = s.camKick, yaw = s.camKickYaw;
+    const reloading = NS.weapons.reload();
+    return { fired, peak, settled, yaw, reloading, note: document.querySelector('#ammo-res').textContent };
+  })()`);
+  assert.equal(kick.fired, true);
+  assert.ok(kick.peak > 0.03, '开火必须顶一下镜头，实际 ' + kick.peak);
+  assert.equal(kick.settled, 0, '镜头后坐必须自己回正');
+  assert.equal(kick.yaw, 0);
+  assert.equal(kick.reloading, true);
+  assert.match(kick.note, /换弹中/);
+
+  const dry = await evaluate(`(() => {
+    const s = NS.weapons.state();
+    s.mag = 0; s.reserve = 0; s.reloading = false; s.fireT = 0;
+    NS.weapons.syncHud();
+    return { ok: NS.weapons.fire(), sub: document.querySelector('#sub').textContent,
+      cnt: document.querySelector('#ammo-cnt').textContent };
+  })()`);
+  assert.equal(dry.ok, false);
+  assert.equal(dry.cnt, '0 / 0');
+  assert.match(dry.sub, /没奶弹/, '空仓扣扳机必须给提示');
+  await evaluate('NS.debug.refillAmmo(); void 0');
+  console.log('OK  weapon feedback: key hints unlock with the gun, HUD survives refresh, camera kick recovers, reload and dry fire respond');
+}
+
+/* 真实跑完整个开场窗口：每一段都要真的演出来，而不是刷个字幕就完事。 */
+async function verifyOpeningRun(evaluate) {
+  await evaluate(`(() => {
+    const v = window.__opening = { samples: 0, maxConvs: 0, idle: {}, frozen: [], jobFree: true, err: '' };
+    const staged = new Set(['clown', 'duck']);           // 导演亲自带进场的人；蚁人这类隐藏彩蛋本来就是在原地等人
+    for (const cue of NS.npcData.cast) for (const id of Object.keys(cue.entry || {})) staged.add(id);
+    v.timer = setInterval(() => {
+      try {
+        v.samples++;
+        if (!NS.director.active()) return;          // 只查开场窗口：窗口外的时间表角色有自己的待机节奏
+        let convs = 0;
+        for (const a of NS.npc.list()) {
+          if (!a.active) { v.idle[a.id] = 0; continue; }
+          if (a.conv) convs++;
+          if (!staged.has(a.id)) continue;
+          if (!a.actId && !a.conv && a.st.stage !== 'out') {
+            v.idle[a.id] = (v.idle[a.id] || 0) + 0.5;
+            if (v.idle[a.id] >= 3 && !v.frozen.includes(a.id)) v.frozen.push(a.id);
+          } else v.idle[a.id] = 0;
+        }
+        v.maxConvs = Math.max(v.maxConvs, convs);
+        const job = NS.market.jobs().restock_fresh;
+        if (job.state === 'active' && !job.free) v.jobFree = false;
+      } catch (error) { v.err = String(error); }
+    }, 500);
+    return true;
+  })()`);
+  await eventually(() => evaluate('NS.director.elapsed() >= 148 || !NS.director.active()'),
+    'the opening director window', 300000, 500);
+  const result = await evaluate(`(() => {
+    clearInterval(window.__opening.timer);
+    return { sample: window.__opening, log: NS.director.log(), cast: NS.npcData.cast,
+      act: NS.modes.state().act, boss: NS.modes.state().boss.on, step: NS.onboarding.stepId(),
+      done: NS.onboarding.state().done, err: document.querySelector('#err').textContent };
+  })()`);
+  assert.equal(result.err, '');
+  assert.equal(result.sample.err, '');
+  assert.equal(result.act, 1);
+  assert.equal(result.boss, false);
+  assert.deepEqual(result.sample.frozen, [], '有角色在开场里站着不动超过 3 秒');
+  assert.ok(result.sample.maxConvs <= 2, `同时说话的人太多：${result.sample.maxConvs}`);
+  assert.equal(result.sample.jobFree, true, '带班期间第一份工作被计了时');
+  const started = result.log.filter(entry => entry.ev === 'start' && entry.id !== 'director');
+  assert.deepEqual(started.map(entry => entry.id), OPENING_CUES, '开场各段没有按节目单演完');
+  assert.ok(started.every(entry => entry.t < 120), '有角色超过两分钟才登场：' + JSON.stringify(started));
+  for (const id of ['boss_dispatch', 'duck_wage', 'iron_tease', 'strange_tease', 'poodle_unease']) {
+    const entry = result.log.find(item => item.id === id && item.ev === 'start');
+    const end = result.log.find(item => item.id === id && item.ev === 'done');
+    assert.ok(entry && end && end.t - entry.t >= 1.5, `${id} 几乎没演就结束了`);
+  }
+  for (let i = 1; i < started.length; i++) {
+    const gap = started[i].t - started[i - 1].t;
+    assert.ok(gap >= 4, `${started[i].id} 紧跟着 ${started[i - 1].id} 开场（间隔 ${gap}s）`);
+  }
+  assert.deepEqual(Object.keys(result.done).sort(), ['move', 'sprint'], '带班前两步没有按顺序走完');
+  assert.equal(result.step, 'job');
+  console.log(`OK  opening director staged ${started.length} entrances in ${started[started.length - 1].t}s, ` +
+    `at most ${result.sample.maxConvs} conversations at once, no frozen characters`);
 }
 
 async function verifyShop(evaluate, click) {
@@ -598,9 +908,15 @@ async function verifyMultiplayer(host, guest) {
   await tryInteract('report', 0.9, -16.35, true, /向老板汇报夜班工作/);
   assert.equal(await host('NS.modes.state().act'), 2);
 
+  const hunted = await host('!!NS.debug.G.hunt || !!NS.debug.G.invHunt');
+  assert.equal(await host('NS.tension.level()'), hunted ? 0 : 0.85, '第二幕没有猎杀时应该是压迫感最强的时候');
+  assert.equal(await host('NS.audio.getBgm()'), 'chase', '没枪被追的时候应该放追逐音乐');
+
   await host('NS.modes.tryOpenCage(); NS.net.publishState()');
   await tryInteract('challenge', -1, 3, false); // 第三幕尚未拿枪。
   await host('NS.modes.pickupGun(); NS.debug.blackout(); NS.net.publishState()');
+  assert.equal(await host('NS.tension.level()'), 0, '拿到 M870 之后压迫层必须立刻熄火');
+  assert.equal(await host('NS.audio.getBgm()'), 'armed', '拿到 M870 之后音乐必须换成推进感的那一段');
   await eventually(() => guest.evaluate('NS.modes.state().hasGun'), 'guest receives the M870');
   await tryInteract('challenge', 0.9, -16.35, false);
   assert.equal(await host('NS.debug.G.invHunt'), true);

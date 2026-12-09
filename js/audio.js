@@ -501,6 +501,27 @@
     p.connect(dest || master);
     return p;
   }
+  /* 带空间的输出链：音量 → 遮挡低通 → 声像 → 总线。
+     o = { vol, pan, muffle }；muffle 0..1 是「隔着几堵墙」，越大越闷。 */
+  function placed(o) {
+    o = o || {};
+    var g = ctx.createGain();
+    g.gain.value = o.vol === undefined ? 1 : Math.max(0, Math.min(1.5, o.vol));
+    var tail = g;
+    if (o.muffle > 0.02) {
+      var lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
+      lp.frequency.value = 3200 - 2500 * Math.min(1, o.muffle);
+      lp.Q.value = 0.5;
+      tail.connect(lp); tail = lp;
+    }
+    if (ctx.createStereoPanner) {
+      var sp = ctx.createStereoPanner();
+      sp.pan.value = Math.max(-1, Math.min(1, o.pan || 0));
+      tail.connect(sp); tail = sp;
+    }
+    tail.connect(master);
+    return g;
+  }
   // 贴在后颈的呼吸声
   A.breath = function (dur, pan) {
     if (!ctx) return;
@@ -523,26 +544,26 @@
     s.start(t); s.stop(t + dur + 0.1);
   };
   // 木门 / 地板的吱呀声
-  A.creak = function () {
+  A.creak = function (o) {
     if (!ctx) return;
-    var t = now(), out = panned();
-    var o = ctx.createOscillator(); o.type = 'sawtooth';
-    o.frequency.setValueAtTime(190 + Math.random() * 80, t);
-    o.frequency.linearRampToValueAtTime(120 + Math.random() * 60, t + 0.5);
-    o.frequency.linearRampToValueAtTime(240, t + 0.9);
+    var t = now(), out = o ? placed(o) : panned();
+    var o2 = ctx.createOscillator(); o2.type = 'sawtooth';
+    o2.frequency.setValueAtTime(190 + Math.random() * 80, t);
+    o2.frequency.linearRampToValueAtTime(120 + Math.random() * 60, t + 0.5);
+    o2.frequency.linearRampToValueAtTime(240, t + 0.9);
     var f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 6;
     var g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(0.09, t + 0.15);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 1.0);
-    o.connect(f); f.connect(g); g.connect(out);
-    o.start(t); o.stop(t + 1.1);
+    o2.connect(f); f.connect(g); g.connect(out);
+    o2.start(t); o2.stop(t + 1.1);
   };
   // 远处走远的脚步
-  A.farSteps = function (n) {
+  A.farSteps = function (n, o) {
     if (!ctx) return;
     n = n || 5;
-    var t = now(), out = panned();
+    var t = now(), out = o ? placed(o) : panned();
     for (var i = 0; i < n; i++) {
       var t0 = t + i * (0.52 + Math.random() * 0.08), v = 0.22 * (1 - i / (n + 2));
       tone(64, t0, 0.12, 'sine', v, out);
@@ -550,11 +571,51 @@
     }
   };
   // 极轻的一声闷响（方向不定）
-  A.farThud = function () {
+  A.farThud = function (o) {
     if (!ctx) return;
-    var out = panned();
+    var out = o ? placed(o) : panned();
     tone(48, now(), 0.35, 'sine', 0.3, out);
     noiseHit(now(), 0.1, 'lowpass', 180, 0.7, 0.12, out);
+  };
+  // 轮椅滚过地板：低频滚动 + 轴承的周期性咔哒 + 偶尔一声尖响。
+  // 讲解师坐轮椅，所以这声音一出现，玩家就知道「他在附近」，但不知道在哪。
+  A.wheelRoll = function (dur, o) {
+    if (!ctx) return;
+    var t = now(); dur = dur || 3.2;
+    var out = o ? placed(o) : panned();
+    var s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
+    var f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 150; f.Q.value = 0.9;
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.3, t + dur * 0.35);
+    g.gain.linearRampToValueAtTime(0.0001, t + dur);
+    s.connect(f); f.connect(g); g.connect(out);
+    s.start(t); s.stop(t + dur + 0.1);
+    var gap = 0.17 + Math.random() * 0.05;
+    for (var i = 0, at = t + 0.08; at < t + dur - 0.1; i++, at += gap) {
+      noiseHit(at, 0.02, 'bandpass', 2100, 4, 0.05, out);
+      if (i % 7 === 3) tone(1450 + Math.random() * 320, at, 0.09, 'sine', 0.03, out);
+    }
+  };
+  // 卖场广播的「叮—咚」提示音。broken=true 时第二声走调、拖长并带电流——广播在出毛病。
+  A.paChime = function (o) {
+    if (!ctx) return;
+    o = o || {};
+    var t = now(), out = placed(o);
+    var hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 320; hp.Q.value = 0.7;
+    var pk = ctx.createBiquadFilter(); pk.type = 'peaking'; pk.frequency.value = 1900; pk.Q.value = 1.1; pk.gain.value = 7;
+    var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3800; lp.Q.value = 0.8;
+    hp.connect(pk); pk.connect(lp); lp.connect(out);
+    var dl = ctx.createDelay(0.5); dl.delayTime.value = 0.12;      // 喇叭装在空旷的店里：一声短回声
+    var fb = ctx.createGain(); fb.gain.value = 0.22;
+    var wet = ctx.createGain(); wet.gain.value = 0.32;
+    lp.connect(dl); dl.connect(fb); fb.connect(dl); dl.connect(wet); wet.connect(out);
+    tone(659.3, t, 0.5, 'sine', 0.16, hp);
+    if (o.broken) {
+      tone(523.3 * 0.94, t + 0.62, 1.5, 'sawtooth', 0.1, hp);
+      tone(523.3 * 0.47, t + 0.62, 1.5, 'sine', 0.09, hp);
+      noiseHit(t + 0.62, 1.2, 'bandpass', 1800, 1.2, 0.035, hp);
+    } else tone(523.3, t + 0.62, 0.7, 'sine', 0.16, hp);
   };
   // 压迫感低频：随"被注意到"次数升高
   var dread = null;
@@ -803,12 +864,12 @@
     noiseHit(t + 0.07, 0.03, 'bandpass', 1500, 3, 0.2 * (vol || 1), out);
   };
   // 拖行声
-  A.drag = function (dur) {
+  A.drag = function (dur, o) {
     if (!ctx) return;
     var t = now(); dur = dur || 2.4;
     var s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
     var f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 380; f.Q.value = 1.2;
-    var g = ctx.createGain(), out = panned();
+    var g = ctx.createGain(), out = o ? placed(o) : panned();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.linearRampToValueAtTime(0.16, t + dur * 0.4);
     g.gain.linearRampToValueAtTime(0.0001, t + dur);
@@ -906,6 +967,22 @@
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
     o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.26);
     noiseHit(t, 0.18, 'lowpass', 900, 1.2, 0.22, master);
+  };
+  // 空仓扣扳机：一声干巴巴的「咔」，让玩家知道是弹仓空了而不是按键没反应
+  A.dryFire = function () {
+    if (!ctx || muted) return;
+    var t = now();
+    noiseHit(t, 0.025, 'bandpass', 2600, 5, 0.3, master);
+    tone(180, t, 0.03, 'square', 0.07, master);
+    noiseHit(t + 0.05, 0.02, 'bandpass', 1500, 4, 0.14, master);
+  };
+  // 开始装弹：枪身一歪、弹仓盖「咔」的一声
+  A.reloadStart = function () {
+    if (!ctx || muted) return;
+    var t = now();
+    noiseHit(t, 0.04, 'bandpass', 1300, 3, 0.2, master);
+    tone(240, t, 0.05, 'triangle', 0.09, master);
+    noiseHit(t + 0.09, 0.03, 'bandpass', 2100, 4, 0.12, master);
   };
   A.milkSplat = function (pan, volume) {
     if (!ctx || muted) return;
@@ -1008,6 +1085,13 @@
       lead: [392.0, 466.2, 523.3, 587.3, 622.3, 587.3, 523.3, 466.2],
       vol: 0.068, type: 'sawtooth', kick: true
     },
+    /* 拿到 M870 之后：同一段「被追」的旋律换成四拍踩满的推进感——玩家从猎物变成猎手 */
+    armed: {
+      tempoMs: 200,
+      bass: [110.0, 110.0, 146.8, 110.0, 164.8, 146.8, 110.0, 98.0],
+      lead: [440.0, 0, 554.4, 659.3, 0, 587.3, 554.4, 440.0],
+      vol: 0.085, type: 'square', kick: true, drive: true
+    },
     boss: {
       tempoMs: 150,
       bass: [73.4, 73.4, 87.3, 110.0, 73.4, 82.4, 98.0, 116.5],
@@ -1091,7 +1175,7 @@
     if (lFreq > 0 && (bgmState.step % 2 === 0 || bgmState.track !== 'shift')) {
       tone(lFreq, t, pat.tempoMs / 1000 * 0.55, pat.type, pat.vol * 0.65, bus);
     }
-    if (pat.kick && bgmState.step % 2 === 0) {
+    if (pat.kick && (bgmState.step % 2 === 0 || pat.drive)) {
       noiseHit(t, 0.055, 'lowpass', 320, 0.8, pat.vol * 1.25, bus);
     }
     bgmState.step++;
