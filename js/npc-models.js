@@ -200,7 +200,18 @@
         var w = smooth(st.blend), applied = blank(), i, k;
         for (i = 0; i < keys.length; i++) { k = keys[i]; applied[k] = st.prev[k] + (target[k] - st.prev[k]) * w; }
         st.applied = applied;
-        applyFn(applied, s, dt, st.clock, st.poseT);
+        /* 受击：叠在最终姿态上的一记抽动，0.34 秒内自己收掉。
+           叠在 applied 的副本上，免得污染下一次换姿势时的起始姿态。 */
+        var out = applied, hit = clamp(s.hit || 0, 0, 1);
+        if (hit > 0.001) {
+          out = copy(applied);
+          var hk = hit * hit, add = {
+            lean: -0.36 * hk, headX: -0.4 * hk, twist: 0.3 * hk * (s.hitSide || 1),
+            armL: -0.85 * hk, armR: -0.55 * hk, elbowL: -0.9 * hk, elbowR: -0.6 * hk, bodyY: -0.045 * hk
+          };
+          for (var hkey in add) { if (out[hkey] !== undefined) out[hkey] += add[hkey]; }
+        }
+        applyFn(out, s, dt, st.clock, st.poseT);
       }
     };
   }

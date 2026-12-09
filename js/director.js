@@ -51,15 +51,21 @@
       if (a) a.directorOwned = true;
     }
   }
+  /* 按「对话」数而不是按「人」数：一段对话有两个人，按人数算一段就顶满上限，
+     任何一段 NPC 闲聊都会把后面的节目单整段饿死。 */
   function activeConvs(w) {
-    var n = 0;
-    for (var i = 0; i < w.agents.length; i++) if (w.agents[i].conv) n++;
+    var seen = {}, n = 0;
+    for (var i = 0; i < w.agents.length; i++) {
+      var c = w.agents[i].conv;
+      if (c && !seen[c]) { seen[c] = 1; n++; }
+    }
     return n;
   }
-  /* 只看角色对白用的两个声道：广播 / 环境音不算「有人在说话」 */
+  /* 导演自己的台词走 main 声道，NPC 之间的对白走 conv 声道，两条声道本来就各播各的；
+     这里只看 main，否则一段 NPC 闲聊就能让整段节目单超时被跳过。 */
   function voiceBusy() {
     if (!NS.voice) return false;
-    return !!(NS.voice.busy('main') || NS.voice.busy('conv') || NS.voice.queued('main') > 0 || NS.voice.queued('conv') > 0);
+    return !!(NS.voice.busy('main') || NS.voice.queued('main') > 0);
   }
   function voiceReady() {
     if (now() - st.lastVoiceAt < MIN_VOICE_GAP) return false;

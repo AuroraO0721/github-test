@@ -500,6 +500,7 @@
     hit = hit || {};
     var dmg = hit.damage || 0;
     var slm = hit.slime || 0;
+    a.hitAt = time; a.hitSide = (a.hitN = (a.hitN || 0) + 1) % 2 ? 1 : -1;
     if (slm > 0) a.slime = clamp((a.slime || 0) + slm, 0, 1.25);
     if (hit.vx || hit.vz) {
       var scale = a.id === 'clown' ? 0.55 : (a.id === 'thanos' ? 0.3 : 1.0);
@@ -577,7 +578,9 @@
     a.model.animate(dt, {
       pose: pose, speed: a.speed,
       talk: NS.voice && a.def.voice !== false ? NS.voice.mouth(a.id) : 0,
-      alert: a.alert, look: a.look, slime: a.slime || 0, driftTilt: a.driftTilt || 0
+      alert: a.alert, look: a.look, slime: a.slime || 0, driftTilt: a.driftTilt || 0,
+      hit: a.hitAt !== undefined ? clamp(1 - (time - a.hitAt) / 0.34, 0, 1) : 0,
+      hitSide: a.hitSide || 1
     });
   }
   function update(dt) {
@@ -715,6 +718,11 @@
     get: function (id) { return byId[id] || null; }, list: function () { return agents.slice(); },
     posOf: posOf, anyNear: anyNear, atFrontDoor: atFrontDoor, world: world,
     hitAgent: hitAgent, stunNearby: stunNearby,
+    /* 客机自己不做命中结算：房主把命中次数同步过来，这里补一次受击抽动 */
+    flinch: function (id, n) {
+      var a = byId[id]; if (!a || !n || n === a.hitN) return;
+      a.hitN = n; a.hitAt = time; a.hitSide = n % 2 ? 1 : -1;
+    },
     snapshot: snapshot, restore: restore, debug: debug, log: function () { return log.slice(-120); },
     force: function (id, act) { var a = byId[id]; return a ? force(a, act) : false; },
     say: function (id, line, o) { var a = byId[id]; return a ? say(a, line, o) : sayAt(line, posOf(id) ? posOf(id).x : 0, posOf(id) ? posOf(id).z : 0, o); },

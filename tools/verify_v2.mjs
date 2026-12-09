@@ -366,6 +366,124 @@ async function eventually(action, description, timeout = 15000, interval = 100) 
   throw new Error('Timed out: ' + description);
 }
 
+/* 真实键盘走位：先转向再按住 W。WORK 与 ENDGAME 两个场景共用。 */
+function makeWalker(evaluate, key, click) {
+  const pose = () => evaluate('({ x: NS.debug.P.x, z: NS.debug.P.z, yaw: NS.debug.P.yaw })');
+  const difference = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+  const state = () => evaluate(`({ paused: NS.debug.G.paused, over: NS.debug.G.over,
+    locked: document.pointerLockElement === document.querySelector('#c') })`);
+  /* 无头浏览器会随时丢指针锁定，游戏按设计随之暂停；走位前先把它救回来。 */
+  let resumes = 0;
+  async function running() {
+    const s = await state();
+    if (!s.paused && !s.over) return;
+    assert.equal(s.over, false, '走位途中游戏结束了');
+    await click('#resumebtn');
+    resumes++;
+    await delay(150);
+  }
+  async function face(x, z) {
+    await running();
+    const p = await pose();
+    const heading = Math.atan2(p.x - x, p.z - z);
+    const delta = difference(heading, p.yaw);
+    if (Math.abs(delta) < 0.02) return;
+    const code = delta > 0 ? 'ArrowLeft' : 'ArrowRight';
+    await key(code, true);
+    try {
+      await eventually(async () => difference(heading, (await pose()).yaw) * Math.sign(delta) < 0.02, 'turn', 4500, 12);
+    } finally { await key(code, false); }
+  }
+  /* 这一段直线上挡路的是哪扇还没开的门（新翼的门走近会自动开，只有后仓门 / 卫生间门要按 E）。 */
+  async function closedDoorOn(x0, z0, x1, z1) {
+    return evaluate(`(() => {
+      const D = NS.debug, W = D.W, doors = [];
+      const add = (col, open, poi) => { if (col && poi && !open) doors.push({ col: col, x: poi.x, z: poi.z }); };
+      add(W.backDoor && W.backDoor.col, W.backDoor && W.backDoor.open, W.poi && W.poi.backdoor);
+      add(W.wcDoor && W.wcDoor.col, W.wcDoor && W.wcDoor.open, W.poi && W.poi.wcDoor);
+      add(W.rearDoor && W.rearDoor.col, D.G.rearState === 'open', W.poi && W.poi.reardoor);
+      for (const d of doors) {
+        if (NS.nav.blocked(${x0}, ${z0}, ${x1}, ${z1}, 0.32, c => c !== d.col)) return { x: d.x, z: d.z };
+      }
+      return null;
+    })()`);
+  }
+  /* 真人走到门前会先按 E 把门推开；这里只在真的被门挡住、且提示确实写着"开门"时才按。 */
+  async function openDoorOn(x0, z0, x1, z1) {
+    const door = await closedDoorOn(x0, z0, x1, z1);
+    if (!door) return false;
+    await face(door.x, door.z);
+    const label = await evaluate('NS.debug.find("E")');
+    if (!label || !/(开门|推开)/.test(label)) return false;
+    await key('KeyE', true);
+    await key('KeyE', false);
+    await delay(350);
+    return true;
+  }
+  /* 真人被 NPC 挡住会侧一步绕开；这里在真的被贴脸挡住时横移一下再重试。 */
+  async function sidestep() {
+    const blocker = await evaluate(`(() => {
+      const D = NS.debug, w = NS.npc && NS.npc.world ? NS.npc.world() : null;
+      if (!w) return null;
+      const a = w.agents.filter(n => Math.hypot(n.x - D.P.x, n.z - D.P.z) < 1.1)[0];
+      return a ? a.id : null;
+    })()`);
+    if (!blocker) return false;
+    await key('KeyD', true);
+    await delay(380);
+    await key('KeyD', false);
+    return true;
+  }
+  async function go(x, z) {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await running();
+      const start = await pose();
+      const distance = Math.hypot(start.x - x, start.z - z);
+      if (distance < 0.19) return;
+      await face(x, z);
+      if (await openDoorOn(start.x, start.z, x, z)) continue;
+      await key('KeyW', true);
+      try {
+        await eventually(async () => {
+          const p = await pose();
+          return Math.hypot(p.x - x, p.z - z) < 0.15 ||
+            Math.hypot(p.x - start.x, p.z - start.z) >= distance - 0.05;
+        }, `walk to ${x},${z}`, 6500, 12);
+      } catch (error) {
+        if (await openDoorOn(start.x, start.z, x, z)) continue;
+        if (await sidestep()) continue;
+        throw new Error(error.message + ' from ' + JSON.stringify(await pose()) + ' ' + JSON.stringify(await state()), { cause: error });
+      } finally { await key('KeyW', false); }
+    }
+    const p = await pose();
+    assert.ok(Math.hypot(p.x - x, p.z - z) < 0.2, JSON.stringify({ x, z, p }));
+  }
+  /* 沿导航图走：证明目标点真的走得到，而不是靠传送。 */
+  async function walkTo(x, z) {
+    const plan = await evaluate(`(() => {
+      const D = NS.debug;
+      const from = D.nearestNode(D.P.x, D.P.z, true), to = D.nearestNode(${x}, ${z}, true);
+      return from < 0 || to < 0 ? null : { same: from === to, route: D.findPath(from, to).map(i => D.WP[D.WN[i]]) };
+    })()`);
+    assert.ok(plan && (plan.same || plan.route.length), `导航图上找不到去 ${x},${z} 的路线`);
+    try {
+      for (const [px, pz] of plan.route) await go(px, pz);
+      await go(x, z);
+    } catch (error) {
+      const context = await evaluate(`(() => {
+        const D = NS.debug, w = NS.npc && NS.npc.world ? NS.npc.world() : null;
+        const near = w ? w.agents.filter(a => Math.hypot(a.x - D.P.x, a.z - D.P.z) < 2.4)
+          .map(a => ({ id: a.id, x: +a.x.toFixed(2), z: +a.z.toFixed(2), pose: a.pose, act: a.act && a.act.id })) : [];
+        return { p: { x: +D.P.x.toFixed(2), z: +D.P.z.toFixed(2), yaw: +D.P.yaw.toFixed(2) },
+          prompt: D.find('E'), near, hunt: !!D.G.hunt, rear: D.G.rearState,
+          carrying: !!D.G.carrying, hide: !!D.G.hide, resumes: ${resumes} };
+      })()`);
+      throw new Error(error.message + ' | ' + JSON.stringify(context), { cause: error });
+    }
+  }
+  return { pose, difference, face, go, walkTo, running, resumes: () => resumes };
+}
+
 async function connectPage(tab, origin, sockets) {
   const socket = new WebSocket(tab.webSocketDebuggerUrl);
   sockets.push(socket);
@@ -486,6 +604,7 @@ async function verifyBrowser(origin) {
     await verifyOpeningContract(evaluate);
     await verifyTension(evaluate);
     await verifyDimLights(evaluate);
+    await verifyHitReaction(evaluate);
     assert.deepEqual(await evaluate(`[getComputedStyle(document.querySelector('#keys-gun')).display,
       getComputedStyle(document.querySelector('#ammo-hud')).display]`), ['none', 'none'], '没枪的时候不该教开枪');
     if (process.env.NS_VERIFY_IDLE === '1') {
@@ -500,39 +619,7 @@ async function verifyBrowser(origin) {
     }
     if (process.env.NS_VERIFY_WORK === '1') {
       assert.equal(process.env.NS_VERIFY_IDLE, undefined, 'Run idle and active job scenarios separately');
-      const pose = () => evaluate('({ x: NS.debug.P.x, z: NS.debug.P.z, yaw: NS.debug.P.yaw })');
-      const difference = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
-      async function face(x, z) {
-        const p = await pose();
-        const heading = Math.atan2(p.x - x, p.z - z);
-        const delta = difference(heading, p.yaw);
-        if (Math.abs(delta) < 0.02) return;
-        const code = delta > 0 ? 'ArrowLeft' : 'ArrowRight';
-        await key(code, true);
-        try {
-          await eventually(async () => difference(heading, (await pose()).yaw) * Math.sign(delta) < 0.02, 'turn', 4500, 12);
-        } finally { await key(code, false); }
-      }
-      async function go(x, z) {
-        for (let attempt = 0; attempt < 4; attempt++) {
-          const start = await pose();
-          const distance = Math.hypot(start.x - x, start.z - z);
-          if (distance < 0.19) return;
-          await face(x, z);
-          await key('KeyW', true);
-          try {
-            await eventually(async () => {
-              const p = await pose();
-              return Math.hypot(p.x - x, p.z - z) < 0.15 ||
-                Math.hypot(p.x - start.x, p.z - start.z) >= distance - 0.05;
-            }, `walk to ${x},${z}`, 6500, 12);
-          } catch (error) {
-            throw new Error(error.message + ' from ' + JSON.stringify(await pose()), { cause: error });
-          } finally { await key('KeyW', false); }
-        }
-        const p = await pose();
-        assert.ok(Math.hypot(p.x - x, p.z - z) < 0.2, JSON.stringify({ x, z, p }));
-      }
+      const { face, go } = makeWalker(evaluate, key, click);
       const before = await evaluate('NS.market.wallet()');
       await go(-5.5, -5.0);
       await face(-5.5, -6.0);
@@ -608,6 +695,12 @@ async function verifyBrowser(origin) {
       const guest = await connectPage(guestTab, origin, sockets);
       await verifyMultiplayer(evaluate, guest);
     }
+    if (process.env.NS_VERIFY_ENDGAME === '1') {
+      assert.equal(process.env.NS_VERIFY_IDLE, undefined, 'Run the endgame scenario on its own');
+      assert.equal(process.env.NS_VERIFY_DIRECTOR, undefined, 'Run the endgame scenario on its own');
+      assert.equal(process.env.NS_VERIFY_WORK, undefined, 'Run the endgame scenario on its own');
+      await verifyEndgame({ evaluate, key, press, click, command, origin, devtools, sockets, connectPage });
+    }
     assert.equal(await evaluate('document.querySelector("#err").textContent'), '');
     assert.deepEqual(errors, []);
     console.log(`OK  Chromium lobby, first job, ${scene.pointLights} point lights, ${scene.zones} unique zones and connected graph`);
@@ -651,6 +744,40 @@ async function verifyOpeningContract(evaluate) {
   assert.equal(contract.protectedNow, true);
   assert.equal(contract.free, true);
   console.log('OK  opening cast order, two-minute deadlines, coach step order and first-job protection');
+}
+
+/* 受击抽动：模型层叠加（出现 + 自己收掉）、命中记账、客机同步入口三段都要真的接通。 */
+async function verifyHitReaction(evaluate) {
+  const result = await evaluate(`(() => {
+    const a = NS.npc.get('clown') || NS.npc.list().find(n => n.model && !n.model.placeholder);
+    if (!a || !a.model) return { err: '场上没有可以挨打的角色' };
+    const sig = () => { const out = []; a.model.group.traverse(o => { out.push(o.rotation.x); }); return out; };
+    const spread = (p, q) => Math.max.apply(null, p.map((v, i) => Math.abs(v - q[i])));
+    for (let i = 0; i < 24; i++) a.model.animate(0.016, { pose: 'idle', speed: 0, hit: 0, hitSide: 1 });   // 先把姿势过渡走完
+    const before = sig();
+    a.model.animate(0.016, { pose: 'idle', speed: 0, hit: 1, hitSide: 1 });
+    const during = sig();
+    a.model.animate(0.016, { pose: 'idle', speed: 0, hit: 0, hitSide: 1 });
+    const after = sig();
+    const n0 = a.hitN || 0;
+    NS.npc.hitAgent(a, { damage: 0 });
+    const n1 = a.hitN || 0, side1 = a.hitSide, stamped = a.hitAt !== undefined;
+    NS.npc.hitAgent(a, { damage: 0 });
+    const n2 = a.hitN || 0, side2 = a.hitSide;
+    const other = NS.npc.list().find(n => n !== a && n.model);
+    let synced = null;
+    if (other) { NS.npc.flinch(other.id, 7); synced = other.hitN === 7 && other.hitAt !== undefined && other.hitSide === 1; }
+    return { flinch: spread(during, before), settle: spread(after, before), n0, n1, n2, side1, side2, stamped, synced };
+  })()`);
+  assert.equal(result.err, undefined, result.err);
+  assert.ok(result.flinch > 0.25, `受击那一帧的姿态几乎没有变化（${result.flinch}）`);
+  assert.ok(result.settle < 0.08, `抽动没有自己收掉（残留 ${result.settle}）`);
+  assert.equal(result.stamped, true, '命中后没有记下受击时刻');
+  assert.deepEqual([result.n1 - result.n0, result.n2 - result.n0], [1, 2], '命中计数没有累加');
+  assert.equal(result.side1, -result.side2, '左右抽动没有交替');
+  if (result.synced !== null) assert.equal(result.synced, true, '客机同步入口没有补上受击抽动');
+  console.log(`OK  hit reaction: ${result.flinch.toFixed(2)} rad flinch that settles back to ${result.settle.toFixed(3)}, ` +
+    'hit counter and guest sync entry all wired');
 }
 
 /* 压迫层在真实地图上跑一遍：借第二幕的状态推 60 秒，看它是不是真的能找到「看不见但听得见」的位置出声。 */
@@ -809,8 +936,9 @@ async function verifyOpeningRun(evaluate) {
   assert.equal(result.sample.jobFree, true, '带班期间第一份工作被计了时');
   const started = result.log.filter(entry => entry.ev === 'start' && entry.id !== 'director');
   assert.deepEqual(started.map(entry => entry.id), OPENING_CUES, '开场各段没有按节目单演完');
+  assert.deepEqual(result.log.filter(entry => entry.ev === 'skip'), [], '有节目单段落被超时跳过');
   assert.ok(started.every(entry => entry.t < 120), '有角色超过两分钟才登场：' + JSON.stringify(started));
-  for (const id of ['boss_dispatch', 'duck_wage', 'iron_tease', 'strange_tease', 'poodle_unease']) {
+  for (const id of OPENING_CUES) {
     const entry = result.log.find(item => item.id === id && item.ev === 'start');
     const end = result.log.find(item => item.id === id && item.ev === 'done');
     assert.ok(entry && end && end.t - entry.t >= 1.5, `${id} 几乎没演就结束了`);
@@ -928,4 +1056,324 @@ async function verifyMultiplayer(host, guest) {
   assert.equal(await guest.evaluate('document.querySelector("#err").textContent'), '');
   assert.deepEqual(guest.errors, []);
   console.log('OK  real host/guest WebSocket report and challenge, authority rejects invalid range/office/job count/weapon; inventory hunt cleared');
+}
+
+/* 正常流程通关：躲敌取枪 → 三阶段 Boss → 电驴逃亡 → 重开 → 检查点恢复 → 双人倒地救援。
+   走位与交互全部用真实键鼠；只有「站到目标旁边」这一步用传送，每处都注明理由。 */
+async function verifyEndgame(page) {
+  const { evaluate, key, press, click, command, origin, devtools, sockets, connectPage } = page;
+  const { face, go, walkTo, running, resumes } = makeWalker(evaluate, key, click);
+  const teleport = (x, z, yaw, pitch = -0.13) =>
+    evaluate(`Object.assign(NS.debug.P, { x: ${x}, z: ${z}, yaw: ${yaw}, pitch: ${pitch} }); void 0`);
+  const modes = () => evaluate(`(() => {
+    const s = NS.modes.state();
+    return { act: s.act, hp: s.hp, hasGun: s.hasGun, hasKey: s.hasKey, cageOpen: s.cageOpen, doorKicked: s.doorKicked,
+      scooterOn: s.scooterOn, finished: s.finished, bossOn: s.boss.on, bossHp: s.boss.hp, bossMax: s.boss.maxHp,
+      phase: s.boss.phase, shield: s.boss.shield, domain: NS.market.domainOn(), bgm: NS.audio.getBgm() };
+  })()`);
+  const fire = () => command('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, x: 400, y: 300 })
+    .then(() => command('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, x: 400, y: 300 }));
+  /* 走到离目标最近的导航节点，再一点点凑近，直到交互提示真的出现。
+     有些目标本身就摆在实心物体上（围笼里的武器台），从它身上直连不出任何路点，
+     这时跳过路网那一段，像真人一样直接对着目标一步步凑过去。 */
+  async function approach(x, z, prompt) {
+    const node = await evaluate(`(() => {
+      const D = NS.debug, i = D.nearestNode(${x}, ${z}, true);
+      return i < 0 ? null : D.WP[D.WN[i]];
+    })()`);
+    if (node) await walkTo(node[0], node[1]);
+    for (let step = 0; step < 10; step++) {
+      const p = await evaluate('({ x: NS.debug.P.x, z: NS.debug.P.z })');
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d > 0.05) await face(x, z);
+      const label = await evaluate('NS.debug.find("E")');
+      if (label && prompt.test(label)) return label;
+      if (d < 0.7) break;
+      await go(p.x + (x - p.x) / d * 0.5, p.z + (z - p.z) / d * 0.5);
+    }
+    throw new Error('没等到提示 ' + prompt + '（目标 ' + JSON.stringify({ x, z }) + '）');
+  }
+
+  /* ---------- (8) 暂停：统一时钟必须真的停住 ---------- */
+  /* 真实浏览器里按 Esc 会先让浏览器退出指针锁定，游戏在 pointerlockchange 里暂停；
+     无头 CDP 的合成 Esc 不会触发浏览器的锁定退出，所以这里直接退出锁定来走同一条路径。 */
+  assert.equal(await evaluate('document.pointerLockElement === document.querySelector("#c")'), true, '开局后应处于指针锁定');
+  await evaluate('document.exitPointerLock(); void 0');
+  await eventually(() => evaluate('NS.debug.G.paused'), 'releasing pointer lock pauses the game');
+  assert.equal(await evaluate('getComputedStyle(document.querySelector("#pause")).display'), 'flex');
+  const frozen = await evaluate('NS.time.state.realSec');
+  await delay(800);
+  assert.equal(await evaluate('NS.time.state.realSec'), frozen, '暂停时 NS.time 必须停住，不能另起一套时钟');
+  await delay(200);
+  await press('Escape');                                  // 解锁状态下 Esc 直接切换暂停
+  assert.equal(await evaluate('NS.debug.G.paused'), false);
+  await eventually(async () => (await evaluate('NS.time.state.realSec')) > frozen + 0.2, '恢复后时钟继续走');
+  await press('Escape');
+  assert.equal(await evaluate('NS.debug.G.paused'), true);
+  await click('#resumebtn');
+  assert.equal(await evaluate('NS.debug.G.paused'), false);
+  console.log('OK  (8) releasing pointer lock and Escape both pause the unified clock; the resume button restarts it');
+
+  /* ---------- 两件活 + 办公室汇报（沿导航图走到办公桌前按 E） ---------- */
+  await evaluate(`(() => {
+    NS.debug.G.min = 4; NS.market.update(0.05); NS.market.complete('restock_fresh');
+    NS.debug.G.min = 12; NS.market.update(0.05); NS.market.complete('clean_fresh');
+  })()`);
+  assert.equal(await evaluate('NS.market.workDone()'), 2);
+  await walkTo(0.9, -16.35);
+  await face(0.9, -18.6);
+  assert.match(await evaluate('NS.debug.find("E")'), /向老板汇报夜班工作/);
+  await press('KeyE');
+  let m = await modes();
+  assert.deepEqual([m.act, m.bgm], [2, 'chase'], JSON.stringify(m));
+  console.log('OK  (3) walked the nav graph to the office desk and reported; Act 2 starts on the chase track');
+
+  /* ---------- (4a) 被追 → 脱离视线 → 敌人转入搜索 ---------- */
+  assert.equal(await evaluate('NS.debug.startHunt()'), true);
+  /* 王警卫从仓库出发巡逻，不一定马上逛到办公室；用游戏自带的"声东击西"把他引到玩家这里 */
+  await evaluate('NS.debug.lureHunter(NS.debug.P.x, NS.debug.P.z, 60); void 0');
+  await eventually(() => evaluate('NS.debug.G.hunt && NS.debug.G.hunt.state === "chase"'), 'hunter spots the player', 60000);
+  const far = await evaluate('NS.debug.WP.d3');
+  await teleport(far[0], far[1], 0);        // 传送到新翼尽头：只为立刻断开视线，走位本身不是被测对象
+  await eventually(() => evaluate('NS.debug.G.hunt.state === "search"'), 'hunter loses the player and searches', 15000);
+  const hpAfterBreak = (await modes()).hp;
+  await delay(2500);
+  const afterBreak = await evaluate(`(() => {
+    const D = NS.debug, w = NS.npc && NS.npc.world ? NS.npc.world() : null;
+    const near = w ? w.agents.filter(a => Math.hypot(a.x - D.P.x, a.z - D.P.z) < 6)
+      .map(a => ({ id: a.id, d: +Math.hypot(a.x - D.P.x, a.z - D.P.z).toFixed(1), act: a.act && a.act.id })) : [];
+    return { hp: NS.modes.state().hp, state: D.G.hunt.state, sees: D.G.hunt.sees, near: near };
+  })()`);
+  /* 第二幕还有轮椅讲师和小丑在追，掉血不一定来自王警卫；这里只断言"猎杀实体"本身已经脱手 */
+  assert.equal(afterBreak.sees, false, '脱离视线之后它不该再看见玩家');
+  assert.notEqual(afterBreak.state, 'chase', '脱离视线之后不该还在追击');
+  console.log('    (脱手后 2.5 秒：HP ' + hpAfterBreak + ' → ' + afterBreak.hp + '，附近 NPC ' + JSON.stringify(afterBreak.near) + ')');
+  assert.equal(await evaluate('NS.tension.level()'), 0, '猎杀期间压迫层必须熄火');
+  console.log('OK  (4) the hunter gives up the chase and switches to searching once it loses sight');
+
+  /* ---------- (4b) 躲藏：F 键进掩体，敌人没看见就不该被拖出来 ---------- */
+  await evaluate('NS.debug.endHunt(); void 0');
+  assert.equal(await evaluate('NS.debug.startHunt()'), true);
+  await delay(400);
+  const gondola = await evaluate('NS.debug.HIDE_SPOTS.find(h => h.id === "gondola").spot');
+  await teleport(gondola.fx, gondola.fz, gondola.yaw);
+  await delay(200);
+  assert.match(await evaluate('NS.debug.find("F")'), /货架夹层/);
+  await press('KeyF');
+  assert.equal(await evaluate('!!NS.debug.G.hide'), true);
+  assert.equal(await evaluate('NS.debug.G.hunt.sawHide'), false, '刚开猎杀、敌人还在远处时躲进去不该被看见');
+  const hpHidden = (await modes()).hp;
+  await delay(4000);
+  assert.ok((await modes()).hp >= hpHidden, '躲在夹层里不该掉血（设计里躲藏会慢慢回血）');
+  await press('KeyF');
+  assert.equal(await evaluate('!!NS.debug.G.hide'), false);
+  await evaluate('NS.debug.endHunt(); void 0');
+  console.log('OK  (4) F hides in the shelf crawlspace, the hunter has not seen it, and no damage lands while hidden');
+
+  /* ---------- (4c) 撬开后仓围笼 + 抄起 M870 ---------- */
+  /* 第二幕的小丑和轮椅讲师会一路追着咬；后面要验证的是撬锁、夺枪、Boss 与逃亡，
+     所以从这儿起关掉「被抓 / 掉血」，并直接站到围笼旁边（走位已经在前面的步骤里验证过）。 */
+  await evaluate('NS.debug.noCatch(true); NS.debug.healPlayer(100); void 0');
+  const cage = await evaluate('({ x: NS.debug.W.cageDoor.pos.x, z: NS.debug.W.cageDoor.pos.z })');
+  const cageNode = await evaluate(`(() => {
+    const D = NS.debug, i = D.nearestNode(${cage.x}, ${cage.z}, true);
+    return i < 0 ? null : D.WP[D.WN[i]];
+  })()`);
+  assert.ok(cageNode, '导航图上找不到靠近围笼的节点');
+  await teleport(cageNode[0], cageNode[1], 0);
+  await approach(cage.x, cage.z, /撬开后仓围笼铁锁/);
+  await key('KeyE', true);
+  try {
+    await eventually(() => evaluate('NS.modes.state().cageOpen'), 'hold E to pry the cage lock', 12000);
+  } finally { await key('KeyE', false); }
+  const gun = await evaluate('({ x: NS.debug.W.cageGunPos.x, z: NS.debug.W.cageGunPos.z })');
+  await approach(gun.x, gun.z, /抄起 M870/);
+  await press('KeyE');
+  m = await modes();
+  assert.deepEqual([m.act, m.hasGun, m.bgm], [3, true, 'armed'], JSON.stringify(m));
+  assert.equal(await evaluate('NS.tension.level()'), 0, '拿到 M870 之后压迫层必须立刻熄火');
+  assert.deepEqual(await evaluate('[...NS.debug.W.panels.slice(0, 4)].map(p => p.color.r > 0.25)'),
+    [true, true, true, true], '拿到枪之后卖场四盏吊顶灯必须全亮');
+  console.log('OK  (4) held E to pry the cage, pressed E for the M870; Act 3 starts on the armed track with every ceiling light back');
+
+  /* ---------- (5) 收银台当面对质 → 三阶段 Boss ---------- */
+  await teleport(-1, 3, Math.PI / 2);
+  await delay(200);
+  assert.match(await evaluate('NS.debug.find("E")'), /和胖小丑当面对质/);
+  await press('KeyE');
+  m = await modes();
+  assert.deepEqual([m.act, m.bossOn, m.bossMax, m.phase, m.bgm], [4, true, 420, 1, 'boss'], JSON.stringify(m));
+
+  const seen = { phases: new Set(), shield: false, domain: false };
+  let shots = 0, heals = 0;
+  for (let i = 0; i < 80; i++) {
+    await running();                                   // 无头浏览器随时会丢指针锁定并暂停，开枪和换弹前先救回来
+    const s = await evaluate(`(() => {
+      const D = NS.debug, c = NS.npc.get('clown'), st = NS.modes.state(), w = NS.weapons.state();
+      if (!st.boss.on) return { done: true, phase: st.boss.phase, hp: st.boss.hp };
+      if (c) {   // 站到小丑正面 2.4 米处并对准他：瞄准不是被测对象，命中链路是
+        const dx = D.P.x - c.x, dz = D.P.z - c.z, d = Math.hypot(dx, dz) || 1, k = Math.max(0, 2.4 - d) / d;
+        D.P.x = c.x + dx * (1 + k); D.P.z = c.z + dz * (1 + k);
+        D.P.yaw = Math.atan2(D.P.x - c.x, D.P.z - c.z); D.P.pitch = -0.22;
+      }
+      return { done: false, phase: st.boss.phase, hp: st.boss.hp, mag: w.mag, reserve: w.reserve, reloading: w.reloading,
+        playerHp: st.hp, shield: st.boss.shield, domain: NS.market.domainOn() };
+    })()`);
+    seen.phases.add(s.phase);
+    if (s.shield) seen.shield = true;
+    if (s.domain) seen.domain = true;
+    if (s.done) break;
+    if (s.playerHp < 45) { await evaluate('NS.debug.healPlayer(60)'); heals++; }
+    if (s.mag === 0 && !s.reloading) {
+      if (s.reserve > 0) { await press('KeyR'); await delay(500); } else { await evaluate('NS.debug.refillAmmo()'); }
+      continue;
+    }
+    if (s.reloading) { await delay(300); continue; }
+    await delay(90);
+    await fire(); shots++;
+    await delay(760);
+  }
+  m = await modes();
+  assert.deepEqual([...seen.phases].sort(), [1, 2, 3], 'Boss 必须走完三个阶段');
+  assert.ok(seen.shield && seen.domain, 'P2 必须开减伤护盾并展开 67 餐厅领域');
+  assert.deepEqual([m.act, m.bossOn, m.hasKey, m.bgm], [5, false, true, 'escape'], JSON.stringify(m));
+  console.log(`OK  (5) three boss phases with ${shots} real mouse shots (${heals} heals needed); the clown surrenders and hands over the key`);
+
+  /* ---------- (5) 踹开正门 → 跨上小电驴 → 骑完 32 米 ---------- */
+  const door = await evaluate('({ x: NS.debug.W.poi.frontdoor.x, z: NS.debug.W.poi.frontdoor.z })');
+  await teleport(door.x, door.z - 1.6, Math.PI);      // 正门内侧：传送只为站位，踹门是真实按键
+  await face(door.x, door.z);
+  assert.match(await evaluate('NS.debug.find("E")'), /一脚踹开正门/);
+  await press('KeyE');
+  assert.equal((await modes()).doorKicked, true);
+  const home = await evaluate('NS.debug.W.scooter.home');
+  await teleport(home.x, home.z - 2.0, Math.PI);
+  await face(home.x, home.z);
+  assert.match(await evaluate('NS.debug.find("E")'), /跨上小电驴/);
+  await press('KeyE');
+  assert.equal((await modes()).scooterOn, true);
+  await key('KeyW', true);
+  try {
+    await eventually(async () => {
+      await running();
+      return evaluate('NS.modes.state().finished');
+    }, 'ride the scooter to the end', 20000);
+  } finally { await key('KeyW', false); }
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector("#awards")).display !== "none" ||
+    document.querySelector("#awards").classList.contains("show")`), true, '逃脱后必须弹出结算');
+  console.log('OK  (5) kicked the front door, mounted the scooter and rode out; the awards screen came up');
+
+  /* ---------- (8) 重新开始：结算页返回大厅 ---------- */
+  await click('#awards-menu');
+  await eventually(() => evaluate('Boolean(window.NS?.debug && !NS.debug.G.started) && !location.search'), 'back to a clean lobby');
+  assert.equal(await evaluate('NS.modes.isActive()'), false);
+  console.log('OK  (8) the awards menu returns to a clean lobby with no leftover story state');
+
+  /* ---------- (8) 检查点：死亡 → 失败演出 → 回到上一个时段 ---------- */
+  await click('#gobtn');
+  await press('KeyE');
+  await eventually(() => evaluate('NS.modes.isActive()'), 'fresh story run');
+  const cp = JSON.parse(await evaluate('JSON.stringify(NS.debug.G.cp)'));
+  assert.ok(cp && cp.mode && cp.mode.active, '开局必须立刻存一个检查点');
+  await evaluate(`(() => {
+    NS.debug.G.min = 4; NS.market.update(0.05); NS.market.complete('restock_fresh');
+    Object.assign(NS.debug.P, { x: 5.5, z: -4.7, yaw: 1.2, pitch: -0.1 });
+  })()`);
+  assert.equal(await evaluate('NS.market.wallet()'), cp.rocket.snacks + 2, '干完一件活必须多两根辣条');
+  assert.equal(await evaluate('NS.modes.damagePlayer(999, "clown", true); NS.modes.state().hp'), 0, '100 HP 归零才算倒地');
+  await eventually(() => evaluate('NS.failShow.active()'), 'the failure show starts');
+  await delay(5200);                                   // 失败演出的重试在 4.45 秒后才生效
+  await click('.fs-btn');                              // 真实点击「回到上一个时段重试」
+  await eventually(() => evaluate('location.search.includes("cp=1") && Boolean(window.NS?.debug)'), 'reload from the checkpoint', 30000);
+  await click('#gobtn');
+  const restored = await evaluate(`(() => {
+    const D = NS.debug, s = NS.modes.state();
+    return { min: D.G.min, act: s.act, x: D.P.x, z: D.P.z, wallet: NS.market.wallet(), over: D.G.over,
+      active: NS.modes.isActive(), err: document.querySelector('#err').textContent };
+  })()`);
+  assert.equal(restored.err, '');
+  assert.equal(restored.over, false);
+  assert.equal(restored.active, true);
+  assert.equal(restored.act, cp.mode.act);
+  assert.equal(restored.wallet, cp.rocket.snacks, '检查点里的辣条余额必须原样恢复');
+  assert.ok(Math.hypot(restored.x - cp.P.x, restored.z - cp.P.z) < 0.01, '必须回到检查点记录的位置');
+  assert.ok(Math.abs(restored.min - cp.min) < 2, '必须回到检查点记录的时段');
+  console.log('OK  (8) died, confirmed the failure show and came back from the checkpoint with position, wallet and act intact');
+
+  /* ---------- (7) 双人联机：倒地 20 秒救援，两个方向都走一遍 ---------- */
+  await command('Page.navigate', { url: new URL('/', origin).href });
+  await eventually(() => evaluate('Boolean(window.NS?.debug && !NS.debug.G.started)'), 'fresh host lobby');
+  const guestTab = await fetch(devtools + '/json/new?about:blank', { method: 'PUT' }).then(response => response.json());
+  const guest = await connectPage(guestTab, origin, sockets);
+  await verifyDownedRescue({ evaluate, command, click, key, press }, guest);
+}
+
+/* 房主倒地 → 客机按 E 拉起；客机倒地 → 房主按 E 拉起。救援距离、20 秒窗口和 WS 消息都走真实链路。 */
+async function verifyDownedRescue(hostPage, guest) {
+  const host = hostPage.evaluate;
+  await host('NS.net.createRoom(); void 0');
+  await eventually(() => host('NS.net.isActive() && NS.net.isHost()'), 'host room');
+  await guest.evaluate('NS.net.joinRoom(location.host)');
+  await eventually(() => host('NS.net.peerCount() === 1'), 'guest joins');
+  await host(`(() => {
+    NS.debug.rocketHost.startFromNet('story', false);
+    NS.net.startMatch('story');
+  })()`);
+  await eventually(() => guest.evaluate('NS.net.isGuestMatch() && NS.modes.state().act === 1'), 'guest enters the match');
+  /* 后台标签页随时会丢指针锁定并暂停；按键前先把这一侧救回来 */
+  const wake = async page => {
+    await page.command('Page.bringToFront');
+    for (let i = 0; i < 8 && await page.evaluate('NS.debug.G.paused'); i++) {
+      await page.click('#resumebtn');
+      await delay(200);
+    }
+  };
+  /* 站到对方身边：传送只为站位，拉人本身是真实按键。
+     先把对方切到前台跑几帧，让它把自己的位置广播出去；坐标直接读对方页面上的真值，
+     不读这一侧可能还停在旧值的对端记录。 */
+  const standBy = async (mover, other) => {
+    await wake(other);
+    const at = await other.evaluate('({ x: NS.debug.P.x, z: NS.debug.P.z })');
+    await wake(mover);
+    await mover.evaluate(`Object.assign(NS.debug.P, { x: ${at.x + 1.1}, z: ${at.z}, yaw: 0, pitch: -0.13 }); void 0`);
+  };
+  /* 只认网络上报的位置（tx / tz）：对端那个被平滑过的 x / z 是这一侧逐帧插值出来的，
+     而后台标签页拿不到帧。 */
+  const sees = page => page.evaluate(`(() => {
+    const me = NS.debug.P, other = NS.net.players()[1];
+    return !!other && Math.hypot(other.tx - me.x, other.tz - me.z) < 2.6;
+  })()`);
+  /* 真人按 E 拉人；无头浏览器随时会把这一侧切到后台并暂停，按不动就救回来再按 */
+  const rescueBy = async (rescuer, revived, what) => {
+    for (let i = 0; i < 12; i++) {
+      await wake(rescuer);
+      await rescuer.press('KeyE');
+      await delay(300);
+      if (await revived()) return;
+    }
+    throw new Error('没等到' + what);
+  };
+
+  /* 房主倒地：客机按 E 拉起 */
+  await host('NS.debug.damagePlayer(999, "clown", true); void 0');
+  await eventually(() => host('NS.net.isDowned()'), 'host goes down');
+  await eventually(() => guest.evaluate('NS.net.players().some(p => p.downed)'), 'guest sees the downed host');
+  await standBy(guest, hostPage);
+  await eventually(() => guest.evaluate('!!NS.net.nearestDownedPeer()'), 'guest is close enough to rescue');
+  await eventually(() => sees(hostPage), 'host receives the guest standing next to them');
+  await rescueBy(guest, () => host('!NS.net.isDowned()'), '客机把房主拉起来');
+  assert.equal(await host('NS.modes.state().hp'), 35, '被拉起来之后是 35 HP');
+
+  /* 客机倒地：房主按 E 拉起（走 hurt + rescue 两条消息） */
+  const guestId = await host('NS.net.players()[1].id');
+  await host(`NS.net.damagePeer(${JSON.stringify(guestId)}, 999, 0, 0, false); void 0`);
+  await eventually(() => guest.evaluate('NS.net.isDowned()'), 'guest goes down');
+  await standBy(hostPage, guest);
+  await eventually(() => host('!!NS.net.nearestDownedPeer()'), 'host is close enough to rescue');
+  await rescueBy(hostPage, () => guest.evaluate('!NS.net.isDowned()'), '房主把客机拉起来');
+  assert.equal(await guest.evaluate('NS.modes.state().hp'), 35);
+  assert.equal(await host('document.querySelector("#err").textContent'), '');
+  assert.equal(await guest.evaluate('document.querySelector("#err").textContent'), '');
+  assert.deepEqual(guest.errors, []);
+  console.log('OK  (7) both players went down and were revived inside the 2.6 m / 20 s window over the real rescue messages');
 }
