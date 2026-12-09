@@ -14,7 +14,7 @@
         return { light: light, source: null, fade: 1 };
       });
     }
-    var normal = makeSlots(9), emergency = makeSlots(2);
+    var normal = makeSlots(12), emergency = makeSlots(2);
     // 一格留给枪口焰。枪口只亮几帧，不能等普通灯具的重选间隔。
     var burst = makeSlots(1)[0];
     var slots = normal.concat(emergency);

@@ -228,8 +228,9 @@
       setTask('act_cage', '第二幕：躲开暴怒小丑与飘移讲师，冲向后仓铁笼拿武器！', true);
       if (host && host.sub) host.sub(Story.acts[2].tip, false, 5000);
       if (NS.voice) NS.voice.say('clown_chase_1', { prio: 3, force: true });
-      ensureEnemyReady('clown', 0, -4.7);
-      ensureEnemyReady('lecturer', 6.2, 1.4);
+      var tk2 = [];
+      ensureEnemyReady('clown', { taken: tk2 });
+      ensureEnemyReady('lecturer', { taken: tk2 });
       if (host && host.flickerLights) host.flickerLights(5);
     } else if (n === 3) {
       if (NS.audio && NS.audio.bgm) NS.audio.bgm(st.hasGun ? 'armed' : 'chase');
@@ -248,36 +249,32 @@
     syncHud();
   }
 
-  /* 敌人刷新点：房主在卖场就用原来的固定点；不在卖场（仓库 / 新翼 / 后区）就按所在区从 M.spawns 里挑一个
-     离玩家 6m 以上的路点。原先三个点写死在卖场，玩家躲进新翼时怪要横穿半张图。 */
-  function zoneKey(x, z) {
-    if (x < -8.2) return 'wh';
-    if (z < -14.2) return x < -2.7 ? 'lounge' : x < 4.3 ? 'office' : 'dock';
-    if (z < -12.3) return 'hall';
-    if (z < -6.3) return x >= 1.6 && x < 8.6 ? 'cctv' : x >= 8.6 ? 'hall' : 'back';
-    if (x >= 8.4) return z < -1.5 ? 'frozen' : 'fresh';
-    if (z < -5.9) return 'back';
-    return 'store';
-  }
-  function pickSpawn(x, z) {
-    var h = host; if (!h || !h.P) return [x, z];
-    var px = h.P.x, pz = h.P.z;
-    if (zoneKey(px, pz) === 'store') return [x, z];
-    var S = (NS.marketData && NS.marketData.spawns) || {};
-    var cands = (S[zoneKey(px, pz)] || []).concat(S.store || []);
-    var best = null, bs = 1e9;
+  /* 敌人刷新点：区域表与刷新池都读同一份地图数据（NS.marketData.zones / .spawns），这里不写死任何坐标。
+     opts.zone 指定从哪个区域的刷新池里挑（不指定就按玩家此刻所在的区域），
+     opts.taken 是这一批已经占用的点，保证同一批敌人不会叠在一起。 */
+  function pickSpawn(opts) {
+    var M = NS.marketData || {}, S = M.spawns || {};
+    var h = host; if (!h || !h.P) return null;
+    var px = h.P.x, pz = h.P.z, taken = (opts && opts.taken) || [];
+    var zid = (opts && opts.zone) || (M.zoneAt ? (M.zoneAt(px, pz) || {}).id : null);
+    var cands = (S[zid] || []).concat(S.store || []);
+    var best = null, bs = 1e9, far = null, fd = -1;
     cands.forEach(function (c) {
       var d = Math.hypot(c[0] - px, c[1] - pz);
+      if (d > fd) { fd = d; far = c; }
+      for (var i = 0; i < taken.length; i++) if (Math.hypot(c[0] - taken[i][0], c[1] - taken[i][1]) < 3) return;
       var score = d < 6 ? 100 + (6 - d) : Math.abs(d - 11);          // 贴脸的罚分，优先 6~16m
       if (score < bs) { bs = score; best = c; }
     });
-    return best || [x, z];
+    return best || far;
   }
-  function ensureEnemyReady(id, x, z) {
+  function ensureEnemyReady(id, opts) {
     if (!NS.npc) return null;
     var a = NS.npc.get(id);
     if (a) NS.npc.despawn(id);
-    var sp = pickSpawn(x, z);
+    var sp = pickSpawn(opts);
+    if (!sp) return null;
+    if (opts && opts.taken) opts.taken.push(sp);
     a = NS.npc.spawn(id, { x: sp[0], z: sp[1], yaw: 0 });
     if (a) a.modeOwned = true;
     return a;
@@ -301,8 +298,9 @@
     delTask('act_cage');
     setTask('act_boss', '第四幕：击败胖小丑老板！（P1/3）', true);
     if (NS.audio && NS.audio.bgm) NS.audio.bgm('boss');
-    ensureEnemyReady('clown', 0, -2.5);
-    ensureEnemyReady('lecturer', 6.2, 1.4);
+    var tkB = [];
+    ensureEnemyReady('clown', { zone: 'promo', taken: tkB });       // Boss 站在卖场中央促销广场（bossArena）
+    ensureEnemyReady('lecturer', { zone: 'promo', taken: tkB });
     if (NS.voice) NS.voice.say('clown_boss_p1', { prio: 4, force: true });
     if (host && host.sub) host.sub('Boss 战开始！小丑摇来了轮椅讲师！注意走位喷他一脸过期牛奶！', false, 5000);
     syncHud();
@@ -829,9 +827,10 @@
       startBoss(1 + (w / 3 - 1) * 0.45);
     } else {
       if (NS.audio && NS.audio.bgm) NS.audio.bgm('chase');
-      ensureEnemyReady('lecturer', 6.2, 1.4);
-      ensureEnemyReady('poodle', -5.5, -2.0);
-      ensureEnemyReady('clown', 0, -4.7);
+      var tkW = [];
+      ensureEnemyReady('lecturer', { taken: tkW });
+      ensureEnemyReady('poodle', { taken: tkW });
+      ensureEnemyReady('clown', { taken: tkW });
     }
     syncHud();
     host.checkpoint();

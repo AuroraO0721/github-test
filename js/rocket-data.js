@@ -78,60 +78,47 @@
     }
   };
 
-  /* ---------------- 地图：语义区域与活动点（当前为便利店地图） ----------------
-     坐标约定与 world.js 一致：x 向东为正，z 向南（店门方向）为正，单位米。
-     nodes 是 game.js 里路点图（WP）的节点名；Aurora 的地图只要给出同名结构即可。 */
+  /* ---------------- 地图：语义区域与活动点 ----------------
+     全部由 js/market-data.js 派生，这里不写死任何坐标：
+     区域 = 市场区域表（带派生的 nodes），捣乱点 = 可交互商品表，避险点 = 躲藏位表。 */
+  var MD = NS.marketData;
+  var KIND = { carton: 'carton', bottle: 'bottle', can: 'can', produce: 'carton' };   // 生鲜货筐碎了是闷响
   var MAP = {
-    version: 1,
-    source: '便利店地图（world.js，基线 8b04f1d）',
-    zones: [
-      { id: 'cashier',  name: '收银台',   rects: [[-7.7, 0.6, -1.5, 5.6]],            nodes: ['reg', 'stf', 'f0', 'f1'] },
-      { id: 'drinks',   name: '饮料区',   rects: [[5.6, 1.6, 7.7, 5.6]],              nodes: ['a2s', 'f4'] },
-      { id: 'dairy',    name: '冷柜',     rects: [[-0.1, -6.0, 8.0, -4.9]],           nodes: ['sN1', 'sN2', 'a1n', 'a2n'] },
-      { id: 'snacks',   name: '货架中间', rects: [[-1.2, -4.7, 5.6, 1.6]],            nodes: ['a0n', 'a0s', 'a1n', 'a1s', 'sN0', 'sN1'] },
-      { id: 'daily',    name: '靠墙货架', rects: [[5.6, -4.7, 7.7, 1.6]],             nodes: ['a2n', 'a2s', 'sN2'] },
-      { id: 'receiving', name: '收货间',  rects: [[-7.7, -11.7, -1.9, -6.2]],         nodes: ['v1', 'v2', 'v3', 'v4', 'vl'] },
-      { id: 'corridor', name: '员工通道', rects: [[-11.0, -9.0, -7.7, -6.2]],         nodes: ['v5', 'h0', 'h1'] },
-      { id: 'wc',       name: '卫生间',   rects: [[-1.9, -11.7, 1.9, -7.4]],          nodes: ['w1', 'w2', 'w3'] },
-      { id: 'warehouse', name: '后仓',    rects: [[-23.7, -25.7, -8.5, -6.5]],        nodes: ['e0', 'e1', 'e2', 'e3', 'e4', 'm1', 'm2', 'm3', 'x1', 'x2', 'x3', 'd1', 'd2', 'd3'] }
-    ],
+    version: 5,
+    source: '67超市地图（js/market-data.js）',
+    zones: (MD.zones || []).map(function (z) { return { id: z.id, name: z.name, rects: z.rects, nodes: z.nodes || [], dept: z.dept }; }),
     spots: {
-      /* 首遇：零食货架中间的缺口，音箱在地上 */
-      dance: { x: 0.0, z: -2.0, yaw: 0.35, zone: 'snacks', speaker: { x: 0.52, y: 0.0, z: -2.62, yaw: -0.5 } },
+      /* 首遇：饮料区货架中间，音箱摆在地上 */
+      dance: {
+        x: MD.spots.rocketDance[0], z: MD.spots.rocketDance[1], yaw: 0.35, zone: 'drinks',
+        speaker: { x: MD.spots.rocketDance[0] + 0.52, y: 0.0, z: MD.spots.rocketDance[1] - 0.62, yaw: -0.5 }
+      },
       /* 避险点：怪物靠近时它往这些地方躲 */
-      safe: [
-        { node: 'reg',   name: '收银台下' },
-        { node: 'vl',    name: '收货间角落' },
-        { node: 'w3',    name: '卫生间隔间' },
-        { node: 'rackW', name: '仓库货架底' }
-      ],
+      safe: ['whRack', 'wcStall', 'dockPallet', 'counter'].map(function (id) {
+        var h = MD.hideSpots.filter(function (s) { return s.id === id; })[0];
+        return { node: h.node, name: MD.zone(h.zone).name + '角落' };
+      }),
       /* 告老师出口：怪物跑出去"告老师"的地方 */
       exits: [
-        { node: 'm2', name: '后仓深处' },
-        { node: 'e4', name: '后仓东侧' },
-        { node: 'd2', name: '卸货月台' },
-        { node: 'h1', name: '员工通道' }
+        { node: 'wh8', name: '后仓深处' },
+        { node: 'dk2', name: '卸货月台' },
+        { node: 'cc3', name: '监控室角落' },
+        { node: 'h_10', name: '员工通道' }
       ],
       /* 找不到原路时的返回点 */
-      returns: [{ node: 'sDoor' }, { node: 'v1' }, { node: 'e0' }, { node: 'a0n' }],
-      /* 可捣乱的商品点：kind 决定碎裂表现与声音强度 */
-      mischief: [
-        { id: 'can_a',    kind: 'can',    zone: 'snacks',    stand: [-0.62, -1.2],  yaw: -1.5708, item: [-1.03, 0.725, -1.2],  floor: [-0.55, -1.15] },
-        { id: 'glass_b',  kind: 'glass',  zone: 'snacks',    stand: [2.42, -0.6],   yaw: 1.5708,  item: [1.97, 0.725, -0.6],   floor: [2.45, -0.55] },
-        { id: 'carton_c', kind: 'carton', zone: 'snacks',    stand: [3.52, -3.0],   yaw: 1.5708,  item: [4.03, 0.725, -3.0],   floor: [3.6, -2.95] },
-        { id: 'bottle_w', kind: 'bottle', zone: 'daily',     stand: [6.95, -2.2],   yaw: 1.5708,  item: [7.42, 0.735, -2.2],   floor: [6.9, -2.15] },
-        { id: 'can_vend', kind: 'can',    zone: 'drinks',    stand: [6.9, 3.7],     yaw: 1.5708,  item: [7.22, 0.32, 3.7],     floor: [6.85, 3.75], hidden: true },
-        { id: 'can_recv', kind: 'can',    zone: 'receiving', stand: [-6.5, -9.6],   yaw: -1.5708, item: [-7.02, 1.12, -10.0],  floor: [-6.45, -9.9] },
-        { id: 'glass_wh', kind: 'glass',  zone: 'warehouse', stand: [-15.4, -11.8], yaw: 3.1416,  item: [-15.4, 0.62, -12.15],  floor: [-15.4, -11.55] }
-      ]
+      returns: [{ node: 'en0' }, { node: 'hd_whw' }, { node: 's6_0' }, { node: 'h_4' }],
+      /* 可捣乱的商品点：直接用市场商品表，kind 决定碎裂表现与声音强度 */
+      mischief: (MD.shelves || []).map(function (s) {
+        return { id: s.id, kind: KIND[s.kind] || 'carton', zone: s.zone, stand: s.stand, yaw: s.yaw, item: s.item, floor: s.floor };
+      })
     },
     /* 棍母辣条的固定放置点（少量）+ 工作奖励见 CFG.snack.taskRewards */
     snacks: [
-      { id: 's_dance', x: 0.62,  y: 0.02, z: -2.32, zone: 'snacks',    hint: '首遇的音箱旁边' },
-      { id: 's_front', x: 5.7,   y: 0.02, z: 4.3,   zone: 'drinks',    hint: '售货机脚下' },
-      { id: 's_recv',  x: -4.4,  y: 0.02, z: -9.6,  zone: 'receiving', hint: '收货间储物柜前' },
-      { id: 's_wc',    x: 0.35,  y: 0.02, z: -9.3,  zone: 'wc',        hint: '卫生间洗手台边' },
-      { id: 's_wh',    x: -18.6, y: 0.02, z: -18.6, zone: 'warehouse', hint: '后仓深处' }
+      { id: 's_dance',   x: MD.spots.rocketDance[0] + 0.62, y: 0.02, z: MD.spots.rocketDance[1] - 0.32, zone: 'drinks',    hint: '首遇的音箱旁边' },
+      { id: 's_cashier', x: MD.spots.cashier[0] + 1.1,      y: 0.02, z: MD.spots.cashier[1] - 0.5,      zone: 'cashier',   hint: '收银台脚下' },
+      { id: 's_dining',  x: MD.poi.scooter[0] - 9.0,        y: 0.02, z: MD.poi.scooter[2] - 4.6,        zone: 'dining',    hint: '67餐厅的桌子底下' },
+      { id: 's_wc',      x: MD.poi.wcSink[0] + 0.5,         y: 0.02, z: MD.poi.wcSink[2] + 0.4,         zone: 'restroom',  hint: '卫生间洗手台边' },
+      { id: 's_wh',      x: MD.poi.stock[0] - 3.9,          y: 0.02, z: MD.poi.stock[2] - 2.4,          zone: 'warehouse', hint: '后仓深处' }
     ]
   };
 
@@ -184,9 +171,6 @@
     m_tattle:      { who: 'monster', text: '我要去告老师！', emo: 'angry', prio: 3, dur: 2.0 },
     m_return:      { who: 'monster', text: '老师不在……我回来了。', emo: 'sad', prio: 3, dur: 2.6 }
   };
-  /* 67 超市新翼的区域接进来（js/market-data.js）：浣熊的情报、避险与混响都能认得新区域 */
-  var MD = NS.marketData;
-  if (MD && MD.zones) MD.zones.forEach(function (z) { MAP.zones.push(z); });
 
   /* 区域名短音频：情报句由「区域名 + 句子主体」两段拼成，字幕显示整句 */
   MAP.zones.forEach(function (z) {

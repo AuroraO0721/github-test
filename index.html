@@ -613,12 +613,14 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
 <script src="js/world/lighting.js"></script>
 <script src="js/world/navigation.js"></script>
 <script src="js/world/zone-batch.js"></script>
+<!-- 67超市：语义地图数据（区域 / 墙 / 门 / 货架 / 路点 / 交互点 / 灯光）是一切几何体与玩法的唯一来源，
+     所以必须排在 world.js 前面 -->
+<script src="js/market-data.js"></script>
 <script src="js/world.js"></script>
 <script src="js/player-skins.js"></script>
 <script src="js/weapons.js"></script>
 <script src="js/entities.js"></script>
-<!-- 67超市：地图数据 → 语音注册表 → 角色模型 → 语音引擎 → NPC 框架 → 新翼几何体 → 失败演出 → 经营/模式/联机 → 主循环 -->
-<script src="js/market-data.js"></script>
+<!-- 语音注册表 → 角色模型 → 语音引擎 → NPC 框架 → 失败演出 → 经营/模式/联机 → 主循环 -->
 <script src="js/voice-data.js"></script>
 <script src="js/rocket-data.js"></script>
 <script src="js/rocket-model.js"></script>
@@ -627,7 +629,6 @@ body.desktop-app .btn.desktop-only{display:inline-flex!important;align-items:cen
 <script src="js/rocket-audio.js"></script>
 <script src="js/npc-core.js"></script>
 <script src="js/npc-data.js"></script>
-<script src="js/market-world.js"></script>
 <script src="js/failshow.js"></script>
 <script src="js/market.js"></script>
 <script src="js/modes.js"></script>

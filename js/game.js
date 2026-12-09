@@ -8,7 +8,6 @@
   S.hint = Object.assign({ blocked: '大门暂时锁死了！', noPower: '没电了！', exposed: '被盯上了！', hunt: '小心追兵！' }, S.hint || {});
   S.inventory = S.inventory || { warning: '收银台待命' };
   S.gates = S.gates || ['','',''];
-  S.ending = S.ending || { A:{label:'',title:'',body:[],scenes:[]}, B:{label:'',title:'',body:[],scenes:[]}, C:{label:'',title:'',body:[],scenes:[]}, D:{label:'',title:'',body:[],scenes:[]} };
   S.notes = S.notes || ['', '', ''];
   S.slip = S.slip || '';
   S.unknown = S.unknown || { front:[], customer:[], sink:[], rear:[], cctv:[], page:[], door:[], leave:[], count:[], watch:{} };
@@ -57,13 +56,13 @@
     camera.aspect = w / h; camera.updateProjectionMatrix();
   }
   var W = NS.buildWorld(scene, renderer), L = W.lights;
-  /* 67超市新翼（js/market-data.js）：可行走矩形、路点、门。门的碰撞体在这里并入 W.colliders。 */
-  var MKT = NS.marketData || { walk: [], nodes: {}, edges: [], zones: [] };
+  /* 超市地图（js/market-data.js）：可行走矩形、区域、路点、门、躲藏点全部出自同一份语义数据。
+     门的碰撞体在这里并入 W.colliders（按引用比较，之后绝不能克隆或替换）。 */
+  var MKT = NS.marketData;
   var MKT_WALK = MKT.walk || [], MKT_DOORS = W.marketDoors || [], MKT_DOOR_COLS = MKT_DOORS.map(function (d) { return d.col; });
   MKT_DOORS.forEach(function (d) { if (W.colliders.indexOf(d.col) < 0) W.colliders.push(d.col); });
-  var nav = NS.nav = NS.createNavigation((MKT.walkBase || [
-    [-7.7, -11.7, 7.7, 8.4], [-23.7, -25.7, -8.5, -6.5], [-8.5, -8.5, -7.7, -6.5]
-  ]).concat(MKT_WALK), NS.rocketData.MAP.zones, W.colliders);       // 走得到哪由 market-data.js 说了算
+  var nav = NS.nav = NS.createNavigation((MKT.walkBase || []).concat(MKT_WALK), MKT.zones, W.colliders);
+  var FOG_BASE = scene.fog ? scene.fog.density : 0.034;      // 雾的基准浓度由世界搭建决定，猎杀 / 压迫只是按比例加浓
   camera.add(L.flash); camera.add(L.flash.target);
   // 记下每盏灯的原始颜色（恶意度升高时要往上面染红 / 染冷）
   Object.keys(L).forEach(function (k) {
@@ -71,53 +70,40 @@
     (Array.isArray(v) ? v : [v]).forEach(function (pl) { if (pl && pl.color && !pl.userData.col) pl.userData.col = pl.color.clone(); });
   });
 
-  var carried = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.3, 0.4), NS.lam({ color: 0xb58d5c }));
-  carried.position.set(0.32, -0.42, -0.66); carried.visible = false; camera.add(carried);
-  // 拖把：立在身前的地上，拖地时来回推
-  var mop = new THREE.Group();
-  var mopStick = new THREE.Mesh(new THREE.BoxGeometry(0.035, 1.3, 0.035), NS.lam({ color: 0x8a6a3c }));
-  mopStick.position.y = 0.65; mop.add(mopStick);
-  var mopHead = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.06, 0.14), NS.lam({ color: 0xc9c9c2 }));
-  mopHead.position.y = 0.05; mop.add(mopHead);
-  var mopCloth = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.03, 0.2), NS.lam({ color: 0x6f7f86 }));
-  mopCloth.position.y = 0.015; mop.add(mopCloth);
-  mop.rotation.order = 'YXZ';
-  mop.visible = false; scene.add(mop);
-
   /* ================= 状态 ================= */
   var time = NS.time;
   var EYE = 1.66, CROUCH_EYE = 1.02, RAD = 0.32, INV_SECONDS = 9;
   var G = {
     started: false, paused: false, over: false, t: 0, min: 0, si: 0,
     notice: 0, violations: [], routineDone: 0, sales: 0,
-    carrying: false, flashOn: false, blackout: false, blackoutPending: false,
+    flashOn: false, blackout: false, blackoutPending: false,
     cctvOpen: false, cctvRed: false, cctvChannel: 0, cctvView: 0, cctvShadow: false,
     phoneOpen: false, rulesOpen: false, receiptOpen: false,
     rearState: 'open', invProg: 0, invLocked: 0, invPulse: 0, invHunt: false,
-    cust: null, rain: null, it: null, outside: null, spill: null,
+    cust: null, rain: null, it: null, outside: null,
     shake: 0, wander: null, wanderNext: 100, eyesNext: 100, ambT: 12, flickNext: 22,
     notesRead: 0, noteSeen: [false, false, false], noteOpen: false, viaRear: false, keyPlaced: false,
     lightsOff: false, restLight: true, doorOpen: false, waterOn: false, waterT: 0, waterNode: null,
     microState: 0, microT: 0, odenOn: false, canOut: false, rummageT: 0,
     stallLocked: false, stallUnlock: 0, mirrorLook: 0, dripT: 6,
-    hasMop: false, cctvLate: false, typingUntil: 0,
+    cctvLate: false, typingUntil: 0,
     /* 恶意度（0~100）：不显示任何数字，只让环境替它说话 */
     dread: 0, dreadStage: 0, dim: null, darkT: 0, omenT: 8, omenCD: {}, compT: 12, compStop: false, whisT: 6, clockGlitchT: 0, clockGlitchS: '', clockT: 8, breathT: 8, audioT: 0,
     cold: false, stuckT: 0, gate: 0, gateNag: false, clockFlick: 0, clockGlitch: false,
     /* 猎杀 / 躲藏 / 体力 */
     hunt: null, hide: null, crouch: false, crouchToggle: false, breath: 1, breathSpent: false,
-    stam: 1, exhausted: false, running: false, swing: 0,
+    stam: 1, exhausted: false, running: false,
     cp: null, cpNext: 60, keysFaded: false,
     /* 第四面墙 */
     fakeT: 45, fakeDone: 0, fifthSeen: false,
-    whDead: {}, countStarted: false, mopPrint: false,
+    whDead: {}, countStarted: false,
     flags: {}
   };
   Object.defineProperties(G, {
     t: { enumerable: true, get: function () { return time.state.realSec; }, set: function (value) { time.state.realSec = value; } },
     min: { enumerable: true, get: function () { return time.state.shiftMin; }, set: function (value) { time.state.shiftMin = value; } }
   });
-  var P = { x: -4.0, y: EYE, z: 1.9, yaw: Math.PI, pitch: 0, step: 0 };
+  var P = { x: MKT.player.spawn[0], y: EYE, z: MKT.player.spawn[1], yaw: MKT.player.yaw, pitch: 0, step: 0 };
   var initialState = JSON.stringify(G);
   var keys = {}, dragging = false, hadLock = false;
   var INT = [], tasks = [], msgs = [];
@@ -418,11 +404,7 @@
     return nav.blocked(x, z, x, z, RAD, skipPlayerObstacle);
   }
   function skipPlayerObstacle(c) {
-    if (c === W.backDoor.openCol) return !W.backDoor.open;
-    if (c === W.backDoor.col) return W.backDoor.open || overlapsPlayer(c);
-    if (c === W.rearDoor.col) return G.rearState !== 'locked';          // 后门：敞开时不挡
-    if (c === W.rearDoor.openCol) return G.rearState === 'locked';      // 敞开的门扇只在门开着时存在
-    if (c === W.wcDoor.col) return W.wcDoor.open || overlapsPlayer(c);
+    if (c === W.rearDoor.col) return G.rearState !== 'locked';          // 后仓铁门：敞开时不挡
     if (c === W.stallDoor.col) return W.stallDoor.open || overlapsPlayer(c);
     if (c === W.frontDoor.col) return W.frontDoor.open || W.frontDoor.a > 0.45 || overlapsPlayer(c);
     if (W.cageDoor && c === W.cageDoor.col) return W.cageDoor.open;
@@ -494,30 +476,6 @@
       line3: percent + '%', line4: '已保存 ' + Math.round(G.invLocked * 100 / INV_SECONDS) + '%', warn: true });
   }
 
-  var shiftKey = new THREE.Group();
-  var keyMetal = NS.lam({ color: 0xb4a680, specular: 0x77736c, shininess: 42 });
-  var keyRing = new THREE.Mesh(new THREE.TorusGeometry(0.021, 0.0035, 6, 16), keyMetal);
-  var keyBlade = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.016, 0.004), keyMetal);
-  var keyTag = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.026, 0.005), NS.lam({ color: 0xcfb25c }));
-  keyBlade.position.set(0.044, 0.005, 0); keyTag.position.set(-0.024, -0.021, 0); keyTag.rotation.z = -0.5;
-  shiftKey.add(keyRing, keyBlade, keyTag);
-  shiftKey.position.set(-3.74, 1.096, 2.83); shiftKey.rotation.set(-Math.PI / 2, 0, -0.34);
-  shiftKey.visible = false; scene.add(shiftKey);
-
-  var frontWatcher = makeShadowHuman(2.2);
-  frontWatcher.group.position.set(0.85, 0, 6.8);
-  frontWatcher.group.rotation.y = Math.PI;
-  frontWatcher.group.visible = false; scene.add(frontWatcher.group);
-
-  function returnShiftKey() {
-    G.keyPlaced = true; shiftKey.visible = true; frontWatcher.group.visible = true;
-    doneTask('keyReturn');
-    setTaskText('leave', '从后门离开');
-    A.click(); A.knock();
-    drawRegIdle();
-    phone('小丑', S.boss.frontBait);
-  }
-
   var registerInt = addInt({
     pos: W.poi.register, range: 2.3, angle: 0.6,
     enabled: function () { return true; },
@@ -525,7 +483,6 @@
       if (!registerPowered()) return '<b>E</b> 收银机（没电）';
       if (G.cust && G.cust.stage === 'pay') return '<b>E</b> 扫码收款';
       if (pending('inv')) return '<b>E</b> 按住 盘点收银机';
-      if (pending('keyReturn')) return '<b>E</b> 把钥匙留在收银台';
       return '<b>E</b> 收银机';
     },
      hold: function () { return (pending('inv') && registerPowered()) ? INV_SECONDS : 0; },
@@ -543,7 +500,6 @@
     act: function () {
       if (!registerPowered()) sub(S.hint.noPower);
       else if (G.cust && G.cust.stage === 'pay') payCustomer();
-      else if (pending('keyReturn')) returnShiftKey();
       else A.click();
     }
   });
@@ -589,6 +545,7 @@
     label: function () { return W.backDoor.open ? '<b>E</b> 关门' : '<b>E</b> 开门'; },
     act: function () {
       W.backDoor.open = !W.backDoor.open;
+      W.backDoor.manual = W.backDoor.open;        // 玩家亲手开的门不会自己关上
       A.door();
     }
   });
@@ -604,42 +561,8 @@
       openRear();
     }
   });
-  addInt({
-    pos: W.poi.stock, range: 2.5, angle: 0.7,
-    enabled: function () { return !G.carrying; },
-    label: function () { return '<b>E</b> 搬一箱泡面'; },
-    act: function () { G.carrying = true; carried.visible = true; A.thud(); }
-  });
-  addInt({
-    pos: W.poi.restock, range: 2.5, angle: 0.75,
-    enabled: function () { return G.carrying; },
-    label: function () { return '<b>E</b> 按住 上货'; },
-    hold: function () { return 2.2; },
-    done: function () {
-      G.carrying = false; carried.visible = false; fillGap(); A.thud();
-      doneTask('restock');
-    }
-  });
-  var spillInt = addInt({
-    pos: W.poi.spill, range: 2.6, angle: 0.8,
-    enabled: function () { return !!G.spill; },
-    label: function () { return G.hasMop ? '<b>E</b> 按住 拖地（左右晃鼠标擦得更快）' : '<b>E</b> 拖地（先去后仓拿拖把）'; },
-    hold: function () { return G.hasMop ? 3 : 0; },
-    done: function () {
-      scene.remove(G.spill); G.spill = null; doneTask('spill'); calm(6);
-      G.hasMop = false; mop.visible = false; G.mopPrint = false;
-    },
-    act: function () { if (!G.hasMop) sub(S.hint.getMop); }
-  });
-  // 拖把桶
-  addInt({
-    pos: W.poi.mop, range: 2.4, angle: 0.7,
-    enabled: function () { return !G.carrying; },
-    label: function () { return G.hasMop ? '<b>E</b> 把拖把放回去' : '<b>E</b> 拿起拖把'; },
-    act: function () {
-      G.hasMop = !G.hasMop; mop.visible = G.hasMop; A.thump();
-    }
-  });
+  /* 搬货 / 上货 / 拖地全部由 js/market.js 的任务系统负责：那里按任务表注册交互，
+     这里不再重复挂一套，否则后仓货架上会同时冒出「搬一箱泡面」和真正的任务提示。 */
   addInt({
     pos: W.poi.receipt, range: 2.3, angle: 0.6,
     enabled: function () { return W.receipt.visible; },
@@ -661,7 +584,6 @@
     label: function () {
       var ms = NS.modes && NS.modes.state ? NS.modes.state() : null;
       if (ms && ms.hasKey && !ms.doorKicked) return '<b>E</b> 一脚踹开正门！（钥匙在手）';
-      if (pending('leave')) return '<b>E</b> 从正门出去交班';
       if (G.hunt) return '<b>E</b> 店门（推不动）';
       return G.doorOpen ? '<b>E</b> 把店门关上' : '<b>E</b> 推开店门';
     },
@@ -672,7 +594,6 @@
         if (NS.net) NS.net.sendInteract('door');
         return;
       }
-      if (pending('leave')) { leave(false); return; }
       if (G.hunt) { A.thud(); sub(S.hint.blocked); return; }
       G.doorOpen = !G.doorOpen; A.slide();
       if (G.doorOpen) A.chime();
@@ -853,62 +774,56 @@
     }
   });
   // 储物柜：E 开关柜门；F 钻进去躲起来（猎杀时的保命手段）
-  W.lockers.forEach(function (lk, i) {
+  W.lockers.forEach(function (lk) {
     addInt({
-      pos: new THREE.Vector3(-2.45, 1.0, i ? -11.44 : -10.86), range: 2.3, angle: 0.6,
+      pos: lk.pos, range: 2.3, angle: 0.6,
       enabled: function () { return !G.hide; },
       label: function () { return lk.open ? '<b>E</b> 关上柜门' : '<b>E</b> 打开储物柜'; },
       act: function () {
         lk.open = !lk.open; A.thump();
-        if (lk.open) {
-          peekMsg('lk');
-        }
+        if (lk.open) peekMsg('lk');
       }
     });
   });
-  /* ================= 躲藏位：统一注册表（卖场 3 / 收货间 2 / 卫生间 1 / 仓库 2 / 新翼 4，共 12 处） =================
-     原先只有收银台 + 仓库货架能用；新翼的 M.hideSpots 写了数据却从没接上（纯死数据）。 */
-  var HIDE_SPOTS = [];
-  function regHide(o) { o.i = HIDE_SPOTS.length; HIDE_SPOTS.push(o); return o; }
+  /* ================= 躲藏位：全部读 market-data.js 的 M.hideSpots（13 处） =================
+     x/z = 藏身时镜头位置，fx/fz = 走出来站的位置，y = 镜头高度，yaw = 朝出口方向。 */
+  var HIDE_CLS = { locker: 'locker', stall: 'stall', counter: 'counter', freezer: 'fridge' };
+  var HIDE_LABEL = {
+    counter: '钻进收银台下', gondolaA: '钻进货架夹层', gondolaB: '钻进货架夹层', coolerGap: '躲进冷柜夹缝',
+    produceBin: '躲进生鲜货筐', freezer: '躲进冷冻区', promoTower: '躲在促销堆头后面', diningBooth: '钻到餐桌底下',
+    serviceDesk: '钻进服务台下', loungeLocker: '躲进储物柜', whRack: '藏进货架底层', dockPallet: '躲在托盘后面',
+    wcStall: '躲进卫生间隔间'
+  };
+  var HIDE_SPOTS = (MKT.hideSpots || []).map(function (sp, i) {
+    var h = {
+      i: i, id: sp.id, kind: sp.kind, cls: HIDE_CLS[sp.kind] || 'rack', label: HIDE_LABEL[sp.id] || '躲起来', locker: -1,
+      spot: { x: sp.x, y: sp.y, z: sp.z, fx: sp.fx, fz: sp.fz, yaw: sp.yaw, node: sp.node }
+    };
+    if (sp.kind === 'locker') {                      // 躲进去之后要把柜门一起藏起来
+      var best = Infinity;
+      W.lockers.forEach(function (lk, k) {
+        var d = Math.hypot(lk.pos.x - sp.fx, lk.pos.z - sp.fz);
+        if (d < best) { best = d; h.locker = k; }
+      });
+    }
+    return h;
+  });
   function nearSpot(sp) { return Math.hypot(P.x - sp.fx, P.z - sp.fz) <= 0.9 && clearWalk(P.x, P.z, sp.fx, sp.fz, 0.06); }
-  function hideSpot(i) {
-    var h = HIDE_SPOTS[i]; if (!h) return;
-    if (h.kind === 'locker') hideIn('locker', h.idx);
-    else if (h.kind === 'stall') hideIn('stall');
-    else if (h.kind === 'spot') hideIn('spot', h.i);          // 新翼 4 处：按注册表下标取，别按 kind（4 处 kind 相同）
-    else hideIn(h.kind, h.idx);
-  }
-  regHide({ id: 'counter', kind: 'counter', idx: 0, cls: 'counter', node: 'reg', label: '钻进收银台下',
-    near: function () { return P.x >= -5.2 && P.x <= -3.5 && P.z >= 1.85 && P.z <= 2.6; } });
-  W.hideSpots.racks.forEach(function (sp, k) {
-    regHide({ id: 'rack' + k, kind: 'rack', idx: k, cls: 'rack', node: sp.node, label: '藏进货架底层', near: function () { return nearSpot(sp); } });
-  });
-  [0, 1].forEach(function (k) {
-    regHide({ id: 'locker' + k, kind: 'locker', idx: k, cls: 'locker', node: 'vl', label: '躲进储物柜',
-      near: function () { return Math.hypot(P.x + 2.45, P.z + (k ? 11.44 : 10.86)) <= 1.3; } });
-  });
-  regHide({ id: 'stall', kind: 'stall', idx: 0, cls: 'stall', node: 'w3', label: '躲进卫生间隔间',
-    near: function () { return P.x > 0.3 && P.z < -10.5; } });
-  regHide({ id: 'fridge', kind: 'fridge', idx: 0, cls: 'fridge', node: 'sN1', label: '躲进冷柜',
-    spot: { x: 3.35, y: 1.05, z: -5.45, fx: 3.35, fz: -4.75, yaw: Math.PI, node: 'sN1' },     // 镜头夹在两层搁板之间、玻璃门后面：不挡货
-    near: function () { return Math.hypot(P.x - 3.35, P.z + 4.9) <= 0.95; } });
-  regHide({ id: 'gondola', kind: 'gondola', idx: 0, cls: 'rack', node: 'a0n', label: '钻进货架夹层',
-    spot: { x: 1.5, y: 0.9, z: -2.0, fx: 0.55, fz: -2.0, yaw: Math.PI / 2, node: 'a0n' },
-    near: function () { return nearSpot(this.spot); } });
-  var HIDE_LABEL = { freezer: '躲进冷冻区货架', freshbin: '躲进生鲜货筐', loungeLocker: '躲进储物柜', dockPallet: '躲在托盘后面' };
-  (MKT.hideSpots || []).forEach(function (sp) {
-    regHide({ id: sp.id, kind: 'spot', idx: 0, cls: sp.kind === 'locker' ? 'locker' : 'rack', node: sp.node, label: HIDE_LABEL[sp.id] || '躲起来',
-      spot: { x: sp.x, y: sp.kind === 'locker' ? EYE : sp.kind === 'pallet' ? 0.9 : 1.0, z: sp.z, fx: sp.fx, fz: sp.fz, yaw: sp.yaw, node: sp.node },
-      near: function () { return nearSpot(this.spot); } });
-  });
+  /* 卫生间隔间内部：门扇铰链在侧隔板上，门洞占 stallFront 西侧那一段 */
+  var STALL_RECT = (function () {
+    var ss = MKT.solid('stallSide').rect, sf = MKT.solid('stallFront').rect;
+    return [ss[2], sf[1] - 0.02, sf[0], sf[3] + 0.02];
+  })();
+  function inStall() { return P.x > STALL_RECT[0] && P.x < STALL_RECT[2] && P.z > STALL_RECT[1] && P.z < STALL_RECT[3]; }
+  function hideById(id) { for (var i = 0; i < HIDE_SPOTS.length; i++) if (HIDE_SPOTS[i].id === id) return HIDE_SPOTS[i]; return null; }
   HIDE_SPOTS.forEach(function (h) {
-    addInt({ key: 'F', enabled: function () { return !G.hide && !G.carrying; }, near: function () { return h.near(); },
-      label: function () { return '<b>F</b> ' + h.label; }, act: function () { hideSpot(h.i); } });
+    addInt({ key: 'F', enabled: function () { return !G.hide; }, near: function () { return nearSpot(h.spot); },
+      label: function () { return '<b>F</b> ' + h.label; }, act: function () { hideIn(h); } });
   });
   // 翻货堆
   addInt({
     pos: W.poi.boxes, key: 'F', range: 2.5, angle: 0.7,
-    enabled: function () { return !G.carrying && G.t > G.rummageT; },
+    enabled: function () { return G.t > G.rummageT; },
     label: function () { return '<b>F</b> 翻一翻货堆'; },
     act: function () { A.rattle(); G.rummageT = G.t + 2.5; sub(pick(S.boxes), false, 3800); }
   });
@@ -917,7 +832,7 @@
     pos: W.poi.wcDoor, range: 2.3, angle: 0.7,
     enabled: function () { return true; },
     label: function () { return W.wcDoor.open ? '<b>E</b> 关上卫生间门' : '<b>E</b> 打开卫生间门'; },
-    act: function () { W.wcDoor.open = !W.wcDoor.open; A.door(); }
+    act: function () { W.wcDoor.open = !W.wcDoor.open; W.wcDoor.manual = W.wcDoor.open; A.door(); }
   });
   addInt({
     pos: W.poi.wcLight, range: 2.2, angle: 0.6,
@@ -940,23 +855,19 @@
     pos: W.poi.mirror, range: 2.3, angle: 0.6,
     enabled: function () { return true; },
     label: function () { return '<b>E</b> 凑近看镜子'; },
-    act: function () {
-      G.mirrorLook = 2.8; A.click();
-      peekMsg('mr');
-      fakeHit('mirror');
-    }
+    act: function () { A.click(); sub('镜子里是你自己，昨晚没睡好。', false, 2600); }
   });
   addInt({
     pos: W.poi.stall, range: 2.4, angle: 0.7,
     enabled: function () { return !G.hide; },
     label: function () {
       if (G.stallLocked) return '<b>E</b> 隔间门（从里面锁着）';
-      if (P.x > 0.3 && P.z < -10.5) return '<b>E</b> 从里面把门闩上';
+      if (inStall()) return '<b>E</b> 从里面把门闩上';
       return W.stallDoor.open ? '<b>E</b> 关上隔间门' : '<b>E</b> 打开隔间门';
     },
     act: function () {
       if (G.stallLocked) { A.thump(); sub(S.hint.stall); return; }
-      if (P.x > 0.3 && P.z < -10.5) { hideIn('stall'); return; }     // 人已经在隔间里：从里面反锁
+      if (inStall()) { hideIn(hideById('wcStall')); return; }     // 人已经在隔间里：从里面反锁
       W.stallDoor.open = !W.stallDoor.open; A.door();
     }
   });
@@ -1012,34 +923,6 @@
     act: readSlip
   });
 
-  /* ================= 小物件 ================= */
-  var stockedShelf = null;
-  function fillGap() {
-    if (stockedShelf) { stockedShelf.visible = true; return; }
-    stockedShelf = new THREE.Group(); stockedShelf.name = 'restocked-shelf'; scene.add(stockedShelf);
-    var cols = [0xc92a2a, 0xe8590c, 0xf08c00, 0xf4f1de, 0x8c2f39];
-    [0.2, 0.62, 1.04, 1.46].forEach(function (y) {
-      for (var z = -2.66; z < -1.42; z += 0.24) {
-        var m = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.2), NS.lam({ color: pick(cols) }));
-        m.position.set(1.18, y + 0.115, z + 0.1); stockedShelf.add(m);
-      }
-    });
-  }
-  function spawnSpill() {
-    var g = new THREE.Group();
-    var blob = new THREE.Mesh(new THREE.CircleGeometry(0.55, 18), NS.lam({ color: 0x3a1410 }));
-    blob.rotation.x = -Math.PI / 2; blob.scale.set(1, 0.75, 1); g.add(blob);
-    var blob2 = new THREE.Mesh(new THREE.CircleGeometry(0.3, 14), NS.lam({ color: 0x4a1a12 }));
-    blob2.rotation.x = -Math.PI / 2; blob2.position.set(0.5, 0.002, 0.3); g.add(blob2);
-    var bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.24, 10), NS.lam({ color: 0x2f9e44 }));
-    bottle.rotation.z = Math.PI / 2; bottle.position.set(0.1, 0.04, 0.1); g.add(bottle);
-    // 小心地滑的牌子
-    var sign = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.62, 0.02), NS.lam({ color: 0xe0b020 }));
-    sign.position.set(-0.75, 0.3, 0.5); sign.rotation.x = -0.22; g.add(sign);
-    var sign2 = sign.clone(); sign2.rotation.x = 0.22; sign2.position.z = 0.62; g.add(sign2);
-    g.position.set(4.0, 0.012, -4.3); scene.add(g); G.spill = g;
-  }
-
   /* ================= 顾客 ================= */
   var LOOKS = [
     { coat: 0x2b3442, pants: 0x1a1c21, hair: 0x15130f, hunch: 0.06, thin: 1.0 },
@@ -1051,13 +934,9 @@
     { coat: 0x4a3b5c, pants: 0x1b1d22, hair: 0x111111, mask: true, height: 1.68, hunch: 0.05, thin: 0.92 }
   ];
   var _hp = new THREE.Vector3();
-  // 顾客逛货架的站位：[x, z, 面朝方向]
-  var BROWSE = [
-    [-0.55, -1.6, -Math.PI / 2], [-2.45, -2.2, Math.PI / 2],
-    [0.55, -2.6, Math.PI / 2], [2.45, -1.2, -Math.PI / 2],
-    [3.55, -1.8, Math.PI / 2], [5.45, -2.4, -Math.PI / 2],
-    [3.0, -4.55, Math.PI], [6.9, -1.8, Math.PI / 2]
-  ];
+  // 顾客逛货架的站位：直接取货架表里的 stand / yaw，不写死坐标
+  var BROWSE = (MKT.shelves || []).filter(function (s) { return s.zone !== 'dock' && s.zone !== 'warehouse'; })
+    .map(function (s) { return [s.stand[0], s.stand[1], s.yaw]; });
   var ITEM_COLS = [0xd9412f, 0xf2b01e, 0x2e8b57, 0x1971c2, 0xf08c00, 0xf1f3f5, 0x6741d9];
   function addBasket(h) {
     var s = h.headY / 1.65;
@@ -1087,12 +966,12 @@
       o.hunch = 0.12 + Math.random() * 0.14;
     } else o = Object.assign({}, LOOKS[(Math.random() * LOOKS.length) | 0]);
     var h = NS.makeHuman(o);
-    h.group.position.set(0, 0, 8.6); scene.add(h.group);
+    h.group.position.set(MKT.spots.doorIn[0], 0, MKT.spots.doorIn[1]); scene.add(h.group);
     var c = {
       h: h, wk: new NS.Walker(h, faceless ? 0.85 : 1.2), kind: kind, faceless: faceless,
       stage: 'in', stare: 0, scanned: 0, violated: false, items: [], inters: [], picked: [],
       amount: Math.round((6 + Math.random() * 42) * 10) / 10,
-      plan: [], bi: 0, bt: 0, grabbed: false, basket: null, lx: 0,
+      plan: [], bi: 0, bt: 0, grabbed: false, basket: null,
       need: need || null, needDone: false, chat: faceless ? null : S.chat[(G.chatN = (G.chatN || 0) + 1) - 1],
       lean: 0, breathT: 1.5
     };
@@ -1104,7 +983,7 @@
       var pool = BROWSE.slice(), n = 2 + ((Math.random() * 2) | 0);
       for (var i = 0; i < n; i++) c.plan.push(pool.splice((Math.random() * pool.length) | 0, 1)[0]);
     }
-    nextLeg(c, true);
+    nextLeg(c);
   }
   function queueCustomer(kind, need) {
     if (!G.cust && !powerOut() && !G.invHunt) { spawnCustomer(kind, need); return; }
@@ -1120,17 +999,24 @@
     if (c.need) { addTask(c.need, S.needs[c.need].task); sub('顾客：' + S.needs[c.need].ask, false, 3800); }
     else if (!c.faceless) sub('顾客：' + (c.chat ? c.chat.hi : S.customer.checkout), false, 3200);
   }
-  function nextLeg(c, first) {
+  /* 顾客走位：全部沿寻路图取路点，不写死坐标 */
+  function walkTo(c, x, z, done) {
+    var pos = c.h.group.position, a = nearestNode(pos.x, pos.z, true), b = nearestNode(x, z, true), path = [];
+    if (a >= 0 && b >= 0) {
+      path.push(WP[WN[a]].slice());
+      (findPath(a, b) || []).forEach(function (i) { path.push(WP[WN[i]].slice()); });
+    }
+    path.push([x, z]);
+    c.wk.go(path, done);
+  }
+  function nextLeg(c) {
     if (c.bi < c.plan.length) {
-      var s = c.plan[c.bi], path = first ? [[0, 5.3]] : [[c.lx, 1.4]];
-      path.push([s[0], 1.4]); path.push([s[0], s[1]]);
-      c.lx = s[0]; c.stage = 'walk';
-      c.wk.go(path, function () { c.stage = 'browse'; c.bt = 0; c.grabbed = false; c.h.group.rotation.y = s[2]; });
+      var s = c.plan[c.bi];
+      c.stage = 'walk';
+      walkTo(c, s[0], s[1], function () { c.stage = 'browse'; c.bt = 0; c.grabbed = false; c.h.group.rotation.y = s[2]; });
     } else {
-      var path2 = c.plan.length ? [[c.lx, 1.4]] : [[0, 5.3]];
-      path2.push([-1.6, 4.8]); path2.push([-4.2, c.faceless ? 4.3 : 4.5]);
       c.stage = 'toCounter';
-      c.wk.go(path2, function () { arriveCounter(c); });
+      walkTo(c, MKT.spots.queue[0][0], MKT.spots.queue[0][1], function () { arriveCounter(c); });
     }
   }
   function placeItems(c) {
@@ -1168,7 +1054,7 @@
     c.stage = 'out'; c.h.phone.visible = false; c.h.armR.rotation.x = 0;
     doneTask('serve'); calm(6); drawRegIdle();
     if (c.chat) schedule(1.7, function () { if (G.cust === c) sub('顾客：' + c.chat.bye, false, 3200); });
-    c.wk.go([[-1.6, 4.8], [0, 5.3], [0, 9.6]], function () { scene.remove(c.h.group); G.cust = null; });
+    walkTo(c, MKT.spots.doorOut[0], MKT.spots.doorOut[1], function () { scene.remove(c.h.group); G.cust = null; });
   }
   function dismissCustomer() {
     var c = G.cust; if (!c) return;
@@ -1176,11 +1062,8 @@
     if (c.need === 'micro' && G.microState === 3) G.microState = 0;
     for (var i = 0; i < c.inters.length; i++) delInt(c.inters[i]);
     for (var j = 0; j < c.items.length; j++) scene.remove(c.items[j]);
-    var inAisle = (c.stage === 'walk' || c.stage === 'browse' || c.stage === 'toCounter') && c.plan.length > 0;
     if (c.stage !== 'out') { c.stage = 'out'; c.h.phone.visible = false; c.h.reach = false; removeTask('serve'); }
-    var path = inAisle ? [[c.lx, 1.4]] : [];
-    path.push([-1.6, 4.8]); path.push([0, 5.3]); path.push([0, 9.6]);
-    c.wk.go(path, function () { scene.remove(c.h.group); G.cust = null; });
+    walkTo(c, MKT.spots.doorOut[0], MKT.spots.doorOut[1], function () { scene.remove(c.h.group); G.cust = null; });
   }
   function updateCustomer(dt) {
     var c = G.cust;
@@ -1195,7 +1078,7 @@
       c.h.reach = c.bt > 0.35 && c.bt < 1.5;
       NS.idleHuman(c.h, dt);
       if (c.bt > 1.0 && !c.grabbed) { c.grabbed = true; basketAdd(c); A.click(); }
-      if (c.bt > 2.3) { c.h.reach = false; c.bi++; nextLeg(c, false); }
+      if (c.bt > 2.3) { c.h.reach = false; c.bi++; nextLeg(c); }
       return;
     }
     if (!c.wk.update(dt)) return;
@@ -1264,28 +1147,6 @@
     if (it.mode === 'rear') {
       NS.idleHuman(h, dt);
       if (d < 3 && !it.seen) { it.seen = true; A.whisper(2.2); }
-    }
-  }
-  // 送电后，门帘边上的身影退进仓库。
-  var peek = null;
-  function spawnPeek(x, z) {
-    if (peek) scene.remove(peek.h.group);
-    var h = makeShadowHuman(2.12);
-    h.group.position.set(x, 0, z); scene.add(h.group);
-    peek = { h: h, t: 0, x: x, z: z };
-  }
-  function updatePeek(dt) {
-    if (!peek) return;
-    peek.t += dt;
-    var pos = peek.h.group.position;
-    peek.h.group.rotation.y = Math.atan2(P.x - pos.x, P.z - pos.z);
-    if (peek.t < 0.5) NS.idleHuman(peek.h, dt);
-    else {
-      var k = Math.min(1, (peek.t - 0.5) / 1.5);
-      pos.x = peek.x - 1.4 * k;
-      pos.z = peek.z - 0.22 * k;
-      NS.walkHuman(peek.h, dt, 1);
-      if (k === 1) { scene.remove(peek.h.group); peek = null; }
     }
   }
   function spawnRain() {
@@ -1675,8 +1536,10 @@
   }
   function updateDroppedStock() {
     if (G.stockFall === undefined) return;
-    var t = G.t - G.stockFall;
-    fallenBox.position.set(0.80 - Math.min(t, 0.54) * 0.64, Math.max(0.09, 1.35 - 4.9 * t * t), -2.18);
+    var gap = W.restockGap;
+    if (!gap) { delete G.stockFall; return; }
+    var t = G.t - G.stockFall, slide = Math.min(t, 0.54) * 0.64;
+    fallenBox.position.set(gap.x + gap.side * slide, Math.max(0.09, 1.35 - 4.9 * t * t), (gap.z0 + gap.z1) / 2);
     fallenBox.rotation.set(0.1 + Math.min(t, 0.54) * 2.4, -0.25, 0.1);
     if (fallenBox.position.y > 0.09) return;
     A.slam(0.20, panOf(fallenBox.position.x, fallenBox.position.z));
@@ -1740,7 +1603,6 @@
     A.breaker(); A.powerUp(); flicker(0.5);
     W.lever.position.y = 1.6; W.switchLed.color.setHex(0x35d07f);
     if (pending('breaker')) doneTask('breaker');
-    spawnPeek(-7.82, -7.52);
     drawInventory();
     sub(S.inventory.recovered, true, 4200);
     startHunt(true);
@@ -1839,83 +1701,6 @@
     if (NS.modes && NS.modes.isActive && NS.modes.isActive()) return;
   }
 
-  /* ================= 结局 ================= */
-  function leave(viaRear) {
-    if (G.over) return;
-    G.over = true;
-    A.setHeart(0); A.setPant(0); A.radioOff(); W.radioDial.color.setHex(0x1a1a1a); A.drone(7); A.setDread(0);
-    if (G.waterNode) { G.waterNode.stop(); G.waterNode = null; }
-    showBreath(false); document.body.classList.remove('tired');
-    removeWander();
-    if (G.hunt) { scene.remove(G.hunt.h.group); G.hunt = null; }
-    if (G.hide) leaveHide();
-    time.clearTimers();
-    if (document.exitPointerLock) document.exitPointerLock();
-    $('hud').style.opacity = 0;
-    togglePhone(false); $('rules').style.display = 'none'; closeCCTV(); $('cctvlabels').style.display = 'none';
-    $('receipt').style.display = 'none'; $('note').style.display = 'none'; G.receiptOpen = false; G.noteOpen = false;
-    canvas.style.filter = '';
-    var kind = viaRear ? 'D' : (G.notice === 0 ? 'A' : (G.notice <= 2 ? 'B' : 'C'));
-    $('fade').style.opacity = 1;
-    setTimeout(function () { if (G.over) playEnding(kind); }, 1300);
-  }
-  /* ---------- 结局过场 ---------- */
-  function playEnding(kind) {
-    var steps, copy = S.ending[kind];
-    if (kind === 'A') {
-      steps = [
-        { dur: 4.6, fade: 'in', cam: { a: [5, 1.9, 13, 0, 1.5, 6], b: [7, 2.1, 15, 0, 1.5, 6] }, text: copy.scenes[0] },
-        { dur: 4.8, cam: { a: [7, 2.1, 15, 0, 1.5, 6], b: [11, 2.6, 19, 0, 1.5, 6] }, text: copy.scenes[1] },
-        { dur: 4.6, fade: 'out', cam: { a: [11, 2.6, 19, 0, 1.5, 6], b: [13, 2.8, 21, 0, 1.5, 6] }, text: copy.scenes[2] }
-      ];
-    } else if (kind === 'B') {
-      steps = [
-        { dur: 4.2, fade: 'in', cam: { a: [-4, 1.66, 1.9, 0, 1.5, 5.6], b: [-4, 1.66, 1.9, 0, 1.5, 5.6] }, text: copy.scenes[0], onStart: function () {
-          var h = NS.makeHuman({ coat: 0x2b3442, pants: 0x1a1c21, hair: 0x15130f, apron: 0x1e6fd9, hunch: 0.05 });
-          h.group.position.set(-1.5, 0, 4.8); h.group.rotation.y = Math.atan2(-4 + 1.5, 1.9 - 4.8); scene.add(h.group);
-        } },
-        { dur: 4.6, cam: { a: [-3.6, 1.66, 2.2, -1.5, 1.5, 4.8], b: [-3.2, 1.66, 2.7, -1.5, 1.5, 4.8] }, text: copy.scenes[1] },
-        { dur: 4.6, fade: 'out', cam: { a: [-3.2, 1.66, 2.7, -1.5, 1.5, 4.8], b: [-3.2, 1.66, 2.7, -1.5, 1.5, 4.8] }, text: copy.scenes[2] }
-      ];
-    } else if (kind === 'C') {
-      steps = [
-        { dur: 4.2, fade: 'in', cam: { a: [-2, 1.66, 3.8, 0, 1.4, 6], b: [-1, 1.66, 4.9, 0, 1.4, 6] }, text: copy.scenes[0] },
-        { dur: 4.6, cam: { a: [-4, 1.66, 1.9, -3.2, 1.4, 3.1], b: [-3.8, 1.66, 2.2, -3.2, 1.4, 3.1] }, text: copy.scenes[1], onStart: function () {
-          W.drawReg({ line1: '欢迎光临', line2: '夜班  00:00', line3: '¥ 0.00', line4: '等待顾客', warn: true });
-        } },
-        { dur: 4.8, fade: 'out', cam: { a: [-3.8, 1.66, 2.2, -3.2, 1.4, 3.1], b: [-3.8, 1.66, 2.2, -3.2, 1.4, 3.1] }, text: copy.scenes[2] }
-      ];
-    } else {
-      steps = [
-        { dur: 4.6, fade: 'in', cam: { a: [-5, 1.66, -8.4, -5, 1.2, -12], b: [-5, 1.66, -10.4, -5, 1.2, -12] }, text: copy.scenes[0] },
-        { dur: 4.6, cam: { a: [-5, 1.66, -10.4, -5, 1.2, -12], b: [-5, 1.66, -11.3, -5, 1.2, -12] }, text: copy.scenes[1], onStart: function () { W.rearDoor.pivot.rotation.y = -1.25; } },
-        { dur: 5.2, fade: 'out', cam: { a: [-5, 1.7, -13.2, -5, 1.6, -30], b: [-5, 1.8, -18, -5, 1.6, -40] }, text: copy.scenes[2] }
-      ];
-    }
-    cutscene(steps, function () { showEnding(kind); });
-  }
-  function showEnding(kind) {
-    var copy = S.ending[kind];
-    $('etitle').textContent = copy.label; $('ehead').textContent = copy.title;
-    $('ebody').replaceChildren();
-    copy.body.forEach(function (line) {
-      var p = document.createElement('p'); p.textContent = line; $('ebody').appendChild(p);
-    });
-    var stats = $('estats');
-    stats.replaceChildren();
-    var title = document.createElement('strong'); title.textContent = '夜班记录'; stats.appendChild(title);
-    var records = [
-      '结账 ' + G.sales + ' 单',
-      '2 号架泡面 ' + (stockedShelf && stockedShelf.visible ? '已补' : '待补'),
-      '小周的纸条 ' + G.notesRead + ' / 3 张'
-    ];
-    records.concat(G.violations).forEach(function (line, i) {
-      var row = document.createElement('div'); row.textContent = line;
-      if (i >= records.length) row.className = 'bad';
-      stats.appendChild(row);
-    });
-    $('ending').style.display = 'flex';
-  }
 
   /* ================= 每帧更新 ================= */
   function updatePlayer(dt) {
@@ -1993,8 +1778,7 @@
   var flickT = 0, fxT = 0;
   function flicker(d) { flickT = Math.max(flickT, d); A.flicker(); }
   /* 给灯光染红（Stage 3 的病态暗红）或染冷（两点以后） */
-  function tintColor(c, base, red, cold) {
-    c.copy(base);
+  function tintColor(c, base, red, cold) {    c.copy(base);
     if (cold) { c.r *= 0.9; c.g *= 0.96; }
     if (red > 0) { c.r += (1 - c.r) * red; c.g += (0.2 - c.g) * red; c.b += (0.13 - c.b) * red; }
   }
@@ -2007,7 +1791,7 @@
     })(NS.modes.state()));
     if (!hunted) G.dim = null;
     else if (!G.dim) {
-      var idx = [0, 1, 2, 3].sort(function () { return Math.random() - 0.5; });
+      var idx = L.ceil.map(function (_, i) { return i; }).sort(function () { return Math.random() - 0.5; });
       G.dim = {}; G.dim[idx[0]] = 1; G.dim[idx[1]] = 1;
     }
     var f = 1;
@@ -2088,7 +1872,7 @@
       var k3 = hunt ? 1 : (st >= 3 ? clamp((G.dread - 70) / 30, 0, 1) : 0);
       var fcol = scene.fog.color; fcol.setHex(0x04060a);
       if (k3 > 0) { fcol.r += (0.07 - fcol.r) * k3; fcol.g += (0.012 - fcol.g) * k3; fcol.b += (0.016 - fcol.b) * k3; }
-      scene.fog.density = hunt ? 0.072 : (st >= 3 ? 0.068 : st === 2 ? 0.06 : st === 1 ? 0.054 : 0.046);
+      scene.fog.density = hunt ? FOG_BASE * 1.57 : (st >= 3 ? FOG_BASE * 1.48 : st === 2 ? FOG_BASE * 1.3 : st === 1 ? FOG_BASE * 1.17 : FOG_BASE);
       var fov = 72 - 6 * k3;
       if (Math.abs(camera.fov - fov) > 0.02) { camera.fov = fov; camera.updateProjectionMatrix(); }
       var vg = (st >= 3 || hunt) ? 0.92 : st === 2 ? 0.9 : st === 1 ? 0.84 : 0.8;
@@ -2099,13 +1883,12 @@
     }
   }
   function updateDoors(dt) {
-    var bd = W.backDoor, tg = bd.open ? 1.5 : 0;
-    bd.a += (tg - bd.a) * Math.min(1, dt * 6);
-    bd.pivot.rotation.y = bd.a;
-    var rd = W.rearDoor, rt = G.rearState === 'open' ? -1.75 : 0;
-    rd.pivot.rotation.y += (rt - rd.pivot.rotation.y) * Math.min(1, dt * 5);
-    // 卫生间门 / 隔间门
-    var wc = W.wcDoor; wc.a += ((wc.open ? 1.45 : 0) - wc.a) * Math.min(1, dt * 6); wc.pivot.rotation.y = wc.a;
+    // 后仓铁门：只有玩家能推 / 关（E），不参与自动开门
+    var rd = W.rearDoor;
+    rd.locked = G.rearState === 'locked';
+    rd.a += ((G.rearState === 'open' ? 1 : 0) - rd.a) * Math.min(1, dt * 5);
+    rd.pivot.rotation.y = rd.openYaw * rd.a;
+    // 卫生间隔间门
     var st = W.stallDoor; st.a += ((st.open ? 1.3 : 0) - st.a) * Math.min(1, dt * 6); st.pivot.rotation.y = st.a;
     // 冷柜门
     W.fridgeDoors.forEach(function (d) {
@@ -2130,36 +1913,27 @@
     if (W.gunPickup && W.gunPickup.visible) {
       W.gunPickup.rotation.y += dt * 0.8;
     }
-    // 店门：顾客经过或踢开时滑开
+    // 店门：有人经过或被踹开时滑开
     var ms = NS.modes && NS.modes.state ? NS.modes.state() : null;
     var fd = W.frontDoor, auto = false;
     if (G.cust) {
       var cp = G.cust.h.group.position;
-      auto = Math.abs(cp.x) < 1.4 && cp.z > 4.5 && cp.z < 8.0;
+      auto = Math.abs(cp.x - MKT.spots.doorIn[0]) < 1.4 && cp.z > MKT.spots.doorIn[1] && cp.z < MKT.spots.doorOut[1];
     }
     if (!auto && NS.npc && NS.npc.atFrontDoor) auto = NS.npc.atFrontDoor();      // 顾客 NPC 进门 / 离场
     fd.open = !!(ms && ms.doorKicked) || G.doorOpen || auto || (!powerOut() && G.t < (G.emptyDoorUntil || 0));
     fd.a += ((fd.open ? 1 : 0) - fd.a) * Math.min(1, dt * (ms && ms.doorKicked ? 14 : 5));
-    fd.l.position.x = -0.4 - fd.a * 0.74; fd.r.position.x = 0.4 + fd.a * 0.74;
-    // 仓库门洞的软门帘：你走过去会把它带起来，没人时自己轻轻晃
-    var mvx = G.lastX === undefined ? 0 : P.x - G.lastX;
-    G.lastX = P.x;
-    for (var si = 0; si < W.strips.length; si++) {
-      var s = W.strips[si];
-      if (Math.abs(mvx) > 0.002 && Math.abs(P.x - s.x) < 0.36 && Math.abs(P.z - s.z) < 0.3) s.v -= Math.sign(mvx) * 16 * dt;
-      s.v += (-s.a * 26 - s.v * 2.6) * dt;
-      s.a += s.v * dt;
-      s.m.rotation.x = s.a + Math.sin(G.t * 1.1 + s.ph) * 0.015;
-    }
-    // 67超市新翼的门：有人走近就开；人走远、门洞里没人时自己关上（关着才挡视线和声音）
-    // 原版收货间门 / 卫生间门保留给玩家按 E 手动开关，不自动顶开
+    fd.l.position.x = -fd.base - fd.a * fd.slide; fd.r.position.x = fd.base + fd.a * fd.slide;
+    // 员工通道与各房间的门：有人走近就开；人走远、门洞里没人时自己关上（关着才挡视线和声音）
+    // 玩家按 E 亲手开的门（manual）保持敞开，不自动关
     openMktDoorsAt(P.x, P.z);
     if (G.hunt) openDoorsNear(G.hunt);
     for (var mi = 0; mi < MKT_DOORS.length; mi++) {
       var md = MKT_DOORS[mi];
+      if (md === rd) continue;
       md.a += ((md.open ? 1 : 0) - md.a) * Math.min(1, dt * 6);
-      md.pivot.rotation.y = md.dir * md.a * 1.5;
-      if (md.open && G.t >= (md.until || 0) && !doorwayBusy(md)) { md.open = false; A.door(); }
+      md.pivot.rotation.y = md.openYaw * md.a;
+      if (md.open && !md.manual && G.t >= (md.until || 0) && !doorwayBusy(md)) { md.open = false; A.door(); }
     }
   }
   var lastPrompt = '';
@@ -2178,13 +1952,11 @@
     if (txt !== lastPrompt) { $('prompt').innerHTML = txt; lastPrompt = txt; }
     $('prompt').style.opacity = txt ? 1 : 0;
     var hb = $('holdbar'), bar = hb.firstChild;
-    var swing = G.swing; G.swing = 0;      // 这一帧里鼠标左右晃了多少（拖地时用来加快进度）
     if (cur && cur.hold && cur.hold() > 0 && keys.KeyE) {
       if (holdTarget !== cur) { holdTarget = cur; holdT = cur === registerInt ? G.invLocked : 0; }
-      holdT += cur === spillInt ? dt * (1 + Math.min(1.6, swing * 3.2)) : dt;     // 拖地：晃鼠标擦得更快
+      holdT += dt;
       var p = Math.min(1, holdT / cur.hold());
       if (cur.tick) cur.tick(p);
-      if (cur === spillInt && p >= 0.6 && !G.mopPrint) { G.mopPrint = true; spillFootprints(); }
       hb.style.opacity = 1; bar.style.width = (p * 100) + '%';
       if (p >= 1) { holdT = 0; holdTarget = null; cur.done(); }
     } else if (holdTarget === registerInt) {
@@ -2207,10 +1979,10 @@
 
   /* ================= 小地图（N 开关，默认开；10Hz） ================= */
   var mm = $('minimap'), mmCtx = mm ? mm.getContext('2d') : null, mmOn = true, mmAt = 0;
-  var MM = { x0: -25, z0: -27, w: 44.5, h: 36.5 };
-  var MM_ZONES = [[-8, -6, 8, 6], [-8, -12, -2, -6], [-1.9, -12, 1.6, -7.4], [-24, -26, -8.2, -6.2], [8.4, -1.5, 16.4, 6.3], [8.4, -6.5, 16.4, -1.5],
-    [8.4, -12.45, 10.6, -6.5], [1.6, -12.45, 8.4, -6.3], [-8, -14.4, 10.6, -12.3], [-8, -20.4, -2.6, -14.2], [-2.8, -20.4, 4.4, -14.2], [4.2, -20.4, 10.6, -14.2]];
-  var MM_HOSTILE = { clown: 1, lecturer: 1, poodle: 1, duck: 1, guard: 1, soldier: 1 };
+  var MM = (function () {            // 只画建筑本体 + 店前人行道；骑车冲出地图时箭头贴边
+    var b = MKT.bounds || [-21, -16, 21, 16];
+    return { x0: b[0] - 1, z0: b[1] - 1, w: (b[2] - b[0]) + 2, h: (b[3] - b[1]) + 4 };
+  })();
   function mmX(x) { return (x - MM.x0) * mm.width / MM.w; }
   function mmZ(z) { return (z - MM.z0) * mm.height / MM.h; }
   function mmDot(x, z, r, col) { mmCtx.fillStyle = col; mmCtx.beginPath(); mmCtx.arc(mmX(x), mmZ(z), r, 0, Math.PI * 2); mmCtx.fill(); }
@@ -2218,7 +1990,14 @@
     if (!mmCtx) return;
     var g = mmCtx, sc = mm.width / MM.w, i, c;
     g.fillStyle = '#0b0e12'; g.fillRect(0, 0, mm.width, mm.height);
-    g.fillStyle = '#1c2735'; MM_ZONES.forEach(function (r) { g.fillRect(mmX(r[0]), mmZ(r[1]), (r[2] - r[0]) * sc, (r[3] - r[1]) * sc); });
+    for (i = 0; i < MKT.zones.length; i++) {                 // 区域底色：室内卖区亮一点，店外压暗
+      var zn = MKT.zones[i];
+      g.fillStyle = zn.dept ? '#1c2735' : '#121a22';
+      for (var zr = 0; zr < zn.rects.length; zr++) {
+        var r = zn.rects[zr];
+        g.fillRect(mmX(r[0]), mmZ(r[1]), (r[2] - r[0]) * sc, (r[3] - r[1]) * sc);
+      }
+    }
     for (i = 0; i < W.colliders.length; i++) {                 // 墙和家具直接用碰撞体：细长的是墙，其余是家具
       c = W.colliders[i];
       var w = c[2] - c[0], h = c[3] - c[1];
@@ -2226,14 +2005,25 @@
       g.fillStyle = Math.min(w, h) <= 0.26 ? '#d6dde5' : '#51627a';
       g.fillRect(mmX(c[0]), mmZ(c[1]), Math.max(1, w * sc), Math.max(1, h * sc));
     }
-    g.fillStyle = '#c084fc'; HIDE_SPOTS.forEach(function (hs) { var sp = hs.spot || (hs.kind === 'counter' ? W.hideSpots.counter : null); if (sp) g.fillRect(mmX(sp.fx) - 1.5, mmZ(sp.fz) - 1.5, 3, 3); });
+    g.fillStyle = '#c084fc'; HIDE_SPOTS.forEach(function (hs) { g.fillRect(mmX(hs.spot.fx) - 1.5, mmZ(hs.spot.fz) - 1.5, 3, 3); });
     g.fillStyle = '#4ade80'; (W.milkSupplySpots || []).forEach(function (p) { g.fillRect(mmX(p.x) - 2, mmZ(p.z) - 0.7, 4, 1.4); g.fillRect(mmX(p.x) - 0.7, mmZ(p.z) - 2, 1.4, 4); });
     var ms = NS.modes && NS.modes.state();
     if (ms && ms.active && !ms.finished) {
-      if (ms.mode === 'story' && (ms.act === 2 || (ms.act === 3 && !ms.hasGun))) mmDot(-10.6, -24.1, 3.2, '#ffd166');      // 去围笼拿枪
-      else if (ms.mode === 'story' && ms.act === 5) mmDot(ms.doorKicked ? -2.35 : 0, ms.doorKicked ? 7.35 : 5.85, 3.2, '#2dd4bf');   // 踹门 / 上车
+      if (ms.mode === 'story' && (ms.act === 2 || (ms.act === 3 && !ms.hasGun))) mmDot(MKT.cage.gun[0], MKT.cage.gun[2], 3.2, '#ffd166');      // 去围笼拿枪
+      else if (ms.mode === 'story' && ms.act === 5) {
+        var tgt = ms.doorKicked ? MKT.poi.frontdoor : MKT.poi.scooter;      // 先踹门，再上电驴
+        mmDot(tgt[0], tgt[2], 3.2, '#2dd4bf');
+      }
     }
-    if (NS.npc) NS.npc.list().forEach(function (a) { if (a.active && a.visible) mmDot(a.x, a.z, MM_HOSTILE[a.id] ? 2.6 : 2.2, MM_HOSTILE[a.id] ? '#e5484d' : '#7dd3fc'); });
+    if (NS.npc) NS.npc.list().forEach(function (a) {
+      if (!a.active || !a.visible) return;
+      var st = NS.npc.status ? NS.npc.status(a) : null;
+      var hostile = st ? st.attitude === 'hostile' : a.mood === 'angry';
+      /* 只有玩家感觉得到的危险才画成红点：看得见 / 听得见范围内才显示，剩下的只画中性蓝 */
+      var d = Math.hypot(a.x - P.x, a.z - P.z);
+      if (hostile && d > 14) return;
+      mmDot(a.x, a.z, hostile ? 2.6 : 2.2, hostile ? '#e5484d' : '#7dd3fc');
+    });
     if (NS.net && NS.net.inMatch && NS.net.inMatch()) NS.net.players().forEach(function (p) { if (p.id !== (NS.net.id ? NS.net.id() : null) && p.x !== undefined) mmDot(p.x, p.z, 2.4, '#4ade80'); });
     var ax = Math.max(4, Math.min(mm.width - 4, mmX(P.x))), az = Math.max(4, Math.min(mm.height - 4, mmZ(P.z)));   // 骑车冲出地图时箭头贴边
     g.save(); g.translate(ax, az); g.rotate(-P.yaw);       // 屏幕 y 向下 = z 增大；yaw 逆时针为正
@@ -2242,21 +2032,6 @@
   function toggleMinimap(on) { mmOn = on === undefined ? !mmOn : on; if (mm) mm.style.display = mmOn ? 'block' : 'none'; if (mmOn) drawMinimap(); }
 
   /* ================= 环境互动的小更新 ================= */
-  function mopFree(x, z) {   // 拖把头落点是否空着（半径比玩家小得多）
-    if (!inWorld(x, z)) return false;
-    for (var i = 0; i < W.colliders.length; i++) {
-      var c = W.colliders[i];
-      if (c === W.backDoor.col && W.backDoor.open) continue;
-      if (c === W.backDoor.openCol && !W.backDoor.open) continue;
-      if (c === W.rearDoor.col && G.rearState !== 'locked') continue;
-      if (c === W.rearDoor.openCol && G.rearState === 'locked') continue;
-      if (c === W.wcDoor.col && W.wcDoor.open) continue;
-      if (c === W.stallDoor.col && W.stallDoor.open) continue;
-      if (c === W.frontDoor.col && (W.frontDoor.open || W.frontDoor.a > 0.45)) continue;
-      if (x + 0.2 > c[0] && x - 0.2 < c[2] && z + 0.2 > c[1] && z - 0.2 < c[3]) return false;
-    }
-    return true;
-  }
   var steamTex = (function () {
     var c = document.createElement('canvas'); c.width = c.height = 64;
     var g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 2, 32, 32, 30);
@@ -2302,34 +2077,18 @@
       W.pool.material.color.setRGB(0.75 - 0.62 * k2, 0.9 - 0.86 * k2, 1 - 0.96 * k2);
     }
     // 卫生间：保留普通滴水氛围与正常镜面，移除老恐怖鬼敲门与自动反锁
-    var inWC = P.x > -1.85 && P.z < -7.4;
+    var inWC = nav.isInZone(P.x, P.z, 'restroom');
     if (inWC && !G.waterOn) { G.dripT -= dt; if (G.dripT <= 0) { G.dripT = 2.5 + Math.random() * 5; A.drip(); } }
     if (G.stallLocked) { G.stallLocked = false; }
     updateMirror(dt);
-    // 拖把立在身前，按住拖地时来回推
-    if (mop.visible) {
-      var mopping = holdTarget && holdTarget.pos === W.poi.spill && keys.KeyE;
-      var mfx = -Math.sin(P.yaw), mfz = -Math.cos(P.yaw);
-      var mrx = Math.cos(P.yaw), mrz = -Math.sin(P.yaw);
-      var dist = 0.95, mx = 0, mz = 0;
-      for (var q = 0; q < 4; q++) {   // 前面是货架/墙就收近一点，别把拖把伸进货架里
-        dist = 0.95 - q * 0.2;
-        mx = P.x + mfx * dist + mrx * 0.2; mz = P.z + mfz * dist + mrz * 0.2;
-        if (mopFree(mx, mz)) break;
-      }
-      if (mopping) { mx += mfx * Math.sin(G.t * 9) * 0.26; mz += mfz * Math.sin(G.t * 9) * 0.26; }
-      mop.position.set(mx, 0, mz);
-      mop.rotation.y = Math.atan2(-mfx, -mfz) + (mopping ? Math.sin(G.t * 4.5) * 0.25 : 0);
-      mop.rotation.x = 0.5;
-    }
-    // 未踹开正门前不能提前溜出店外
+    // 未踹开正门前不能提前溜出店外：正门本身是实心的，这里只是兜底把人推回门内
     if (NS.modes && NS.modes.state().doorKicked) return;
-    if (!G.over && P.z > 6.95) {
-      P.x = 0; P.z = 4.4; G.doorOpen = false; A.door(); A.thud();
+    if (!G.over && P.z > MKT.poi.frontdoor[2] - 0.1) {
+      P.x = MKT.spots.doorIn[0]; P.z = MKT.spots.doorIn[1]; G.doorOpen = false; A.door(); A.thud();
       toast((S.hint && S.hint.needKey) || '先打倒胖小丑拿到钥匙再踹门跑路！');
     }
   }
-  /* 镜子：倒影比你慢半拍；凑近看时，身后偶尔会多出一个影子 */
+  /* 镜子：只是一面普通的镜子，画出你自己的倒影 */
   var mirT = 0;
   function figure(g, cx, base, s, yaw) {
     var top = base - 226 * s, ww = (58 + Math.abs(Math.cos(yaw)) * 30) * s;
@@ -2369,23 +2128,17 @@
     m.tex.needsUpdate = true;
   }
   function updateMirror(dt) {
-    var inWC = P.x > -1.85 && P.z < -7.4;
-    var m = W.mirror;
-    if (!inWC) { if (!m.drawn) { m.drawn = true; drawMirror(0, 0.6, 0); } m.watch = 0; return; }
+    var inWC = nav.isInZone(P.x, P.z, 'restroom');
+    var m = W.mirror, mp = W.poi.mirror;
+    if (!inWC) { if (!m.drawn) { m.drawn = true; drawMirror(0, 0.6, 0); } return; }
     m.drawn = false;
-    var gaze = isLookingAt(1.378, 1.55, -8.9, 0.31);
-    if (G.mirrorLook > 0) G.mirrorLook -= dt;
-    if (gaze) m.watch = (m.watch || 0) + dt;
-    else m.watch = 0;
     mirT -= dt; if (mirT > 0) return; mirT = 0.06;
-    var tz = Math.max(-1.4, Math.min(1.4, (P.z + 8.9) / 0.36));
-    var d = Math.max(0.3, 1.378 - P.x);
-    var ts = Math.max(0.45, Math.min(1.6, 1.0 / d));
-    if (!m.holdUntil || G.t >= m.holdUntil) {
-      m.lz = m.lz === undefined ? tz : lerp(m.lz, tz, 0.55);
-      m.ls = m.ls === undefined ? ts : lerp(m.ls, ts, 0.55);
-      m.yaw = angDiff(P.yaw, -Math.PI / 2);
-    }
+    /* 镜子挂在洗手台上方那面西墙上：玩家站在它东侧，镜面横向对应的是 z */
+    var tz = Math.max(-1.4, Math.min(1.4, (mp.z - P.z) / 0.36));
+    var d = Math.max(0.3, P.x - mp.x);
+    m.lz = tz;
+    m.ls = Math.max(0.45, Math.min(1.6, 1.0 / d));
+    m.yaw = angDiff(P.yaw, Math.PI / 2);
     drawMirror(m.lz, m.ls, m.yaw);
   }
 
@@ -2399,7 +2152,7 @@
   function panOf(x, z) {   // 声源相对玩家朝向的左右声像（正前方 0，右手边 +1）
     return Math.sin(P.yaw - Math.atan2(x - P.x, z - P.z) + Math.PI);
   }
-  function rearPan() { return panOf(-5.5, -9); }   // 后仓方向
+  function rearPan() { return panOf(W.rearDoor.x, W.rearDoor.z); }   // 后仓方向
   function updateDread(dt) {
     if (G.over) return;
     var rate = 0;
@@ -2428,20 +2181,18 @@
     G.audioT -= dt;
     if (G.audioT > 0) return;
     G.audioT = 0.1;
-    var warehouse = inWarehouse(P.x, P.z), washroom = P.x > -1.85 && P.z < -7.4;
-    var receiving = !warehouse && !washroom && P.z < -6.2;
-    var outside = P.z > 6;
-    var frontRain = clamp(1 - Math.hypot(P.x, P.z - 6) / 12, 0, 1) * (0.18 + W.frontDoor.a * 0.68);
-    var rearRain = G.rearState === 'ajar' ? clamp(1 - Math.hypot(P.x + 5, P.z + 11.7) / 9, 0, 1) * 0.8 : 0;
-    var store = outside ? 0.12 + W.frontDoor.a * 0.3 : warehouse ? 0.04 : washroom ? 0.06 : receiving ? (W.backDoor.open ? 0.4 : 0.13) : 1;
-    var washroomBuzz = G.restLight ? (washroom ? 1 : receiving && W.wcDoor.open ? 0.18 : 0) : 0;
-    A.setRoomAmbience(store, outside ? 1 : Math.max(0.05, frontRain, rearRain), warehouse ? 1 : receiving ? 0.3 : 0,
-      washroomBuzz);
+    var zone = MKT.zoneAt(P.x, P.z), zid = zone ? zone.id : '';
+    var warehouse = zid === 'warehouse' || zid === 'dock', washroom = zid === 'restroom', corridor = zid === 'corridor';
+    var outside = zid === 'sidewalk' || zid === 'parking' || zid === 'road';
+    var frontRain = clamp(1 - Math.hypot(P.x - MKT.poi.frontdoor[0], P.z - MKT.poi.frontdoor[2]) / 12, 0, 1) * (0.18 + W.frontDoor.a * 0.68);
+    var store = outside ? 0.12 + W.frontDoor.a * 0.3 : warehouse ? 0.04 : washroom ? 0.06 : corridor ? (W.backDoor.open ? 0.4 : 0.13) : 1;
+    var washroomBuzz = G.restLight ? (washroom ? 1 : corridor && W.wcDoor.open ? 0.18 : 0) : 0;
+    A.setRoomAmbience(store, outside ? 1 : Math.max(0.05, frontRain), warehouse ? 1 : corridor ? 0.3 : 0, washroomBuzz);
 
     if (A.radioPlaying()) {
       var radio = W.poi.radio;
       var dist = Math.hypot(P.x - radio.x, P.y - radio.y, P.z - radio.z);
-      var barrier = warehouse ? 0.12 : washroom ? 0.18 : receiving && !W.backDoor.open ? 0.36 : outside ? 0.24 + W.frontDoor.a * 0.45 : 1;
+      var barrier = warehouse ? 0.12 : washroom ? 0.18 : corridor && !W.backDoor.open ? 0.36 : outside ? 0.24 + W.frontDoor.a * 0.45 : 1;
       var danger = G.hunt ? 0.96 : (pending('radio') ? 0.82 : clamp((G.dread - 38) / 48, 0, 1));
       var duck = rocketHost ? 1 - 0.55 * rocketHost.radioDuck : 1;      // 浣熊的舞曲响起时把电台压低，危险声音仍然清楚
       A.updateRadio(panOf(radio.x, radio.z), barrier / (1 + (dist / 3.8) ** 2) * duck, danger);
@@ -2599,81 +2350,33 @@
     if (G.rulesOpen) { toggleRules(false); closed = true; }
     return closed;
   }
-  function spillFootprints() {
-    if (!G.spill) return;
-    var g = new THREE.Group();
-    [[-0.13, -0.13], [0.13, 0.13]].forEach(function (o) {
-      var m = new THREE.Mesh(new THREE.CircleGeometry(0.075, 10),
-        new THREE.MeshBasicMaterial({ color: 0xd8d2c8, transparent: true, opacity: 0, depthWrite: false }));
-      m.rotation.x = -Math.PI / 2; m.scale.set(0.75, 1.9, 1);
-      m.position.set(o[0], 0, o[1]);
-      g.add(m);
-    });
-    g.position.set(W.poi.spill.x, 0.025, W.poi.spill.z);
-    g.rotation.y = Math.atan2(P.x - g.position.x, P.z - g.position.z);
-    scene.add(g); G.spillPrints = { group: g, born: G.t };
-    A.whisper(1.2);
-  }
-  function clearSpillPrints() {
-    if (!G.spillPrints) return;
-    var group = G.spillPrints.group;
-    group.children.forEach(function (m) { m.geometry.dispose(); m.material.dispose(); });
-    scene.remove(group); G.spillPrints = null;
-  }
-  function updateSpillPrints() {
-    if (!G.spillPrints) return;
-    var k = (G.t - G.spillPrints.born) / 1.6;
-    if (!G.spill || k >= 1) { clearSpillPrints(); return; }
-    G.spillPrints.group.children.forEach(function (m) {
-      m.material.opacity = k < 0.25 ? k * 2 : (1 - k) * (2 / 3);
-    });
-  }
-
-  /* ================= 躲藏：储物柜 / 卫生间隔间 ================= */
-  function hideIn(kind, idx) {
-    if (G.hide || G.carrying || (G.hunt && G.hunt.exec)) return;
-    idx = idx || 0;
+  /* ================= 躲藏：储物柜 / 卫生间隔间 / 各种夹缝 ================= */
+  function hideIn(h) {
+    if (!h || G.hide || (G.hunt && G.hunt.exec)) return;
     var H = G.hunt, saw = false;
     if (H && !H.exec) {
       var hp = H.h.group.position, d = Math.sqrt(Math.pow(hp.x - P.x, 2) + Math.pow(hp.z - P.z, 2));
       saw = (H.state === 'chase' || G.flashOn) && d < (G.flashOn ? 6 : G.crouch ? 2.6 : 5) &&
         clearWalk(hp.x, hp.z, P.x, P.z, 0.04);
     }
-    var spot;
-    if (kind === 'locker') {
-      spot = { x: -2.3, y: EYE, z: idx ? -11.45 : -10.85, fx: -2.95, fz: idx ? -11.45 : -10.85, yaw: Math.PI / 2, node: 'vl' };
-      W.lockers[idx].open = false;
-      W.lockers[idx].pivot.visible = false;           // 从里面看：门是关着的，只留一道缝
-    } else if (kind === 'stall') {
-      spot = { x: 0.85, y: EYE, z: -10.95, fx: 0.7, fz: -9.85, yaw: Math.PI, node: 'w3' };
-      W.stallDoor.open = false; G.stallLocked = true; G.stallUnlock = 1e9;
-      W.stallDoor.pivot.visible = false;
-    } else if (kind === 'counter') spot = W.hideSpots.counter;
-    else if (kind === 'rack') spot = W.hideSpots.racks[idx];
-    else {
-      var hs = kind === 'spot' ? HIDE_SPOTS[idx] : null;     // 新翼：idx 是注册表下标
-      if (!hs) for (var hi = 0; hi < HIDE_SPOTS.length; hi++) if (HIDE_SPOTS[hi].kind === kind && HIDE_SPOTS[hi].idx === idx) { hs = HIDE_SPOTS[hi]; break; }
-      spot = hs && hs.spot;
-      if (spot && kind === 'fridge') W.fridgeDoors.forEach(function (d) { if (Math.abs(d.x - spot.x) < 0.1) d.open = true; });
-    }
-    if (!spot) return;
-    var hcls = kind === 'spot' ? (HIDE_SPOTS[idx] || {}).cls : (HIDE_SPOTS.filter(function (h) { return h.kind === kind && h.idx === idx; })[0] || {}).cls;
-    G.hide = Object.assign({ kind: kind, idx: idx, cls: hcls || kind }, spot);
+    var spot = h.spot;
+    if (h.locker >= 0) { W.lockers[h.locker].open = false; W.lockers[h.locker].pivot.visible = false; }   // 从里面看：门是关着的，只留一道缝
+    if (h.kind === 'stall') { W.stallDoor.open = false; G.stallLocked = true; G.stallUnlock = 1e9; W.stallDoor.pivot.visible = false; }
+    G.hide = Object.assign({ kind: h.kind, id: h.id, cls: h.cls, locker: h.locker }, spot);
     P.x = spot.x; P.y = spot.y; P.z = spot.z; P.yaw = spot.yaw; P.pitch = 0;
     $('slit').className = 'layer ' + G.hide.cls;
     $('slit').style.display = 'block';
     A.thump(); A.click();
     if (H) { H.sawHide = saw; if (saw) sub(S.hint.exposed); }
-    emit('player:hidden', { kind: kind });
+    emit('player:hidden', { kind: h.kind, id: h.id });
     refreshKeys();
   }
   function leaveHide() {
     var h = G.hide; if (!h) return;
     G.hide = null; $('slit').style.display = 'none';
     P.x = h.fx; P.z = h.fz;
-    if (h.kind === 'locker') { W.lockers[h.idx].pivot.visible = true; W.lockers[h.idx].open = true; A.thump(); }
+    if (h.locker >= 0) { W.lockers[h.locker].pivot.visible = true; W.lockers[h.locker].open = true; A.thump(); }
     else if (h.kind === 'stall') { G.stallLocked = false; W.stallDoor.pivot.visible = true; W.stallDoor.open = true; A.door(); }
-    else if (h.kind === 'fridge') W.fridgeDoors.forEach(function (d) { if (Math.abs(d.x - h.x) < 0.1) d.open = false; });
     if (G.hunt) {
       var H = G.hunt;
       H.sawHide = false;
@@ -2700,45 +2403,29 @@
     if (G.breath === 0) { G.breathSpent = true; A.gasp(); }
   }
 
-  /* ================= 红灯猎杀（THE HUNT） ================= */
-  /* 货架挡着它，墙也挡着它：寻路用的路点图（节点都落在通道中心） */
-  var WP = {
-    sDoor: [-5.5, -5.0], sBack: [-3.0, -4.7], sN0: [0, -4.7], sN1: [3, -4.7], sN2: [6.2, -4.7],
-    a0n: [0, -2.5], a0s: [0, 1.4], a1n: [3, -2.5], a1s: [3, 1.4], a2n: [6.2, -2.5], a2s: [6.2, 1.4],
-    stf: [-3.0, 1.4], reg: [-4.0, 1.9], stf2: [-5.5, -2.0],
-    f0: [-4.2, 4.7], f1: [-1.6, 4.7], f2: [0, 4.7], f3: [3, 4.7], f4: [6.2, 4.7],
-    v1: [-5.4, -7.45], v2: [-4.6, -8.6], v3: [-3.0, -8.95], v4: [-5.0, -11.0], v5: [-7.2, -7.5], vl: [-3.0, -10.4],
-    w1: [-1.2, -8.95], w2: [0.1, -8.95], w3: [0.7, -9.92],
-    h0: [-8.9, -7.5], h1: [-10.5, -7.5], e0: [-9.85, -9.6], e1: [-9.85, -11.1], e2: [-9.85, -14.5], e3: [-9.85, -17.9], e4: [-9.85, -20.6],
-    m1: [-16.5, -11.1], m2: [-16.5, -14.5], m3: [-16.5, -17.9],
-    x1: [-23.1, -11.1], x2: [-23.1, -14.5], x3: [-23.1, -17.9],
-    d1: [-16.5, -21.7], d2: [-22.6, -21.9], d3: [-11.5, -21.7], rackW: [-21.2, -14.5], rackN: [-14.8, -21.7]
-  };
-  var WE = [
-    ['sDoor', 'sBack'], ['sBack', 'sN0'], ['sN0', 'sN1'], ['sN1', 'sN2'],
-    ['sN0', 'a0n'], ['a0n', 'a0s'], ['sN1', 'a1n'], ['a1n', 'a1s'], ['sN2', 'a2n'], ['a2n', 'a2s'],
-    ['a0s', 'a1s'], ['a1s', 'a2s'], ['a0s', 'stf'], ['a0s', 'f2'], ['a1s', 'f3'], ['a2s', 'f4'],
-    ['stf', 'reg'], ['reg', 'stf2'], ['stf2', 'sDoor'],
-    ['f0', 'f1'], ['f1', 'f2'], ['f2', 'f3'], ['f3', 'f4'],
-    ['sDoor', 'v1'], ['v1', 'v2'], ['v2', 'v3'], ['v2', 'v4'], ['v1', 'v5'], ['v3', 'w1'], ['w1', 'w2'], ['w2', 'w3'],
-    ['v3', 'vl'], ['v4', 'vl'], ['v5', 'h0'], ['h0', 'h1'], ['h1', 'e0'],
-    ['e0', 'e1'], ['e1', 'e2'], ['e2', 'e3'], ['e3', 'e4'],
-    ['e1', 'm1'], ['m1', 'x1'], ['e2', 'm2'], ['m2', 'rackW'], ['rackW', 'x2'], ['e3', 'm3'], ['m3', 'x3'],
-    ['x1', 'x2'], ['x2', 'x3'], ['x3', 'd2'], ['d2', 'd1'], ['d1', 'rackN'], ['rackN', 'd3'], ['d3', 'e4']
-  ];
-  /* 67超市新翼的路点并入同一张图（节点名与现有路点不重复） */
-  Object.keys(MKT.nodes || {}).forEach(function (k) { if (!WP[k]) WP[k] = MKT.nodes[k]; });
-  (MKT.edges || []).forEach(function (e) { if (WP[e[0]] && WP[e[1]]) WE.push(e); });
+  /* ================= 寻路图 =================
+     节点与边全部来自 market-data.js（165 个节点 / 215 条边），这里不再自带任何坐标。 */
+  var WP = MKT.nodes, WE = MKT.edges;
   var WN = Object.keys(WP), WIDX = {}, WADJ = [];
   WN.forEach(function (k, i) { WIDX[k] = i; WADJ.push([]); });
   WE.forEach(function (e) { var a = WIDX[e[0]], b = WIDX[e[1]]; WADJ[a].push(b); WADJ[b].push(a); });
+  function nodeNear(x, z) {                 // 纯几何取最近路点（给语义锚点用，不要求走得通）
+    var best = -1, bd = Infinity;
+    for (var i = 0; i < WN.length; i++) {
+      var p = WP[WN[i]], d = Math.pow(p[0] - x, 2) + Math.pow(p[1] - z, 2);
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  }
+  var ANCHOR = {
+    reg: nodeNear(MKT.spots.cashier[0], MKT.spots.cashier[1]),
+    northW: nodeNear(MKT.spots.huntNorthW[0], MKT.spots.huntNorthW[1]),
+    northE: nodeNear(MKT.spots.huntNorthE[0], MKT.spots.huntNorthE[1]),
+    south: nodeNear(MKT.spots.huntSouth[0], MKT.spots.huntSouth[1])
+  };
   /* 它不被假人挡路（假人在它眼里不是障碍），但会自己推开门 */
   function skipDoorObstacle(c, doorsOpen, avoidLocked) {
-    if (c === W.backDoor.col) return doorsOpen || (W.backDoor.open && W.backDoor.a >= 0.85);
-    if (c === W.backDoor.openCol) return !doorsOpen && !W.backDoor.open;
     if (c === W.rearDoor.col) return doorsOpen || G.rearState !== 'locked';
-    if (c === W.rearDoor.openCol) return doorsOpen || G.rearState === 'locked';
-    if (c === W.wcDoor.col) return doorsOpen || (W.wcDoor.open && W.wcDoor.a >= 0.85);
     if (c === W.stallDoor.col) return W.stallDoor.open && W.stallDoor.a >= 0.85;
     if (c === W.frontDoor.col) return (doorsOpen && !(avoidLocked && W.frontDoor.locked)) || W.frontDoor.open || W.frontDoor.a > 0.45;
     if (W.cageDoor && c === W.cageDoor.col) return W.cageDoor.open || (doorsOpen && !avoidLocked);
@@ -2810,12 +2497,13 @@
     if (G.hunt || G.over || CS.on || G.blackout || (G.invHunt && !final) || G.noHunt) return false;      // G.noHunt：自动化验证时关掉猎杀实体
     var df = curDiff();
     var who = final ? 'monster' : 'guard', h = makeHuntBody(who);
-    var sx = -16.5, sz = -14.5;
-    if (final) { sx = WP.e2[0]; sz = WP.e2[1]; }
-    else if (inWorld(P.x, P.z) && !inWarehouse(P.x, P.z)) { sx = -9.85; sz = -14.5; }     // 玩家在卖场：从仓库门口进来
-    else if (inWarehouse(P.x, P.z)) {                                               // 玩家在仓库：从离他最远的角落出发
-      var cands = [[-16.5, -14.5], [-9.85, -20.6], [-23.1, -17.9], [-16.5, -21.7], [-23.1, -11.1]], far = -1;
-      cands.forEach(function (c) { var d = Math.pow(c[0] - P.x, 2) + Math.pow(c[1] - P.z, 2); if (d > far) { far = d; sx = c[0]; sz = c[1]; } });
+    var WH = (MKT.zone('warehouse') || {}).nodes || [], far = -1, sx = -16.9, sz = -14;   // 默认从后仓深处进来
+    if (final) { var fp = MKT.spots.doorIn; sx = fp[0]; sz = fp[1]; }
+    else if (inWarehouse(P.x, P.z)) {                                               // 玩家在仓库：从离他最远的路点出发
+      WH.forEach(function (n) {
+        var p = WP[n], d = Math.pow(p[0] - P.x, 2) + Math.pow(p[1] - P.z, 2);
+        if (d > far) { far = d; sx = p[0]; sz = p[1]; }
+      });
     }
     h.group.position.set(sx, 0, sz); scene.add(h.group);
     G.hunt = {
@@ -2829,7 +2517,7 @@
     G.doorOpen = false;
     G.hunt.radio = A.radioPlaying();
     syncAmbience(); A.radioOff(); W.radioDial.color.setHex(0x1a1a1a); A.drone(9); A.setDread(0); A.breath(1.2); A.staticBurst(0.5);
-    if (final) { planNode(G.hunt, WIDX.reg); refreshKeys(); return true; }
+    if (final) { planNode(G.hunt, ANCHOR.reg); refreshKeys(); return true; }
     flicker(0.75); G.shake = 0.3;
     sub((S.hint && S.hint.hunt) || '王警卫来巡场护驾了！拿白奶轰退他！');
     emit('hunt:start', { who: who, final: !!final });
@@ -2871,14 +2559,11 @@
   function openMktDoorsAt(x, z) {
     for (var i = 0; i < MKT_DOORS.length; i++) {
       var d = MKT_DOORS[i];
-      if (!d.open && !d.locked && Math.hypot(x - d.x, z - d.z) < 1.5) { d.open = true; d.until = G.t + 3.5; A.door(); }
+      if (d.manual || d.locked) continue;
+      if (!d.open && Math.hypot(x - d.x, z - d.z) < 1.5) { d.open = true; d.until = G.t + 3.5; A.door(); }
     }
   }
-  function openDoorsAt(x, z) {
-    if (!W.backDoor.open && Math.hypot(x + 5.5, z + 6.1) < 1.6) { W.backDoor.open = true; A.door(); }
-    if (!W.wcDoor.open && Math.hypot(x + 1.9, z + 8.95) < 1.6) { W.wcDoor.open = true; A.door(); }
-    openMktDoorsAt(x, z);
-  }
+  function openDoorsAt(x, z) { openMktDoorsAt(x, z); }
   /* 门洞里有没有人：有人时门不关，免得把人夹住 */
   function doorwayBusy(d) {
     if (Math.abs(P.x - d.x) < 1.25 && Math.abs(P.z - d.z) < 1.25) return true;
@@ -2912,7 +2597,7 @@
     }
     return false;
   }
-  var HIDE_NODES = HIDE_SPOTS.map(function (h) { return h.node; });     // 猎杀搜查时优先去的路点
+  var HIDE_NODES = HIDE_SPOTS.map(function (h) { return h.spot.node; });     // 猎杀搜查时优先去的路点
   function inspectCover(H) {
     var h = G.hide, p = H.h.group.position;
     if (!h || H.checkedHide === h || h.node !== WN[H.cur] || Math.hypot(p.x - h.fx, p.z - h.fz) > 2.8) return false;
@@ -2933,7 +2618,7 @@
   }
   function retreatFromCover(H, inspected) {
     H.state = 'patrol'; hLook(H, 0); H.wait = 0;
-    if (H.final) { H.retreat = true; planNode(H, inspected ? WIDX.sN1 : WIDX.sN0); }
+    if (H.final) { H.retreat = true; planNode(H, inspected ? ANCHOR.northE : ANCHOR.northW); }
     else pickPatrol(H, true);
   }
   function chooseSearch(H) {
@@ -3138,7 +2823,7 @@
     }
     if (H.state === 'chase') {
       if (!sees && H.final && G.t < H.heardReg) {
-        H.state = 'patrol'; H.wait = 0; planNode(H, WIDX.reg);
+        H.state = 'patrol'; H.wait = 0; planNode(H, ANCHOR.reg);
       } else if (!sees && H.lost > (H.final ? 1.1 : 3)) {
         H.state = 'search'; H.wait = 0; chooseSearch(H);
       } else {
@@ -3161,16 +2846,16 @@
     } else {
       H.h.head.rotation.y = 0;
       if (H.lure && G.t >= H.lure.until) H.lure = null;
-      if (!H.lure && H.final && !H.retreat && G.t < H.heardReg && H.cur !== WIDX.reg) { H.state = 'patrol'; planNode(H, WIDX.reg); }
+      if (!H.lure && H.final && !H.retreat && G.t < H.heardReg && H.cur !== ANCHOR.reg) { H.state = 'patrol'; planNode(H, ANCHOR.reg); }
       if (moveAlong(H, (H.final ? 2.75 : H.state === 'search' ? 2.5 : 2.1) * spMul, dt)) {
         if (inspectCover(H)) return;
         if (H.lure) { H.lure = null; H.wait = 2.4; if (H.who === 'guard') huntLine('guard_found_nothing'); return; }
         if (H.final) {
-          if (H.cur === WIDX.reg) retreatFromCover(H);
+          if (H.cur === ANCHOR.reg) retreatFromCover(H);
           else {
             H.retreat = false;
-            var acrossStore = H.cur === WIDX.sN0 || H.cur === WIDX.sN1;
-            planNode(H, acrossStore && G.t >= H.heardReg ? WIDX.a1s : WIDX.reg);
+            var acrossStore = H.cur === ANCHOR.northW || H.cur === ANCHOR.northE;
+            planNode(H, acrossStore && G.t >= H.heardReg ? ANCHOR.south : ANCHOR.reg);
             H.wait = 0.8;
           }
         } else if (H.state === 'search') {
@@ -3298,19 +2983,19 @@
     return {
       v: 4, modeName: selectedMode, timeline: 2, t: G.t, min: G.min, time: time.save(), si: G.si, notice: G.notice, violations: G.violations.slice(),
       routineDone: G.routineDone, sales: G.sales, notesRead: G.notesRead, noteSeen: G.noteSeen.slice(), flags: JSON.parse(JSON.stringify(G.flags)),
-      rearState: G.rearState, carrying: G.carrying, hasMop: G.hasMop, lightsOff: G.lightsOff,
+      rearState: G.rearState, lightsOff: G.lightsOff,
       restLight: G.restLight, doorOpen: G.doorOpen, flashOn: G.flashOn,
       cctvRed: G.cctvRed, cctvLate: G.cctvLate, cams: W.camHeads.map(function (ch) { return ch.i; }),
       crouch: G.crouchToggle, fifthCounted: !!G.fifthCounted,
       countStarted: G.countStarted, counted: counted, cold: G.cold, gate: G.gate, fifthSeen: G.fifthSeen,
-      viaRear: G.viaRear, keyPlaced: G.keyPlaced,
+      viaRear: G.viaRear,
       whDead: JSON.parse(JSON.stringify(G.whDead)), slipRead: !!G.slipRead, chatN: G.chatN || 0, fakeDone: G.fakeDone,
       tasks: tasks.filter(function (t) { return !t.fake; }).map(function (t) { return { id: t.id, text: t.text, done: t.done, warn: t.warn }; }),
       msgs: msgs.map(function (m) { return { from: m.from, text: m.text, time: m.time, sys: m.sys, unknown: m.unknown }; }),
       P: { x: P.x, z: P.z, yaw: P.yaw, pitch: P.pitch },
       W: { backDoor: W.backDoor.open, wcDoor: W.wcDoor.open, stallDoor: W.stallDoor.open,
         receipt: W.receipt.visible, notes: W.notes.map(function (m) { return m.visible; }), foot: W.footprints.visible, hand: W.handprints.visible,
-        spill: !!G.spill, radio: A.radioPlaying(), stocked: !!(stockedShelf && stockedShelf.visible),
+        radio: A.radioPlaying(),
         lockers: W.lockers.map(function (d) { return d.open; }), fridges: W.fridgeDoors.map(function (d) { return d.open; }),
         water: G.waterOn, oden: G.odenOn, can: W.can.visible, stallLocked: G.stallLocked, stallUnlock: G.stallUnlock,
         entryPrints: W.entryPrints.visible, stock: fallenBox.visible },
@@ -3319,7 +3004,7 @@
       }),
       fifth: G.fifth ? { x: G.fifth.ipos.x, z: G.fifth.ipos.z, step: G.fifth.step, spent: !!G.fifth.spent } : null,
       rocket: NS.Rocket ? NS.Rocket.snapshot() : null,      // 辣条库存 / 关系 / 首遇 / 已领取 / 已损坏 / 冷却与关键状态
-      mktDoors: MKT_DOORS.map(function (d) { return { open: d.open, locked: !!d.locked }; }),
+      mktDoors: MKT_DOORS.map(function (d) { return { open: d.open, locked: !!d.locked, manual: !!d.manual }; }),
       npc: NS.npc ? NS.npc.snapshot() : null,
       market: NS.market ? NS.market.snapshot() : null,
       director: NS.director ? NS.director.snapshot() : null,
@@ -3330,7 +3015,7 @@
   function takeCheckpoint() {
     if ((NS.net && NS.net.inMatch()) || (NS.modes && (NS.modes.state().scooterOn || NS.modes.state().finished)) ||
       G.over || G.hunt || G.hide || G.cust || G.it || G.rain || G.outside || G.wander || G.blackout || G.invHunt ||
-      G.arrival || peek || G.cctvOpen || G.typingUntil > G.t || G.stockFall !== undefined ||
+      G.arrival || G.cctvOpen || G.typingUntil > G.t || G.stockFall !== undefined ||
       G.t < (G.emptyDoorUntil || 0) || G.microState === 2 || CS.on) return false;
     G.cp = snapshot();
     G.cpNext = (Math.floor(G.min / 60) + 1) * 60;
@@ -3347,7 +3032,7 @@
     if (NS.voice) NS.voice.stopAll();
     if (G.hide) leaveHide();
     if (G.cust) { G.cust.inters.forEach(delInt); G.cust.items.forEach(function (m) { scene.remove(m); }); }
-    [G.cust, G.hunt, G.it, G.rain, G.outside, G.wander, G.fifth, peek].forEach(function (actor) {
+    [G.cust, G.hunt, G.it, G.rain, G.outside, G.wander, G.fifth].forEach(function (actor) {
       if (actor) scene.remove(actor.h.group);
     });
     if (G.fifth) {
@@ -3356,11 +3041,9 @@
       var mci = MANN_COLS.indexOf(G.fifth.col); if (mci >= 0) MANN_COLS.splice(mci, 1);
       var mi = MANN.indexOf(G.fifth); if (mi >= 0) MANN.splice(mi, 1);
     }
-    peek = null; cctvFig.group.visible = false;
+    cctvFig.group.visible = false;
     if (G.waterNode) G.waterNode.stop();
     eyeObjs.forEach(function (e) { e.g.visible = false; });
-    if (G.spill) scene.remove(G.spill);
-    clearSpillPrints();
     Object.keys(G).forEach(function (key) {
       if (key !== 't' && key !== 'min') delete G[key]; // 保留对统一时钟的兼容访问器
     });
@@ -3378,16 +3061,13 @@
     G.noteSeen = c.noteSeen ? c.noteSeen.slice() : W.notes.map(function (_, i) { return i < c.notesRead; });
     G.notesRead = G.noteSeen.filter(Boolean).length; G.flags = JSON.parse(JSON.stringify(c.flags || {}));
     W.posterTime(G.flags.posterTime); W.fridgeLabels.visible = !G.flags.posterTime; setTyping('');
-    W.mirror.watch = W.mirror.holdUntil = 0;
-    G.rearState = c.rearState; G.carrying = c.carrying; G.hasMop = c.hasMop; G.lightsOff = c.lightsOff;
+    G.rearState = c.rearState; G.lightsOff = c.lightsOff;
     G.restLight = c.restLight; G.doorOpen = c.doorOpen; G.flashOn = c.flashOn;
     G.cctvRed = c.cctvRed; G.cctvLate = c.cctvLate; G.fifthCounted = c.fifthCounted;
     W.cctvAlarm.visible = false;
     W.camHeads.forEach(function (ch, i) { W.setCam(i, c.cams && c.cams[i] === 1 ? 1 : 0); });
     G.crouchToggle = !!c.crouch; showBreath(false);
     G.countStarted = c.countStarted; counted = c.counted; G.cold = c.cold; G.gate = c.gate; G.fifthSeen = c.fifthSeen; G.viaRear = c.viaRear;
-    G.keyPlaced = c.keyPlaced === undefined ? !!c.viaRear : !!c.keyPlaced;
-    shiftKey.visible = frontWatcher.group.visible = G.keyPlaced;
     G.whDead = Object.assign({}, c.whDead); G.slipRead = c.slipRead; G.chatN = c.chatN; G.fakeDone = c.fakeDone;
     tasks.length = 0; c.tasks.forEach(function (t) { tasks.push(Object.assign({}, t)); });
     msgs.length = 0; c.msgs.forEach(function (m) { msgs.push(Object.assign({}, m)); });
@@ -3395,6 +3075,7 @@
     P.y = EYE; P.step = 0;
     camera.fov = 72; camera.updateProjectionMatrix();
     W.backDoor.open = c.W.backDoor; W.wcDoor.open = c.W.wcDoor; W.stallDoor.open = c.W.stallDoor;
+    W.backDoor.manual = W.wcDoor.manual = !!c.W.backDoor;      // 玩家亲手开的门保持敞开
     W.wcDoor.pivot.visible = W.stallDoor.pivot.visible = true;
     W.lockers.forEach(function (d, i) { d.open = !!(c.W.lockers && c.W.lockers[i]); d.pivot.visible = true; });
     W.fridgeDoors.forEach(function (d, i) { d.open = !!(c.W.fridges && c.W.fridges[i]); });
@@ -3405,12 +3086,10 @@
     W.footprints.visible = c.W.foot; W.handprints.visible = c.W.hand;
     W.entryPrints.visible = !!c.W.entryPrints;
     fallenBox.visible = !!c.W.stock;
-    if (fallenBox.visible) {
-      fallenBox.position.set(0.4544, 0.09, -2.18); fallenBox.rotation.set(1.396, -0.25, 0.1);
+    if (fallenBox.visible && W.restockGap) {
+      var fgap = W.restockGap;
+      fallenBox.position.set(fgap.x + fgap.side * 0.3456, 0.09, (fgap.z0 + fgap.z1) / 2); fallenBox.rotation.set(1.396, -0.25, 0.1);
     }
-    if (c.W.spill && !G.spill) spawnSpill();
-    if (c.W.stocked || (c.W.stocked === undefined && c.tasks.some(function (t) { return t.id === 'restock' && t.done; }))) fillGap();
-    else if (stockedShelf) stockedShelf.visible = false;
     G.waterOn = W.pool.visible = W.stream.visible = !!c.W.water;
     if (G.waterOn) G.waterNode = A.waterOn();
     G.odenOn = !!c.W.oden; G.canOut = W.can.visible = !!c.W.can;
@@ -3418,9 +3097,9 @@
     W.micro.open = false; W.microGlow.color.setHex(0x0a0a0a);
     G.rearState = c.rearState === 'locked' ? 'locked' : 'open';      // 老存档里的 'ajar' / 'unlocked' 一律当成敞开
     W.rearDoor.led.color.setHex(G.rearState === 'locked' ? 0x35d07f : 0xff3b30);
-    W.rearDoor.pivot.rotation.y = G.rearState === 'open' ? -1.75 : 0;
+    W.rearDoor.a = G.rearState === 'open' ? 1 : 0;
+    W.rearDoor.pivot.rotation.y = W.rearDoor.openYaw * W.rearDoor.a;
     W.lever.position.y = c.lightsOff ? 1.46 : 1.6; W.switchLed.color.setHex(c.lightsOff ? 0xff3b30 : 0x35d07f);
-    carried.visible = G.carrying; mop.visible = G.hasMop;
     c.mann.forEach(function (s, i) {
       var m = MANN[i]; if (!m) return;
       moveMannequin(m, [s.x, s.z]); m.counted = s.counted; m.i = s.i || 0; m.turned = m.rev = m.t = 0;
@@ -3439,8 +3118,10 @@
     if (NS.onboarding && NS.onboarding.reset) NS.onboarding.reset();
     if (NS.tension && NS.tension.reset) NS.tension.reset();
     MKT_DOORS.forEach(function (d, i) {
+      if (d === W.rearDoor) return;                       // 后仓铁门只跟 G.rearState 走，上面已经摆好
       var s = c.mktDoors && c.mktDoors[i];
-      d.open = !!(s && s.open); d.locked = !!(s && s.locked); d.a = d.open ? 1 : 0; d.until = 0;
+      d.open = !!(s && s.open); d.locked = !!(s && s.locked); d.manual = !!(s && s.manual); d.a = d.open ? 1 : 0; d.until = 0;
+      d.pivot.rotation.y = d.openYaw * d.a;
     });
     if (c.mode && c.mode.active && NS.modes) {
       selectedMode = c.mode.mode;
@@ -3617,7 +3298,6 @@
     if (NS.onboarding) NS.onboarding.update(dt);
     if (NS.tension) NS.tension.update(dt);
     updateDroppedStock();
-    updateSpillPrints();
     updateInteract(dt);
     updateCCTV(dt);
     updateCat(dt);
@@ -3867,7 +3547,6 @@
       P.yaw = G.hide.yaw + clamp(angDiff(P.yaw, G.hide.yaw), -0.28, 0.28);
       P.pitch = clamp(P.pitch, -0.28, 0.28);
     }
-    G.swing += Math.abs(dyaw) * 0.6;      // 拖地时左右晃鼠标可以擦得更快
   });
   canvas.addEventListener('mousedown', function (e) {
     if (G.started && !G.paused && !G.over && !CS.on) {
@@ -4045,7 +3724,7 @@
   } else if (cpParam && cpParam !== '1') $('gobtn').textContent = '继续这一段夜班';
   /* 调试用：?shot=x,z,yaw,pitch 跳过开场直接站到指定位置（截图 / 检查画面用）
      可选：&t=分钟 跳到指定时间，&dread=0~100 设定恶意度，&hunt=1 直接触发猎杀，
-     &fake=1 插一条伪造待办，&hide=locker|stall|counter|rack|rack2 躲起来，&need=oden|micro 放一位有需求的顾客，
+     &fake=1 插一条伪造待办，&hide=躲藏位 id（见 market-data.js 的 hideSpots），&need=oden|micro 放一位有需求的顾客，
      &cp=JSON 从存档点恢复，&gate=n 卡在第 n 道软节点，&fifth=1 / &fifthat=x,z / &count=1 / &noenv=1 / &tex=名称 / &pause=1 */
   (function () {
     var m = /[?&]shot=([-\d.,]+)/.exec(location.search);
@@ -4072,8 +3751,8 @@
     var dfp = /[?&]diff=(easy|normal|hard)/.exec(location.search);
     if (dfp) setDiff(dfp[1]);
     if (/[?&]hunt=1/.test(location.search)) startHunt();
-    var hd = /[?&]hide=(\w+)/.exec(location.search);
-    if (hd) hideIn(hd[1] === 'rack2' ? 'rack' : hd[1], hd[1] === 'rack2' ? 1 : 0);
+    var hd = /[?&]hide=([\w-]+)/.exec(location.search);   // 调试：直接钻进某个躲藏位（用 market-data 的 id）
+    if (hd) hideIn(hideById(hd[1]) || HIDE_SPOTS[0]);
     if (/[?&]noenv=1/.test(location.search)) {   // 调试：关掉地砖的环境反射
       var fm = scene.getObjectByName('batch:floor');
       if (fm && fm.material) { fm.material.envMap = null; fm.material.needsUpdate = true; }
