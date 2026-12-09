@@ -53,6 +53,17 @@
 
 打包产物（`夜班.exe`、`tools/exe/assets.zip`、`tools/exe/*.syso`、`tools/exe/nightshift.ico`）都在 `.gitignore` 里，没有提交。本轮没改 Go 代码，所以没再跑 `go test ./...` 与 `go vet`。
 
+### v4.0 Release 成品复核
+
+推送 `v4.0` 标签后，`.github/workflows/release.yml` 在 `windows-latest` 上重新编译并发布（[运行记录](https://github.com/zzltdazhouzi/github-test/actions/runs/48257284146)，`build-and-release` 全步骤 success）。
+
+| 检查 | 实测结果 |
+| --- | --- |
+| 下载发布成品 | `NightShift-67Market-win64.exe` 16382976 字节（15.62 MB），SHA-256 `598130abb7c8381856c6d253a38a1ccb3bcc0a9f2c6db7f7b7c7dc5a4f76053d`。 |
+| 成品 `--smoke-test` | 退出码 `0`。`SMOKE_REPORT` 与本机构建完全一致：`caught: []`、`errText: ""`、`graphBad: []`、六项 `tests` 全 true、画布 1582×853。 |
+
+体积比本机构建的 17.34 MB 小约 1.7 MB，差在 Go 工具链（CI 按 `go.mod` 用 Go 1.22，本机临时用的是 1.27.5），内嵌资源包内容相同（同样 78 个文件、三条 `assets/voice/**` 404 均为未录制配音的预期降级）。
+
 ### 本轮未完成
 
 - `tools/exe/server.go` 本轮没有新增 WebSocket 消息（只在既有 `state` 消息的 `npcs[]` 里加了一个 `hitN` 字段，服务端按原样转发），桌面版联机仍建议在 CI 或有 Go 的机器上复核一次。
