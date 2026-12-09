@@ -29,6 +29,27 @@
 1. **开场导演的并发对话断言数错了对象**。`js/npc-core.js` 的 `startConvo` 会给一段对话的**双方**都打上 `conv`，所以 2 段对话就是 4 个人；验证脚本按「带 `conv` 的人数」统计，撞上了 `MAX_CONVS = 2` 的上限直接判失败，而游戏自己的闸门（`js/director.js` 的 `activeConvs`）按对话 ID 去重计数。改成按对话 ID 去重后与闸门口径一致。
 2. **终局 Boss 验证会随机只看到第一阶段**。脚本把玩家「贴到小丑正面 2.4 米」写成了 `Math.max(0, 2.4 - d)`——只会把玩家往里拉、不会往外推。小丑走回促销广场后玩家就停在收银台 8 米外开随缘枪，弹丸多数打空，Boss 血量卡在 348 不动。改为每次都真的站到 2.4 米，并挑一个站得下、且到小丑之间没有货架挡枪的方位。修完实测三枪打完三个阶段。
 3. **无头浏览器会丢指针锁定并自动暂停**，长等待里游戏时间几乎不走（实测 60 秒挂钟只推进了 10.1 对局秒），猎杀脱手、Boss 阶段等等待都会假超时。等待回调里补上 `running()` 之后恢复正常。
+4. **桌面自检还在用 V5 之前的 `hideIn` 签名**。地图重做把 `hideIn` 从 `hideIn(kind, idx)` 改成了 `hideIn(躲藏点对象)`，但 `tools/exe/main.go` 的桌面自检仍然传 `'locker'` / `'stall'` 这样的字符串，`h.spot` 是 undefined，`spot.x` 直接抛异常，六项自检只跑完 `diffOk` 就中断（退出码 `6`）。改成遍历 `NS.debug.HIDE_SPOTS` 的全部 13 个躲藏点，顺带补上原来只测 5 个的盲区。
+
+### Windows EXE 打包与桌面烟测（已验证）
+
+| 检查 | 实测结果 |
+| --- | --- |
+| `powershell -ExecutionPolicy Bypass -File tools/build_exe.ps1`（本机，Go 1.27.5 临时解压在 `%LOCALAPPDATA%\Temp\ns-go`，未写入系统 PATH） | 退出码 `0`。`tools/exe/assets.zip` 打包 77 个文件（比上一版少 1 个，即已删除的 `market-world.js`）、9.72 MB；`夜班.exe` 17.34 MB。 |
+| 本机 `夜班.exe --smoke-test`（`NS_SMOKE_LOG` 记日志） | 退出码 `0`。日志依次出现 `HTTP_OK`、`WV2_READY`、`NAV_DONE ok=true errStatus=0`；`SMOKE_REPORT` 中 `caught: []`、`errText: ""`、`graphBad: []`，`tests` 六项（`diffOk` / `hideOk` / `huntStarted` / `huntEnded` / `cpOk` / `dieOk`）全为 true，画布 1582×853。 |
+
+### v5.0 Release 成品复核
+
+推 `v5.0` 标签后，`.github/workflows/release.yml` 在 `windows-latest` 上重新编译并发布，`build-and-release` 全步骤 success。
+
+| 检查 | 实测结果 |
+| --- | --- |
+| 下载发布成品 | `NightShift-67Market-win64.exe` 16379904 字节（15.62 MB），SHA-256 `43d797c747ba21be9c3753ddeff1832b7f811157d600c3bd6892c432df1a6e70`。 |
+| 成品 `--smoke-test` | 退出码 `0`。`SMOKE_REPORT` 与本机构建一致：`caught: []`、`errText: ""`、`graphBad: []`、六项 `tests` 全 true、画布 1582×853。 |
+
+体积比本机构建的 17.34 MB 小约 1.7 MB，差在 Go 工具链（CI 按 `go.mod` 用 Go 1.22，本机临时用的是 1.27.5），内嵌资源包内容相同。
+
+打包产物（`夜班.exe`、`tools/exe/assets.zip`、`tools/exe/*.syso`、`tools/exe/nightshift.ico`）都在 `.gitignore` 里，没有提交。
 
 ### 本轮查出但没有改的问题
 
