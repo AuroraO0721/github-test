@@ -17,7 +17,7 @@
 
 ## 二、GPT-SoVITS 角色配音热加载路径（`js/voice.js` + `js/voice-data.js`）
 
-> 完整 235 条台词见自动生成文档 [docs/VOICE_REQUESTS.md](file:///C:/Users/wangx/.gemini/antigravity/scratch/github-test/docs/VOICE_REQUESTS.md)。以下列出本次大改版**核心新增台词槽位**：
+> 完整 235 条台词见自动生成文档 [docs/VOICE_REQUESTS.md](VOICE_REQUESTS.md)。以下列出本次大改版**核心新增台词槽位**：
 
 | 角色 | 台词 ID | 外置文件路径 | 字幕正文 | 触发时机 |
 | --- | --- | --- | --- | --- |
