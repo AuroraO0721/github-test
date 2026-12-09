@@ -122,7 +122,7 @@ const outage = lightRig();
 outage.add('normal', 9, 0);
 const emergency = outage.add('emergency', 6, 2);
 outage.lighting.prepare(new THREE.PerspectiveCamera(), 1000);
-assert.equal(outage.hardware.length, 12);
+assert.equal(outage.hardware.length, 15);
 for (const light of emergency) {
   assert.ok(outage.hardware.some(slot => slot.intensity > 0 && slot.position.equals(light.position)));
 }
@@ -131,9 +131,9 @@ mixed.add('normal', 12, 2);
 mixed.add('emergency', 4, 2);
 mixed.lighting.prepare(new THREE.PerspectiveCamera(), 1000);
 const active = mixed.hardware.filter(light => light.intensity > 0);
-assert.equal(active.length, 11);
+assert.equal(active.length, 14);
 assert.equal(active.filter(light => light.color.getHex() === 0xff0000).length, 2);
-assert.equal(active.filter(light => light.color.getHex() === 0xffffff).length, 9);
+assert.equal(active.filter(light => light.color.getHex() === 0xffffff).length, 12);
 function fadeAt(...times) {
   const rig = lightRig(), camera = new THREE.PerspectiveCamera();
   const [light] = rig.add('normal', 1, 0);
@@ -262,7 +262,7 @@ tasks.push({ id: 'regular', done: true }, { id: 'pending' });
 assertWork(3, 4);
 
 console.log('OK  JS syntax, clock rates and sequences, timers, events, navigation and story transition rules');
-console.log('OK  12 hardware lights, six emergency lights during outage, 9+2 allocation, timed fade and per-camera cache');
+console.log('OK  15 hardware lights, six emergency lights during outage, 12+2 allocation, timed fade and per-camera cache');
 console.log('OK  failure work totals (0/1, 2/2), settlement exclusion, spill cleanup, task grace period, single payouts and safe shop rendering');
 
 /* ---------- 环境压迫层（js/tension.js）：只在没枪、没猎杀的夜里响，而且只响在玩家看不见的地方 ---------- */
@@ -476,7 +476,7 @@ function makeWalker(evaluate, key, click) {
           .map(a => ({ id: a.id, x: +a.x.toFixed(2), z: +a.z.toFixed(2), pose: a.pose, act: a.act && a.act.id })) : [];
         return { p: { x: +D.P.x.toFixed(2), z: +D.P.z.toFixed(2), yaw: +D.P.yaw.toFixed(2) },
           prompt: D.find('E'), near, hunt: !!D.G.hunt, rear: D.G.rearState,
-          carrying: !!D.G.carrying, hide: !!D.G.hide, resumes: ${resumes} };
+          carrying: !!(NS.market.snapshot().carry), hide: !!D.G.hide, resumes: ${resumes} };
       })()`);
       throw new Error(error.message + ' | ' + JSON.stringify(context), { cause: error });
     }
@@ -574,9 +574,9 @@ async function verifyBrowser(origin) {
     })()`);
     assert.deepEqual(scene.bad, [], JSON.stringify(scene));
     assert.deepEqual(scene.unlinked, [], JSON.stringify(scene));
-    assert.equal(scene.pointLights, 12);
-    assert.equal(scene.zones, 17);
-    assert.equal(scene.uniqueZoneIds, 17);
+    assert.equal(scene.pointLights, 15);
+    assert.equal(scene.zones, 21);
+    assert.equal(scene.uniqueZoneIds, 21);
     assert.deepEqual(scene.badZones, []);
     console.log('OK  renderer, connected graph and light budget', scene.video);
     await click('#gobtn');
@@ -619,19 +619,15 @@ async function verifyBrowser(origin) {
     }
     if (process.env.NS_VERIFY_WORK === '1') {
       assert.equal(process.env.NS_VERIFY_IDLE, undefined, 'Run idle and active job scenarios separately');
-      const { face, go } = makeWalker(evaluate, key, click);
+      const { face, walkTo } = makeWalker(evaluate, key, click);
       const before = await evaluate('NS.market.wallet()');
-      await go(-5.5, -5.0);
-      await face(-5.5, -6.0);
-      await press('KeyE');
-      const toStock = [[-5.4, -7.45], [-7.2, -7.5], [-8.9, -7.5], [-10.5, -7.5], [-9.85, -9.6]];
-      for (const [x, z] of toStock) await go(x, z);
-      await face(-9.85, -11.1);
+      /* 第一份活：后仓取货 → 生鲜区上架。坐标全部取自地图数据（spots / poi / shelves）。 */
+      await walkTo(-13.0, -10.6);                       // M.spots.stock
+      await face(-13.0, -11.6);                         // M.poi.stock
       assert.match(await evaluate('NS.debug.find("E")'), /搬起货箱/);
       await press('KeyE');
-      for (const [x, z] of toStock.slice(0, -1).reverse()) await go(x, z);
-      for (const [x, z] of [[-5.5, -5], [-3, -4.7], [6.2, -4.7], [6.2, 1.9], [9.65, 1.9]]) await go(x, z);
-      await face(10.6, 3.6);
+      await walkTo(17.8, 1.5);                          // 生鲜货架 fr_apple 的 stand
+      await face(17.8, 2.7);                            // M.poi.freshShelfA
       assert.match(await evaluate('NS.debug.find("E")'), /放下货箱/);
       await press('KeyE');
       assert.equal(await evaluate('NS.market.jobs().restock_fresh.state'), 'done');
@@ -640,8 +636,8 @@ async function verifyBrowser(origin) {
       console.log('OK  completed the first delivery with keyboard controls and received one payout');
 
       await eventually(() => evaluate('NS.market.jobs().clean_fresh.state === "active"'), 'second shift task');
-      await go(11.8, 1.9);
-      await face(13.2, 1.2);
+      await walkTo(14.9, 3.8);                          // 站在 M.poi.freshSpill 南侧 1.8m（地上的水渍得低头才看得见）
+      await face(14.9, 2.0);
       assert.match(await evaluate('NS.debug.find("E")'), /清理/);
       await key('KeyE', true);
       try {
@@ -657,9 +653,8 @@ async function verifyBrowser(origin) {
         director: NS.director.elapsed(), coach: NS.onboarding.stepId() })`);
       assert.equal(await evaluate('NS.modes.snapshot().canReport'), true, JSON.stringify(reportContext));
 
-      const toOffice = [[12.4, 1.9], [12.5, -3.9], [9.6, -3.9], [9.6, -13.3], [0.9, -13.3], [0.9, -16.35]];
-      for (const [x, z] of toOffice) await go(x, z);
-      await face(0.9, -18.6);
+      await walkTo(11.9, -12.4);                       // 办公室里的路点 of1
+      await face(12.0, -14.9);                         // M.poi.bossDesk
       assert.match(await evaluate('NS.debug.find("E")'), /向老板汇报夜班工作/);
       await press('KeyE');
       assert.equal(await evaluate('NS.modes.state().act'), 2);
@@ -667,9 +662,9 @@ async function verifyBrowser(origin) {
 
       await evaluate(`(() => {
         NS.debug.giveShotgun();
-        Object.assign(NS.debug.P, { x: -1, z: 3, yaw: Math.PI / 2, pitch: -0.13 });
+        Object.assign(NS.debug.P, { x: -13.0, z: 11.3, yaw: Math.PI, pitch: -0.13 });
       })()`);
-      assert.deepEqual(await evaluate('[NS.modes.state().act, NS.modes.state().hasGun, NS.nav.isInZone(-1, 3, "cashier")]'), [3, true, false]);
+      assert.deepEqual(await evaluate('[NS.modes.state().act, NS.modes.state().hasGun, NS.nav.isInZone(-13.0, 11.3, "cashier")]'), [3, true, true]);
       assert.match(await evaluate('NS.debug.find("E")'), /和胖小丑当面对质/);
       await verifyWeaponFeedback(evaluate);
       assert.equal(await evaluate('NS.debug.startHunt()'), true);
@@ -682,11 +677,11 @@ async function verifyBrowser(origin) {
           return hardware.some(light => light.position.distanceToSquared(p) < 0.000001);
         }).length;
       })()`);
-      await eventually(async () => await emergencyCount() === 6, 'six active emergency lights during the hunt');
+      await eventually(async () => await emergencyCount() === 9, 'nine active emergency lights during the hunt');
       assert.match(await evaluate('NS.debug.find("E")'), /和胖小丑当面对质/);
       await press('KeyE');
       assert.deepEqual(await evaluate('[NS.modes.state().act, NS.modes.state().boss.on, Boolean(NS.debug.G.hunt)]'), [4, true, false]);
-      console.log('OK  six lit emergency sources during the hunt; E at (-1, 3) started the Boss and ended the hunt');
+      console.log('OK  nine lit emergency sources during the hunt; E at the register started the Boss and ended the hunt');
 
       await verifyShop(evaluate, click);
       await command('Page.navigate', { url: new URL('/', origin).href });
@@ -818,8 +813,8 @@ async function verifyDimLights(evaluate) {
   const probe = await evaluate(`(async () => {
     const ms = NS.modes.state(), real = { act: ms.act, hasGun: ms.hasGun };
     const frames = async n => { for (let i = 0; i < n; i++) await new Promise(r => requestAnimationFrame(r)); };
-    const dead = () => NS.debug.W.panels.slice(0, 4).filter(p => p.color.r > 0.04 && p.color.r < 0.08).length;
-    const lit = () => NS.debug.W.panels.slice(0, 4).filter(p => p.color.r > 0.25).length;
+    const dead = () => NS.debug.W.panels.filter(p => p.color.r > 0.04 && p.color.r < 0.08).length;
+    const lit = () => NS.debug.W.panels.filter(p => p.color.r > 0.25).length;
     const clear = () => !(NS.debug.G.hunt || NS.debug.G.invHunt || NS.debug.G.blackout || NS.debug.G.lightsOff || NS.debug.G.paused);
     let act2 = null, armed = null;
     try {
@@ -835,14 +830,15 @@ async function verifyDimLights(evaluate) {
     }
     return { act2, armed, restored: dead(), lit: lit(), panels: NS.debug.W.panels.length };
   })()`);
-  assert.equal(probe.panels, 12, '卖场四盏 + 新翼八盏');
+  assert.equal(probe.panels, 28, '主卖场 15 盏 + 冷冻生鲜 2 盏 + 前区 4 盏 + 员工通道 5 盏 + 监控室与办公室 2 盏');
   assert.equal(probe.act2.clear, true, '灯光断言要在没有猎杀 / 断电 / 暂停的时候跑');
   assert.equal(probe.act2.dead, 2, '第二幕应该正好坏两盏顶灯');
-  assert.equal(probe.act2.lit, 2);
+  assert.equal(probe.act2.lit, 26);
   assert.equal(probe.armed.dead, 0, '拿到 M870 之后灯必须亮回来');
-  assert.equal(probe.armed.lit, 4);
+  assert.equal(probe.armed.lit, 28);
   assert.equal(probe.restored, 0, '探针结束之后不该留下坏灯');
-  console.log('OK  two ceiling lights die in Act 2 and come back the moment the M870 is in hand');
+  assert.equal(probe.lit, 28);
+  console.log('OK  two of the 28 ceiling lights die in Act 2 and come back the moment the M870 is in hand');
 }
 
 /* 拿到枪之后的操作手感：按键栏才教开枪、弹药面板不被冲掉、开火顶镜头并自己回正、换弹与空仓都有反馈。 */
@@ -902,17 +898,17 @@ async function verifyOpeningRun(evaluate) {
       try {
         v.samples++;
         if (!NS.director.active()) return;          // 只查开场窗口：窗口外的时间表角色有自己的待机节奏
-        let convs = 0;
+        const seen = new Set();                  // 一段对话有两个人：按「对话」数算，才跟导演的上限（js/director.js 的 activeConvs）一致
         for (const a of NS.npc.list()) {
           if (!a.active) { v.idle[a.id] = 0; continue; }
-          if (a.conv) convs++;
+          if (a.conv) seen.add(a.conv);
           if (!staged.has(a.id)) continue;
           if (!a.actId && !a.conv && a.st.stage !== 'out') {
             v.idle[a.id] = (v.idle[a.id] || 0) + 0.5;
             if (v.idle[a.id] >= 3 && !v.frozen.includes(a.id)) v.frozen.push(a.id);
           } else v.idle[a.id] = 0;
         }
-        v.maxConvs = Math.max(v.maxConvs, convs);
+        v.maxConvs = Math.max(v.maxConvs, seen.size);
         const job = NS.market.jobs().restock_fresh;
         if (job.state === 'active' && !job.free) v.jobFree = false;
       } catch (error) { v.err = String(error); }
@@ -932,7 +928,7 @@ async function verifyOpeningRun(evaluate) {
   assert.equal(result.act, 1);
   assert.equal(result.boss, false);
   assert.deepEqual(result.sample.frozen, [], '有角色在开场里站着不动超过 3 秒');
-  assert.ok(result.sample.maxConvs <= 2, `同时说话的人太多：${result.sample.maxConvs}`);
+  assert.ok(result.sample.maxConvs <= 2, `同时进行的对话太多：${result.sample.maxConvs}`);
   assert.equal(result.sample.jobFree, true, '带班期间第一份工作被计了时');
   const started = result.log.filter(entry => entry.ev === 'start' && entry.id !== 'director');
   assert.deepEqual(started.map(entry => entry.id), OPENING_CUES, '开场各段没有按节目单演完');
@@ -1013,7 +1009,7 @@ async function verifyMultiplayer(host, guest) {
   if (await guest.evaluate('NS.debug.G.paused')) await guest.click('#resumebtn');
   let attempts = 0;
   async function tryInteract(kind, x, z, accepted, prompt) {
-    const yaw = kind === 'report' ? 0 : Math.PI / 2;
+    const yaw = kind === 'report' ? 0 : Math.PI;   // 汇报要面向办公桌（-z），对质要面向收银机（+z）
     await guest.evaluate(`Object.assign(NS.debug.P, { x: ${x}, z: ${z}, yaw: ${yaw}, pitch: -0.13 }); void 0`);
     if (prompt) {
       assert.match(await guest.evaluate('NS.debug.find("E")'), prompt);
@@ -1028,12 +1024,12 @@ async function verifyMultiplayer(host, guest) {
     assert.ok(Math.hypot(result.pos.x - x, result.pos.z - z) < 0.01, JSON.stringify(result));
   }
   assert.equal(await guest.evaluate('NS.modes.snapshot().canReport'), false);
-  await tryInteract('report', 0.9, -16.35, false); // 合法站位，房主只完成一单。
+  await tryInteract('report', 12.0, -13.8, false); // 办公桌前的合法站位（M.spots.bossDesk），房主只完成一单。
   await host('NS.market.complete("clean_fresh"); NS.net.publishState()');
   await eventually(() => guest.evaluate('NS.modes.snapshot().canReport'), 'guest receives report eligibility');
-  await tryInteract('report', -1, 3, false); // 已完成两单，但离办公桌太远。
-  await tryInteract('report', 0.9, -20.6, false); // 在半径内，但在办公室外。
-  await tryInteract('report', 0.9, -16.35, true, /向老板汇报夜班工作/);
+  await tryInteract('report', -13.0, 11.3, false); // 已完成两单，但人在收银台，离办公桌太远。
+  await tryInteract('report', 15.1, -14.9, false); // 离办公桌 3.1 米在半径内，但站在卸货区、办公室外。
+  await tryInteract('report', 12.0, -13.8, true, /向老板汇报夜班工作/);
   assert.equal(await host('NS.modes.state().act'), 2);
 
   const hunted = await host('!!NS.debug.G.hunt || !!NS.debug.G.invHunt');
@@ -1041,14 +1037,14 @@ async function verifyMultiplayer(host, guest) {
   assert.equal(await host('NS.audio.getBgm()'), 'chase', '没枪被追的时候应该放追逐音乐');
 
   await host('NS.modes.tryOpenCage(); NS.net.publishState()');
-  await tryInteract('challenge', -1, 3, false); // 第三幕尚未拿枪。
+  await tryInteract('challenge', -13.0, 11.3, false); // 第三幕尚未拿枪。
   await host('NS.modes.pickupGun(); NS.debug.blackout(); NS.net.publishState()');
   assert.equal(await host('NS.tension.level()'), 0, '拿到 M870 之后压迫层必须立刻熄火');
   assert.equal(await host('NS.audio.getBgm()'), 'armed', '拿到 M870 之后音乐必须换成推进感的那一段');
   await eventually(() => guest.evaluate('NS.modes.state().hasGun'), 'guest receives the M870');
-  await tryInteract('challenge', 0.9, -16.35, false);
+  await tryInteract('challenge', 12.0, -13.8, false); // 拿着枪但人在办公室，离收银机太远。
   assert.equal(await host('NS.debug.G.invHunt'), true);
-  await tryInteract('challenge', -1, 3, true, /和胖小丑当面对质/);
+  await tryInteract('challenge', -13.0, 11.3, true, /和胖小丑当面对质/);
   assert.deepEqual(await host('[NS.modes.state().act, NS.modes.state().boss.on, NS.debug.G.invHunt, NS.debug.G.blackout]'),
     [4, true, false, false]);
   await host('NS.net.publishState()');
@@ -1120,8 +1116,8 @@ async function verifyEndgame(page) {
     NS.debug.G.min = 12; NS.market.update(0.05); NS.market.complete('clean_fresh');
   })()`);
   assert.equal(await evaluate('NS.market.workDone()'), 2);
-  await walkTo(0.9, -16.35);
-  await face(0.9, -18.6);
+  await walkTo(11.9, -12.4);
+  await face(12.0, -14.9);
   assert.match(await evaluate('NS.debug.find("E")'), /向老板汇报夜班工作/);
   await press('KeyE');
   let m = await modes();
@@ -1132,11 +1128,32 @@ async function verifyEndgame(page) {
   assert.equal(await evaluate('NS.debug.startHunt()'), true);
   /* 王警卫从仓库出发巡逻，不一定马上逛到办公室；用游戏自带的"声东击西"把他引到玩家这里 */
   await evaluate('NS.debug.lureHunter(NS.debug.P.x, NS.debug.P.z, 60); void 0');
-  await eventually(() => evaluate('NS.debug.G.hunt && NS.debug.G.hunt.state === "chase"'), 'hunter spots the player', 60000);
-  const far = await evaluate('NS.debug.WP.d3');
-  await teleport(far[0], far[1], 0);        // 传送到新翼尽头：只为立刻断开视线，走位本身不是被测对象
-  await eventually(() => evaluate('NS.debug.G.hunt.state === "search"'), 'hunter loses the player and searches', 15000);
+  try {
+    await eventually(async () => {
+      await running();                                  // 无头浏览器会丢指针锁定并暂停，等猎杀推进时得先把游戏救回来
+      await evaluate('NS.debug.healPlayer(100)');       // 第二幕的小丑和轮椅讲师会一直咬人，这里只测猎杀实体能不能脱手
+      return evaluate('NS.debug.G.hunt && NS.debug.G.hunt.state === "chase"');
+    }, 'hunter spots the player', 60000);
+  } catch (error) {
+    const hunter = await evaluate(`(() => {
+      const D = NS.debug, H = D.G.hunt;
+      if (!H) return { hunt: null, player: [+D.P.x.toFixed(2), +D.P.z.toFixed(2)] };
+      const p = H.h.group.position;
+      return { state: H.state, t: +H.t.toFixed(1), dur: +H.dur.toFixed(1), at: [+p.x.toFixed(2), +p.z.toFixed(2)],
+        cur: D.WN[H.cur], path: H.path.slice(0, 6).map(i => D.WN[i]), lure: H.lure, sees: H.sees,
+        wait: +H.wait.toFixed(2), tattle: !!H.tattle, player: [+D.P.x.toFixed(2), +D.P.z.toFixed(2)],
+        hp: NS.modes.state().hp, over: D.G.over };
+    })()`);
+    throw new Error(error.message + ' | ' + JSON.stringify(hunter), { cause: error });
+  }
+  const far = await evaluate('NS.debug.WP.dn8');
+  await teleport(far[0], far[1], 0);        // 传送到 67 餐厅角落：只为立刻断开视线，走位本身不是被测对象
+  await eventually(async () => {
+    await running();
+    return evaluate('NS.debug.G.hunt.state === "search"');
+  }, 'hunter loses the player and searches', 15000);
   const hpAfterBreak = (await modes()).hp;
+  await running();
   await delay(2500);
   const afterBreak = await evaluate(`(() => {
     const D = NS.debug, w = NS.npc && NS.npc.world ? NS.npc.world() : null;
@@ -1155,7 +1172,7 @@ async function verifyEndgame(page) {
   await evaluate('NS.debug.endHunt(); void 0');
   assert.equal(await evaluate('NS.debug.startHunt()'), true);
   await delay(400);
-  const gondola = await evaluate('NS.debug.HIDE_SPOTS.find(h => h.id === "gondola").spot');
+  const gondola = await evaluate('NS.debug.HIDE_SPOTS.find(h => h.id === "gondolaA").spot');
   await teleport(gondola.fx, gondola.fz, gondola.yaw);
   await delay(200);
   assert.match(await evaluate('NS.debug.find("F")'), /货架夹层/);
@@ -1163,6 +1180,7 @@ async function verifyEndgame(page) {
   assert.equal(await evaluate('!!NS.debug.G.hide'), true);
   assert.equal(await evaluate('NS.debug.G.hunt.sawHide'), false, '刚开猎杀、敌人还在远处时躲进去不该被看见');
   const hpHidden = (await modes()).hp;
+  await running();
   await delay(4000);
   assert.ok((await modes()).hp >= hpHidden, '躲在夹层里不该掉血（设计里躲藏会慢慢回血）');
   await press('KeyF');
@@ -1184,7 +1202,10 @@ async function verifyEndgame(page) {
   await approach(cage.x, cage.z, /撬开后仓围笼铁锁/);
   await key('KeyE', true);
   try {
-    await eventually(() => evaluate('NS.modes.state().cageOpen'), 'hold E to pry the cage lock', 12000);
+    await eventually(async () => {
+      await running();
+      return evaluate('NS.modes.state().cageOpen');
+    }, 'hold E to pry the cage lock', 12000);
   } finally { await key('KeyE', false); }
   const gun = await evaluate('({ x: NS.debug.W.cageGunPos.x, z: NS.debug.W.cageGunPos.z })');
   await approach(gun.x, gun.z, /抄起 M870/);
@@ -1192,36 +1213,68 @@ async function verifyEndgame(page) {
   m = await modes();
   assert.deepEqual([m.act, m.hasGun, m.bgm], [3, true, 'armed'], JSON.stringify(m));
   assert.equal(await evaluate('NS.tension.level()'), 0, '拿到 M870 之后压迫层必须立刻熄火');
-  assert.deepEqual(await evaluate('[...NS.debug.W.panels.slice(0, 4)].map(p => p.color.r > 0.25)'),
-    [true, true, true, true], '拿到枪之后卖场四盏吊顶灯必须全亮');
+  assert.deepEqual(await evaluate('[...NS.debug.W.panels].map(p => p.color.r > 0.25)'),
+    new Array(28).fill(true), '拿到枪之后全店 28 盏吊顶灯必须全亮');
   console.log('OK  (4) held E to pry the cage, pressed E for the M870; Act 3 starts on the armed track with every ceiling light back');
 
   /* ---------- (5) 收银台当面对质 → 三阶段 Boss ---------- */
-  await teleport(-1, 3, Math.PI / 2);
+  await teleport(-13.0, 11.3, Math.PI);                 // 收银台正前方（M.spots.cashier），面向收银机
   await delay(200);
   assert.match(await evaluate('NS.debug.find("E")'), /和胖小丑当面对质/);
   await press('KeyE');
   m = await modes();
   assert.deepEqual([m.act, m.bossOn, m.bossMax, m.phase, m.bgm], [4, true, 420, 1, 'boss'], JSON.stringify(m));
 
-  const seen = { phases: new Set(), shield: false, domain: false };
+  /* 阶段切换没有事件可听（js/modes.js 不发总线消息），而贴脸霰弹三枪就能打死，
+     所以在页面里按 50ms 采样，别指望 Node 这边一轮一轮地正好撞见每个阶段。 */
+  await evaluate(`(() => {
+    const v = window.__boss = { phases: {}, shield: false, domain: false, err: '' };
+    v.timer = setInterval(() => {
+      try {
+        const st = NS.modes.state();
+        v.phases[st.boss.phase] = (v.phases[st.boss.phase] || 0) + 1;
+        if (st.boss.shield) v.shield = true;
+        if (NS.market.domainOn()) v.domain = true;
+      } catch (error) { v.err = String(error); }
+    }, 50);
+    return true;
+  })()`);
+
+  const trail = [];
   let shots = 0, heals = 0;
   for (let i = 0; i < 80; i++) {
     await running();                                   // 无头浏览器随时会丢指针锁定并暂停，开枪和换弹前先救回来
     const s = await evaluate(`(() => {
       const D = NS.debug, c = NS.npc.get('clown'), st = NS.modes.state(), w = NS.weapons.state();
-      if (!st.boss.on) return { done: true, phase: st.boss.phase, hp: st.boss.hp };
-      if (c) {   // 站到小丑正面 2.4 米处并对准他：瞄准不是被测对象，命中链路是
-        const dx = D.P.x - c.x, dz = D.P.z - c.z, d = Math.hypot(dx, dz) || 1, k = Math.max(0, 2.4 - d) / d;
-        D.P.x = c.x + dx * (1 + k); D.P.z = c.z + dz * (1 + k);
+      const done = !st.boss.on;
+      if (!done && c) {   // 站到小丑正面 2.4 米处并对准他：瞄准不是被测对象，命中链路是
+        // 小丑会走回促销广场，站着不动就只剩 8 米外的随缘弹；所以每次都真的贴到 2.4 米，
+        // 并挑一个站得下、且到小丑之间没有货架挡枪的方位。
+        const base = Math.atan2(D.P.x - c.x, D.P.z - c.z);
+        const offs = [0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150, 180];
+        let spot = null;
+        for (const deg of offs) {
+          const a = base + deg * Math.PI / 180;
+          const x = c.x + Math.sin(a) * 2.4, z = c.z + Math.cos(a) * 2.4;
+          if (D.collides(x, z) || !D.clearWalk(x, z, c.x, c.z, 0.01, false, 0.1)) continue;
+          spot = [x, z]; break;
+        }
+        if (spot) { D.P.x = spot[0]; D.P.z = spot[1]; }
         D.P.yaw = Math.atan2(D.P.x - c.x, D.P.z - c.z); D.P.pitch = -0.22;
       }
-      return { done: false, phase: st.boss.phase, hp: st.boss.hp, mag: w.mag, reserve: w.reserve, reloading: w.reloading,
-        playerHp: st.hp, shield: st.boss.shield, domain: NS.market.domainOn() };
+      return { done, phase: st.boss.phase, hp: st.boss.hp, mag: w.mag, reserve: w.reserve, reloading: w.reloading,
+        playerHp: st.hp, shield: st.boss.shield, domain: NS.market.domainOn(),
+        clown: c ? [+c.x.toFixed(1), +c.z.toFixed(1)] : null,
+        clownState: c ? (c.active ? 'A' : '-') + (c.visible ? 'V' : '-') : 'none',
+        at: [+D.P.x.toFixed(1), +D.P.z.toFixed(1)],
+        solid: D.collides(D.P.x, D.P.z),
+        reach: c ? D.clearWalk(D.P.x, D.P.z, c.x, c.z, 0.01, false, 0.1) : null,
+        hits: w.stats.hits };
     })()`);
-    seen.phases.add(s.phase);
-    if (s.shield) seen.shield = true;
-    if (s.domain) seen.domain = true;
+    trail.push(`${i}:P${s.phase}/${Math.round(s.hp)}/mag${s.mag}/pl${Math.round(s.playerHp)}` +
+      `/at${s.at[0]},${s.at[1]}${s.solid ? '/SOLID' : ''}` +
+      (s.clown ? `/c${s.clown[0]},${s.clown[1]}${s.clownState}/reach${s.reach ? 1 : 0}` : '/noClown') +
+      `/hits${s.hits}`);
     if (s.done) break;
     if (s.playerHp < 45) { await evaluate('NS.debug.healPlayer(60)'); heals++; }
     if (s.mag === 0 && !s.reloading) {
@@ -1233,9 +1286,12 @@ async function verifyEndgame(page) {
     await fire(); shots++;
     await delay(760);
   }
+  const sampled = await evaluate('(() => { clearInterval(window.__boss.timer); return window.__boss; })()');
+  assert.equal(sampled.err, '');
   m = await modes();
-  assert.deepEqual([...seen.phases].sort(), [1, 2, 3], 'Boss 必须走完三个阶段');
-  assert.ok(seen.shield && seen.domain, 'P2 必须开减伤护盾并展开 67 餐厅领域');
+  assert.deepEqual(Object.keys(sampled.phases).sort(), ['1', '2', '3'],
+    `Boss 必须走完三个阶段（${shots} 枪）：` + trail.slice(-14).join(' '));
+  assert.ok(sampled.shield && sampled.domain, 'P2 必须开减伤护盾并展开 67 餐厅领域');
   assert.deepEqual([m.act, m.bossOn, m.hasKey, m.bgm], [5, false, true, 'escape'], JSON.stringify(m));
   console.log(`OK  (5) three boss phases with ${shots} real mouse shots (${heals} heals needed); the clown surrenders and hands over the key`);
 
@@ -1277,7 +1333,7 @@ async function verifyEndgame(page) {
   assert.ok(cp && cp.mode && cp.mode.active, '开局必须立刻存一个检查点');
   await evaluate(`(() => {
     NS.debug.G.min = 4; NS.market.update(0.05); NS.market.complete('restock_fresh');
-    Object.assign(NS.debug.P, { x: 5.5, z: -4.7, yaw: 1.2, pitch: -0.1 });
+    Object.assign(NS.debug.P, { x: 4.3, z: -4.7, yaw: 1.2, pitch: -0.1 });   // 零食区北侧横通道的路点 s7_0
   })()`);
   assert.equal(await evaluate('NS.market.wallet()'), cp.rocket.snacks + 2, '干完一件活必须多两根辣条');
   assert.equal(await evaluate('NS.modes.damagePlayer(999, "clown", true); NS.modes.state().hp'), 0, '100 HP 归零才算倒地');
